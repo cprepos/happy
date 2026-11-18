@@ -33,7 +33,7 @@ private struct Unreachable: AgentTransport {
 
 /// One Settings for both kinds of profile: a computer's page and a Happy
 /// account's in the same order and the same cards, Support us on both,
-/// Voice and Backup & Restore in settings' cards, and no connected
+/// Backup & Restore in settings' cards, and no connected
 /// services or Manage Accounts left. Pictures go to the repository's
 /// `.context/evidence/settings-unified`.
 @MainActor
@@ -143,7 +143,7 @@ final class HostedSettingsUnifiedTests: XCTestCase {
         XCTAssertEqual(settings.shownRowIDs, [
             ["account:\(id)", SettingsIndex.connectAgent.id],
             ["account", "backup-restore"],
-            ["appearance", "language", "voice", "agent-voice", "agents", "data-storage"],
+            ["appearance", "language", "agent-voice", "agents", "data-storage"],
             ["scan-terminal", "enter-terminal"],
             ["support-us"],
             [SettingsIndex.privacySettings.id],
@@ -160,7 +160,6 @@ final class HostedSettingsUnifiedTests: XCTestCase {
         for gone in Self.removed { XCTAssertNil(settings.shownRow(gone), "\(gone) is still on the page") }
         // Signing it out is its row's hold too, as Manage Accounts did.
         XCTAssertEqual(settings.shownRow("account:\(id)")?.menu.map(\.title), [Strings.signOut])
-        XCTAssertEqual(settings.shownRow("voice")?.title, Strings.Voice.title)
         XCTAssertFalse(AccountSwitcher(context: context, controller: settings).menuElements().contains { menu in
             (menu as? UIMenu)?.children.contains { ($0 as? UIAction)?.identifier.rawValue == "account-manage" || ($0 as? UIAction)?.title == "Manage Accounts" } == true
         }, "the switcher still offers Manage Accounts")
@@ -191,9 +190,6 @@ final class HostedSettingsUnifiedTests: XCTestCase {
             SettingsIndex.aboutRows.map(\.id),
             ["disconnect"],
         ])
-        // The relay's Voice runs on a Happy account's server and sessions; a
-        // computer has neither, so its page has the agent call's Voice instead.
-        XCTAssertNil(settings.shownRow("voice"))
         for gone in Self.removed { XCTAssertNil(settings.shownRow(gone), "\(gone) is still on the page") }
         XCTAssertEqual(settings.shownRow("account:\(computer)")?.menu.map(\.title), [Strings.disconnect])
         // Support Happy's boba row is its Support us; no second one.
@@ -287,183 +283,6 @@ final class HostedSettingsUnifiedTests: XCTestCase {
         XCTAssertTrue(told)
     }
 
-    // MARK: Voice
-
-    /// Voice's values are the account's synced settings, where
-    /// `VoiceContext` reads them when the microphone is pressed.
-    func testTheVoicePageKeepsItsValues() async throws {
-        let (account, context, _) = try await rig()
-        let session = try XCTUnwrap(account.session)
-        var latest = SettingsSnapshot()
-        let observation = session.store.observeSettings { latest = $0 }
-        let settings = SettingsViewController(context: context, computer: nil)
-        let (navigation, window) = try await host(settings)
-        _ = try await until { settings.shownRow("voice") != nil }
-        settings.tapRow("voice")
-        let opened = try await until { navigation.topViewController is VoiceSettingsViewController && navigation.transitionCoordinator == nil }
-        XCTAssertTrue(opened, "Voice didn't open: \(navigation.viewControllers)")
-        // Until the server answers there is no error and nothing to choose.
-        let opening = try XCTUnwrap(navigation.topViewController as? VoiceSettingsViewController)
-        XCTAssertEqual(opening.shownRowIDs, [["voice-service"], ["voice-language"]])
-        XCTAssertEqual(opening.shownRow("voice-service")?.value, Strings.Voice.connecting)
-        XCTAssertNil(opening.shownRow("voice-service")?.action)
-
-        // On a server that offers ElevenLabs.
-        let voice = VoiceSettingsViewController(context: context, session: session)
-        voice.fetchConfig = { .elevenLabsOnly }
-        navigation.pushViewController(voice, animated: false)
-        _ = try await until { voice.shownRow("voice-usage-retry")?.action != nil }
-        XCTAssertEqual(voice.shownRowIDs, [["voice-service"], ["voice-usage-retry"], ["voice-upgrade"], ["voice-language"], ["voice-agent-id", "voice-direct"]])
-        XCTAssertEqual(voice.shownRow("voice-service")?.value, "ElevenLabs")
-        // Footers are laid out after the rows arrive.
-        voice.view.layoutIfNeeded()
-        XCTAssertEqual(voice.shownFooters.count, 4)
-
-        // A switch is kept.
-        XCTAssertEqual(voice.shownRow("voice-direct")?.isOn, false)
-        voice.shownRow("voice-direct")?.toggled?(true)
-        let kept = try await until { AccountSettings(latest).bool("voiceBypassToken") }
-        XCTAssertTrue(kept, "Direct Connection didn't reach the account's settings")
-        XCTAssertEqual(voice.shownRow("voice-direct")?.isOn, true)
-
-        // A language is kept, and shows on the page it came back to.
-        voice.tapRow("voice-language")
-        let languages = try await until { navigation.topViewController is VoiceLanguageViewController && navigation.transitionCoordinator == nil }
-        XCTAssertTrue(languages)
-        let list = try XCTUnwrap(navigation.topViewController as? VoiceLanguageViewController)
-        XCTAssertEqual(list.shownRowIDs.first?.count, VoiceLanguage.all.count)
-        list.tapRow("voice-language:de-DE")
-        let back = try await until { navigation.topViewController === voice && navigation.transitionCoordinator == nil }
-        XCTAssertTrue(back)
-        let chosen = try await until { AccountSettings(latest).string("voiceAssistantLanguage") == "de-DE" && voice.shownRow("voice-language")?.value == "Deutsch" }
-        XCTAssertTrue(chosen, "the language wasn't kept: \(String(describing: voice.shownRow("voice-language")?.value))")
-
-        // A page opened afresh reads them back.
-        let again = VoiceSettingsViewController(context: context, session: session)
-        again.loadsUsage = false
-        again.fetchConfig = { .elevenLabsOnly }
-        navigation.pushViewController(again, animated: false)
-        let reread = try await until { again.shownRow("voice-direct")?.isOn == true && again.shownRow("voice-language")?.value == "Deutsch" }
-        XCTAssertTrue(reread)
-        navigation.popViewController(animated: false)
-
-        try await capture(window, "voice")
-        withExtendedLifetime(observation) {}
-    }
-
-    /// The page follows the service a call would use. On Happy Server: its
-    /// voice, no allowance and no agent. A choice is the synced setting, and
-    /// the server's default again undoes it.
-    func testTheVoicePageFollowsTheService() async throws {
-        let (account, context, _) = try await rig()
-        let session = try XCTUnwrap(account.session)
-        var latest = SettingsSnapshot()
-        let observation = session.store.observeSettings { latest = $0 }
-        let voice = VoiceSettingsViewController(context: context, session: session)
-        let both = VoiceConfig(backends: [.stream, .elevenlabs], defaultBackend: .stream)
-        voice.fetchConfig = { both }
-        voice.loadsUsage = false
-        let (navigation, _) = try await host(voice)
-        let onServer = try await until { voice.shownRow("voice-service")?.value == "Happy Server" }
-        XCTAssertTrue(onServer)
-        XCTAssertEqual(voice.shownRowIDs, [["voice-service"], ["voice-language"], ["voice-preset"]])
-        XCTAssertEqual(voice.shownRow("voice-preset")?.value, Strings.Voice.serverDefault)
-
-        voice.tapRow("voice-service")
-        let picker = try await top(VoiceServiceViewController.self, in: navigation)
-        XCTAssertEqual(picker.shownRowIDs, [["voice-service:default", "voice-service:stream", "voice-service:elevenlabs"]])
-        XCTAssertEqual(picker.shownRow("voice-service:default")?.value, "✓")
-        XCTAssertEqual(picker.shownRow("voice-service:default")?.subtitle, "Happy Server")
-        XCTAssertNil(picker.shownRow("voice-service:elevenlabs")?.subtitle)
-        picker.tapRow("voice-service:elevenlabs")
-        let eleven = try await until { AccountSettings(latest).voiceBackend == .elevenlabs && voice.shownRow("voice-service")?.value == "ElevenLabs" }
-        XCTAssertTrue(eleven)
-        XCTAssertEqual(voice.shownRowIDs, [["voice-service"], ["voice-usage-retry"], ["voice-upgrade"], ["voice-language"], ["voice-agent-id", "voice-direct"]])
-
-        _ = try await until { navigation.topViewController === voice && navigation.transitionCoordinator == nil }
-        voice.tapRow("voice-service")
-        let again = try await top(VoiceServiceViewController.self, in: navigation)
-        _ = try await until { again.shownRow("voice-service:elevenlabs")?.value == "✓" }
-        again.tapRow("voice-service:default")
-        let followed = try await until { AccountSettings(latest).voiceBackend == nil && voice.shownRow("voice-service")?.value == "Happy Server" }
-        XCTAssertTrue(followed)
-        withExtendedLifetime(observation) {}
-    }
-
-    /// Every preset and the server's default, as voices.tsx lists them.
-    func testTheVoicePickerKeepsTheDefaultVoice() async throws {
-        let (account, context, _) = try await rig()
-        let session = try XCTUnwrap(account.session)
-        var latest = SettingsSnapshot()
-        let observation = session.store.observeSettings { latest = $0 }
-        let voice = VoiceSettingsViewController(context: context, session: session)
-        voice.fetchConfig = { VoiceConfig(backends: [.stream], defaultBackend: .stream) }
-        let (navigation, _) = try await host(voice)
-        _ = try await until { voice.shownRow("voice-preset") != nil }
-        voice.tapRow("voice-preset")
-        let picker = try await top(VoicePresetViewController.self, in: navigation)
-        XCTAssertEqual(picker.shownRowIDs.first?.count, VoicePreset.all.count + 1)
-        XCTAssertEqual(VoicePreset.all.count, 13)
-        XCTAssertEqual(picker.shownRow("voice-preset:default")?.value, "✓")
-        XCTAssertEqual(picker.shownRow("voice-preset:fable")?.subtitle, "British · Lively")
-        XCTAssertEqual(picker.shownFooters, [Strings.Voice.voicesFooter])
-        picker.tapRow("voice-preset:fable")
-        let kept = try await until { AccountSettings(latest).voiceAssistantVoice == "fable" && voice.shownRow("voice-preset")?.value == "Fable" }
-        XCTAssertTrue(kept)
-        withExtendedLifetime(observation) {}
-    }
-
-    /// A server without ElevenLabs: it stays listed and says what it needs. A
-    /// saved choice that can't run is said on the row, and the server's
-    /// default carries the call.
-    func testAServerWithoutElevenLabs() async throws {
-        let (account, context, _) = try await rig()
-        let session = try XCTUnwrap(account.session)
-        session.updateSettings(["voiceBackend": .string("elevenlabs")])
-        let voice = VoiceSettingsViewController(context: context, session: session)
-        let streamOnly = VoiceConfig(backends: [.stream], defaultBackend: .stream)
-        voice.fetchConfig = { streamOnly }
-        let (navigation, _) = try await host(voice)
-        let told = try await until { voice.shownFooters.contains(Strings.Voice.savedNotOffered(saved: .elevenlabs, current: .stream)) }
-        XCTAssertTrue(told, "\(voice.shownFooters)")
-        XCTAssertEqual(voice.shownRow("voice-service")?.value, "Happy Server")
-        XCTAssertEqual(voice.shownRowIDs, [["voice-service"], ["voice-language"], ["voice-preset"]])
-
-        voice.tapRow("voice-service")
-        let picker = try await top(VoiceServiceViewController.self, in: navigation)
-        XCTAssertEqual(picker.shownRowIDs, [["voice-service:default", "voice-service:stream", "voice-service:elevenlabs"]])
-        XCTAssertEqual(picker.shownRow("voice-service:elevenlabs")?.subtitle, Strings.Voice.needsOwnAgent)
-        navigation.popViewController(animated: false)
-
-        // With an agent of one's own the call is ElevenLabs, with no allowance
-        // from a server that has none, and no connection to choose.
-        session.updateSettings(["voiceCustomAgentId": .string("agent_mine"), "voiceBypassToken": .bool(true)])
-        let own = try await until { voice.shownRow("voice-service")?.value == "ElevenLabs" }
-        XCTAssertTrue(own)
-        XCTAssertEqual(voice.shownRowIDs, [["voice-service"], ["voice-language"], ["voice-agent-id"]])
-        XCTAssertEqual(voice.shownRow("voice-agent-id")?.value, "agent_mine")
-    }
-
-    /// A server that offers nothing says so.
-    func testAServerOfferingNoVoice() async throws {
-        let (account, context, _) = try await rig()
-        let session = try XCTUnwrap(account.session)
-        let voice = VoiceSettingsViewController(context: context, session: session)
-        voice.fetchConfig = { VoiceConfig(backends: [], defaultBackend: nil) }
-        _ = try await host(voice)
-        let told = try await until { voice.shownFooters.contains(Strings.Voice.noService) }
-        XCTAssertTrue(told, "\(voice.shownFooters)")
-        XCTAssertEqual(voice.shownRowIDs, [["voice-service"], ["voice-language"]])
-        XCTAssertNil(voice.shownRow("voice-service")?.value)
-        XCTAssertNotNil(voice.shownRow("voice-service")?.action)
-    }
-
-    private func top<Page: UIViewController>(_ page: Page.Type, in navigation: UINavigationController) async throws -> Page {
-        let opened = try await until { navigation.topViewController is Page && navigation.transitionCoordinator == nil }
-        XCTAssertTrue(opened, "\(page) didn't open: \(navigation.viewControllers)")
-        return try XCTUnwrap(navigation.topViewController as? Page)
-    }
-
     // MARK: Account, Backup & Restore
 
     func testBackupShowsTheKeyAndRestoreIsReachable() async throws {
@@ -527,7 +346,7 @@ final class HostedSettingsUnifiedTests: XCTestCase {
         _ = try await until { settings.shownRow("backup-restore") != nil }
         let search = try XCTUnwrap(settings.navigationItem.searchController)
         settings.willPresentSearchController(search)
-        for (query, id) in [("secret", "secret-key"), ("voice", "voice"), ("manage subscriptions", "manage-subscriptions"), ("link new", "link-device")] {
+        for (query, id) in [("secret", "secret-key"), ("manage subscriptions", "manage-subscriptions"), ("link new", "link-device")] {
             search.searchBar.text = query
             settings.updateSearchResults(for: search)
             XCTAssertTrue(settings.shownRowIDs.joined().contains(id), "\(query): \(settings.shownRowIDs)")
