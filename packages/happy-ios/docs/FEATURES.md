@@ -267,6 +267,7 @@ accident.
 - Voice requests stay on the active account's own confirmed server. This intentionally avoids silently signing the same account into Happy Cloud when a custom server is active.
 - Voice is a Happy account's only: credentials, usage and sessions come from its server, so a computer's Settings has no Voice page.
 - Status rows reuse the existing measured GroupedList/ItemRow and composer layout; no decorative waveform or separate speech-to-text substitute is used. Live microphone/speaker verification depends on the configured backend and available audio device. Not verified: a real ElevenLabs call, and voice audio on a real device.
+- [x] A Happy account's sessions in that same call (`CallAccount.happyCLI`, `LegacyCallTargets`): the button in home's header beside Settings, Settings' Voice row, the same bar, tools, prompt and device-local free time; Happy CLI and Happy Agent sessions listed, read, messaged (`source: voice`), switched between models where the computer allows, and new tasks and named bots started on Happy Agent. docs/agent-voice-call.md "Happy CLI sessions".
 
 ## Platform
 

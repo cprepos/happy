@@ -163,8 +163,13 @@ and fixtures remain. Preserve credential and push compatibility on upgrades.
   no usage request or Upgrade (`HostedLegacyVoiceGateTests`). Don't delete
   the engine, or turn it back on, without the user. DEBUG runs can
   (`HAPPY_RELAY_VOICE=1`) to look into it.
+- **A Happy account's sessions have the agent connection's call**
+  (`CallAccount.happyCLI`, `LegacyCallTargets` over the account's home feed,
+  chats, outbox, composer chips and `SessionStarter`; the button in
+  `LegacyHomeViewController`'s header beside Settings; docs/agent-voice-call.md
+  "Happy CLI sessions"). It never reads or writes the server's voice usage.
 - **An agent connection's voice call** (`HappyCore/Call`, `HappyUI/Call`) is
-  apart from that relay voice: home's three-bar button beside compose starts
+  apart from that relay voice, on a Happy account too: home's three-bar button beside compose starts
   it, and Telegram's in-call bar (`CallBarLayout`, `CallWaves`, adapted with
   Steve's permission) sits above the navigation bar and pushes the window
   down by its height. It talks to a hosted ElevenLabs agent of its own
