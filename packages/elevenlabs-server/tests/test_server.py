@@ -1,4 +1,4 @@
-"""Unit tests: token claims, agent map, 404, rate limiting, client IP, and the /rtc proxy."""
+"""Unit tests: token claims, agent map, 404, rate limiting, client IP, the account check and the /rtc proxy."""
 
 from __future__ import annotations
 
@@ -265,3 +265,145 @@ def test_proxy_upstream_down_502():
         assert r.status == 502
 
     run(with_client(srv.make_app(cfg(livekit_url="ws://127.0.0.1:1")), go))
+
+
+# --- account check ---
+
+GOOD, BAD = "good-account-token", "bad-account-token"
+TOKEN_ROUTE = "/v1/convai/conversation/token"
+AGENT = {"agent_id": "agent_happy_voice_el"}
+
+
+def fake_happy(status_for_good: int = 200) -> tuple[web.Application, list[str]]:
+    """The Happy server's GET /v1/account/profile behind its `authenticate` preHandler."""
+    seen: list[str] = []
+    up = web.Application()
+
+    async def profile(request: web.Request):
+        auth = request.headers.get("Authorization", "")
+        seen.append(auth)
+        if auth != f"Bearer {GOOD}":
+            return web.json_response({"error": "Invalid token"}, status=401)
+        return web.json_response({"id": "u1"}, status=status_for_good)
+
+    up.router.add_get("/v1/account/profile", profile)
+    return up, seen
+
+
+def with_happy(fn, status_for_good: int = 200, clock=None, **kw):
+    async def go():
+        happy, seen = fake_happy(status_for_good)
+        async with TestServer(happy) as upstream:
+            c = cfg(happy_server_url=f"http://127.0.0.1:{upstream.port}/", **kw)
+            app = srv.make_app(c, clock=clock) if clock else srv.make_app(c)
+            async with TestClient(TestServer(app)) as client:
+                await fn(client, seen)
+
+    run(go())
+
+
+def bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_config_auth_from_env():
+    base = {"LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET": "s", "ELEVENLABS_AGENTS": "a:b"}
+    c = srv.Config.from_env(base)
+    assert c.require_auth is False and c.happy_server_url == "" and c.auth_cache_seconds == 60
+    c = srv.Config.from_env({**base, "REQUIRE_HAPPY_AUTH": "1", "HAPPY_SERVER_URL": " https://happy.example ", "HAPPY_AUTH_CACHE_SECONDS": "5"})
+    assert c.require_auth is True and c.happy_server_url == "https://happy.example" and c.auth_cache_seconds == 5
+
+
+def test_enforced_valid_token_200_and_cached():
+    t = [0.0]
+
+    async def go(client, seen):
+        for _ in range(2):
+            r = await client.get(TOKEN_ROUTE, params=AGENT, headers=bearer(GOOD))
+            assert r.status == 200
+            assert "token" in await r.json()
+        assert seen == [f"Bearer {GOOD}"]  # the second call came from the cache
+        t[0] += 61.0  # past the cache: asked again
+        assert (await client.get(TOKEN_ROUTE, params=AGENT, headers=bearer(GOOD))).status == 200
+        assert len(seen) == 2
+
+    with_happy(go, require_auth=True, clock=lambda: t[0])
+
+
+@pytest.mark.parametrize("headers", [bearer(BAD), {}, {"Authorization": "Bearer "}, {"Authorization": f"Basic {GOOD}"}])
+def test_enforced_refused_or_missing_token_401(headers):
+    async def go(client, seen):
+        r = await client.get(TOKEN_ROUTE, params=AGENT, headers=headers)
+        assert r.status == 401
+        body = await r.json()
+        assert body["detail"]["status"] == "invalid_api_key"
+        assert "token" not in body
+
+    with_happy(go, require_auth=True)
+
+
+def test_enforced_refused_token_is_not_cached():
+    async def go(client, seen):
+        for _ in range(2):
+            assert (await client.get(TOKEN_ROUTE, params=AGENT, headers=bearer(BAD))).status == 401
+        assert len(seen) == 2
+
+    with_happy(go, require_auth=True)
+
+
+def test_enforced_check_before_agent_lookup():
+    # an unknown caller learns nothing about which agents exist
+    async def go(client, seen):
+        assert (await client.get(TOKEN_ROUTE, params={"agent_id": "agent_nope"})).status == 401
+        assert (await client.get(TOKEN_ROUTE, params={"agent_id": "agent_nope"}, headers=bearer(GOOD))).status == 404
+
+    with_happy(go, require_auth=True)
+
+
+def test_enforced_happy_server_unreachable_fails_closed():
+    async def go(client):
+        r = await client.get(TOKEN_ROUTE, params=AGENT, headers=bearer(GOOD))
+        assert r.status == 503
+        body = await r.json()
+        assert body["detail"]["status"] == "auth_unavailable"
+        assert "token" not in body
+
+    run(with_client(srv.make_app(cfg(require_auth=True, happy_server_url="http://127.0.0.1:1")), go))
+
+
+def test_enforced_happy_server_error_fails_closed():
+    async def go(client, seen):
+        r = await client.get(TOKEN_ROUTE, params=AGENT, headers=bearer(GOOD))
+        assert r.status == 503 and "token" not in await r.json()
+
+    with_happy(go, status_for_good=500, require_auth=True)
+
+
+def test_enforced_without_happy_server_url_fails_closed():
+    async def go(client):
+        assert (await client.get(TOKEN_ROUTE, params=AGENT, headers=bearer(GOOD))).status == 503
+
+    run(with_client(srv.make_app(cfg(require_auth=True)), go))
+
+
+def test_not_enforced_answers_everyone_and_logs_the_check(caplog):
+    caplog.set_level("INFO", logger="elevenlabs_server")
+
+    async def go(client, seen):
+        assert (await client.get(TOKEN_ROUTE, params=AGENT)).status == 200
+        assert (await client.get(TOKEN_ROUTE, params=AGENT, headers=bearer(BAD))).status == 200
+        assert (await client.get(TOKEN_ROUTE, params=AGENT, headers=bearer(GOOD))).status == 200
+        assert (await client.get("/health")).status == 200
+
+    with_happy(go)
+    text = caplog.text
+    assert "auth=missing" in text and "auth=invalid" in text and "auth=ok" in text
+    # the token itself is never logged
+    assert GOOD not in text and BAD not in text
+
+
+def test_health_says_whether_auth_is_enforced():
+    async def go(client):
+        assert (await (await client.get("/health")).json())["auth"] == "enforce"
+
+    run(with_client(srv.make_app(cfg(require_auth=True)), go))

@@ -6,6 +6,10 @@
 #   docker compose -p elevenlabs-server -f compose.elevenlabs.yml --env-file .env up -d
 # The LiveKit key/secret are happy-server's (LIVEKIT_API_KEY/LIVEKIT_API_SECRET in .env); move the
 # LiveKit compute by setting ELEVENLABS_LIVEKIT_URL in .env.
+# The account check: token calls carry the app's Happy account token, checked against
+# HAPPY_SERVER_URL's GET /v1/account/profile. It is only reported in the access log
+# (auth=ok/missing/invalid/unavailable) until ELEVENLABS_REQUIRE_HAPPY_AUTH=1 in .env, which
+# refuses a missing or refused token (401) and fails closed when the Happy server can't answer (503).
 name: elevenlabs-server
 
 services:
@@ -22,6 +26,9 @@ services:
       ELEVENLABS_AGENTS: ${ELEVENLABS_AGENTS:-agent_happy_voice_el:happy-voice-el}
       TOKEN_TTL_SECONDS: ${ELEVENLABS_TOKEN_TTL_SECONDS:-600}
       RATE_LIMIT_PER_MINUTE: ${ELEVENLABS_RATE_LIMIT_PER_MINUTE:-30}
+      HAPPY_SERVER_URL: ${ELEVENLABS_HAPPY_SERVER_URL:-https://happy.girthbass.duckdns.org}
+      REQUIRE_HAPPY_AUTH: ${ELEVENLABS_REQUIRE_HAPPY_AUTH:-0}
+      HAPPY_AUTH_CACHE_SECONDS: ${ELEVENLABS_HAPPY_AUTH_CACHE_SECONDS:-60}
       PORT: "8080"
     ports:
       - "127.0.0.1:${ELEVENLABS_SERVER_PORT:-3015}:8080"

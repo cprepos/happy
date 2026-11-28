@@ -4,11 +4,19 @@ The ElevenLabs Swift SDK (3.4.0) makes one HTTP call before a call:
 
     GET <apiEndpoint>?agent_id=<id>&source=swift_sdk&version=3.4.0
 
-with no auth header, and wants 200 {"token": "<LiveKit JWT>"}. It then connects LiveKit to
+with no auth header, and wants 200 {"token": "<LiveKit JWT>"}. Our app asks it itself, with the
+person's Happy account token as `Authorization: Bearer`, and hands the SDK the JWT. It then connects LiveKit to
 `websocketUrl` (LiveKit appends /rtc, or /rtc/v1 with a fall back to /rtc on 404, and may call
 GET /rtc/validate after a failure). This server answers the token call for a configured set of
 agents (minting a JWT that dispatches the named LiveKit agent into a fresh room) and passes
 /rtc* through to LIVEKIT_URL, so the app only ever knows this server's address.
+
+The account check: a bearer token is checked against the Happy server's GET /v1/account/profile
+(the server's own `authenticate` preHandler: 200 for a valid token of an existing account, 401
+otherwise). Valid tokens are remembered for HAPPY_AUTH_CACHE_SECONDS, keyed by their SHA-256, never
+the token itself. With REQUIRE_HAPPY_AUTH=1 a missing or refused token is 401 and an unreachable
+Happy server is 503 (fail closed); with it off (the default, for the rollout) every call is still
+answered and the access log says what the check found (auth=ok/missing/invalid/unavailable).
 
 Environment:
     LIVEKIT_URL            ws(s)://host:port of the LiveKit server (signaling)
@@ -18,12 +26,16 @@ Environment:
     TOKEN_TTL_SECONDS      default 600
     RATE_LIMIT_PER_MINUTE  token calls per client IP per minute, default 30 (burst the same)
     TRUSTED_PROXIES        CIDRs whose X-Forwarded-For is believed, default loopback + private
+    HAPPY_SERVER_URL       the Happy server the account token is checked against
+    REQUIRE_HAPPY_AUTH     1 to refuse token calls without a valid Happy account token, default 0
+    HAPPY_AUTH_CACHE_SECONDS  how long a valid token is remembered, default 60
     PORT                   default 8080
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import ipaddress
 import logging
 import os
@@ -63,6 +75,10 @@ class Config:
     token_ttl: int = 600
     rate_per_minute: int = 30
     trusted_proxies: list[ipaddress._BaseNetwork] = field(default_factory=list)
+    happy_server_url: str = ""
+    require_auth: bool = False
+    auth_cache_seconds: float = 60.0
+    auth_timeout: float = 5.0
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Config":
@@ -77,6 +93,9 @@ class Config:
             trusted_proxies=parse_cidrs(
                 env.get("TRUSTED_PROXIES", "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16")
             ),
+            happy_server_url=env.get("HAPPY_SERVER_URL", "").strip(),
+            require_auth=env.get("REQUIRE_HAPPY_AUTH", "0").strip().lower() in ("1", "true", "yes", "on"),
+            auth_cache_seconds=float(env.get("HAPPY_AUTH_CACHE_SECONDS", "60")),
         )
 
 
@@ -149,6 +168,62 @@ class RateLimiter:
         return True
 
 
+def bearer_token(request: web.Request) -> str | None:
+    """The token of an `Authorization: Bearer <token>` header, or None."""
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    token = token.strip()
+    return token if scheme.lower() == "bearer" and token else None
+
+
+class AccountCheck:
+    """Whether a Happy account token is valid, asked of the Happy server and remembered briefly.
+
+    `check` answers "ok", "invalid" (the server refused it) or "unavailable" (no answer, or a 5xx).
+    Only "ok" is remembered, keyed by the token's SHA-256.
+    """
+
+    PATH = "/v1/account/profile"
+
+    def __init__(self, base_url: str, ttl: float, timeout: float = 5.0, clock=time.monotonic):
+        self.url = base_url.rstrip("/") + self.PATH if base_url else ""
+        self.ttl = ttl
+        self.timeout = timeout
+        self.clock = clock
+        self.valid: dict[bytes, float] = {}  # sha256(token) -> expiry
+
+    async def check(self, session: aiohttp.ClientSession, token: str) -> str:
+        key = hashlib.sha256(token.encode()).digest()
+        now = self.clock()
+        expiry = self.valid.get(key)
+        if expiry is not None:
+            if now < expiry:
+                return "ok"
+            del self.valid[key]
+        if not self.url:
+            return "unavailable"
+        try:
+            async with session.get(
+                self.url,
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as r:
+                status = r.status
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            log.warning("account check failed: %s", type(e).__name__)
+            return "unavailable"
+        if status == 200:
+            if self.ttl > 0:
+                if len(self.valid) > 10000:  # forget expired entries
+                    self.valid = {k: v for k, v in self.valid.items() if v > now}
+                self.valid[key] = now + self.ttl
+            return "ok"
+        if status >= 500:
+            log.warning("account check: Happy server answered %d", status)
+            return "unavailable"
+        return "invalid"
+
+
 def client_ip(request: web.Request, trusted: list[ipaddress._BaseNetwork]) -> str:
     """The peer, or the last X-Forwarded-For hop when the peer is a trusted proxy (Caddy)."""
     peer = request.remote or ""
@@ -192,12 +267,14 @@ def el_error(status: int, code: str, message: str) -> web.Response:
 
 CFG = web.AppKey("cfg", Config)
 LIMITER = web.AppKey("limiter", RateLimiter)
+ACCOUNTS = web.AppKey("accounts", AccountCheck)
 HTTP = web.AppKey("http", aiohttp.ClientSession)
 LOG = web.RequestKey("log", dict)  # what the access log line shows
 
 
 async def health(request: web.Request) -> web.Response:
-    return web.json_response({"status": "ok", "agents": len(request.app[CFG].agents)})
+    cfg = request.app[CFG]
+    return web.json_response({"status": "ok", "agents": len(cfg.agents), "auth": "enforce" if cfg.require_auth else "off"})
 
 
 async def conversation_token(request: web.Request) -> web.Response:
@@ -206,6 +283,13 @@ async def conversation_token(request: web.Request) -> web.Response:
     request[LOG]["client_ip"] = ip
     if not request.app[LIMITER].allow(ip):
         return el_error(429, "rate_limit_exceeded", "Too many requests, slow down.")
+    token = bearer_token(request)
+    auth = "missing" if token is None else await request.app[ACCOUNTS].check(request.app[HTTP], token)
+    request[LOG]["auth"] = auth
+    if cfg.require_auth and auth != "ok":
+        if auth == "unavailable":
+            return el_error(503, "auth_unavailable", "The account check is not available, try again.")
+        return el_error(401, "invalid_api_key", "A valid Happy account token is required.")
     agent_id = request.query.get("agent_id", "")
     request[LOG]["agent_id"] = agent_id
     agent_name = cfg.agents.get(agent_id)
@@ -316,6 +400,8 @@ async def access_log(request: web.Request, handler):
         extra = ""
         if ctx.get("agent_id") is not None:
             extra += f" agent_id={ctx['agent_id']!r}"
+        if ctx.get("auth"):
+            extra += f" auth={ctx['auth']}"
         if ctx.get("room"):
             extra += f" room={ctx['room']}"
         if ctx.get("ws"):
@@ -328,6 +414,7 @@ def make_app(cfg: Config, clock=time.monotonic) -> web.Application:
     app = web.Application(middlewares=[access_log])
     app[CFG] = cfg
     app[LIMITER] = RateLimiter(cfg.rate_per_minute, clock=clock)
+    app[ACCOUNTS] = AccountCheck(cfg.happy_server_url, cfg.auth_cache_seconds, cfg.auth_timeout, clock=clock)
 
     async def http_session(app: web.Application):
         app[HTTP] = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=10, sock_read=None))
@@ -349,7 +436,12 @@ def main() -> None:
         raise SystemExit("LIVEKIT_API_KEY and LIVEKIT_API_SECRET are required")
     if not cfg.agents:
         raise SystemExit("ELEVENLABS_AGENTS is empty")
-    log.info("agents=%s livekit=%s ttl=%ds", sorted(cfg.agents), cfg.livekit_url, cfg.token_ttl)
+    if cfg.require_auth and not cfg.happy_server_url:
+        raise SystemExit("REQUIRE_HAPPY_AUTH needs HAPPY_SERVER_URL")
+    log.info(
+        "agents=%s livekit=%s ttl=%ds auth=%s happy=%s",
+        sorted(cfg.agents), cfg.livekit_url, cfg.token_ttl, "enforce" if cfg.require_auth else "off", cfg.happy_server_url or "-",
+    )
     web.run_app(make_app(cfg), host="0.0.0.0", port=int(os.environ.get("PORT", "8080")), access_log=None, print=None)
 
 
