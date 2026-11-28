@@ -13,8 +13,6 @@ public struct PermissionButton: Equatable, Sendable {
         case allowAllEdits
         /// claude.permissions.yesAllowEverything
         case allowEverything
-        /// claude.permissions.yesAskEachTime
-        case allowManual
         /// claude.permissions.yesForTool
         case allowForTool
         /// claude.permissions.noTellClaude
@@ -25,6 +23,7 @@ public struct PermissionButton: Equatable, Sendable {
         case codexAllowForSession
         /// codex.permissions.stopAndExplain
         case codexAbort
+        case allowManual // addons: claude.permissions.yesAskEachTime
     }
 
     public var kind: Kind
@@ -82,39 +81,28 @@ public enum ChatPermissionButtons {
         let forTool = approved && isToolAllowed(toolName, input: toolInput, allowedTools: permission.allowedTools)
         let allEdits = approved && permission.mode == "acceptEdits"
         let everything = approved && permission.mode == "bypassPermissions"
-        // `default` marks the manual button only on a plan, the one place that
-        // button exists; every other tool's plain "Yes" sends no mode at all.
-        let manual = approved && planNames.contains(toolName) && permission.mode == "default"
-        let plain = approved && !allEdits && !everything && !manual && !forTool
-        var buttons = [PermissionButton(kind: .allow, selected: plain, inactive: denied || allEdits || everything || manual || forTool, maxLines: 1)]
+        let plain = approved && !allEdits && !everything && !forTool
+        var buttons = [PermissionButton(kind: .allow, selected: plain, inactive: denied || allEdits || everything || forTool, maxLines: 1)]
         if editNames.contains(toolName) {
-            buttons.append(PermissionButton(kind: .allowAllEdits, selected: allEdits, inactive: denied || plain || everything || manual || forTool, maxLines: 2))
+            buttons.append(PermissionButton(kind: .allowAllEdits, selected: allEdits, inactive: denied || plain || everything || forTool, maxLines: 2))
         }
         if planNames.contains(toolName) {
-            buttons.append(PermissionButton(kind: .allowEverything, selected: everything, inactive: denied || plain || allEdits || manual || forTool, maxLines: 2))
-            buttons.append(PermissionButton(kind: .allowManual, selected: manual, inactive: denied || plain || allEdits || everything || forTool, maxLines: 2))
+            buttons.append(PermissionButton(kind: .allowEverything, selected: everything, inactive: denied || plain || allEdits || forTool, maxLines: 2))
         }
         if !toolName.isEmpty && !editNames.contains(toolName) {
             buttons.append(PermissionButton(kind: .allowForTool, selected: forTool, inactive: denied || plain || allEdits || everything, maxLines: 2))
         }
+        addonsAddManual(to: &buttons, toolName: toolName, approved: approved, denied: denied, mode: permission.mode) // addons
         buttons.append(PermissionButton(kind: .deny, selected: denied, inactive: approved, maxLines: 2))
         return buttons
     }
 
-    /// Approving a plan is the moment the session leaves plan mode, so the
-    /// answer names the mode it lands in. Plain "Yes" lands on `auto`: saying
-    /// yes to a plan means "go do it", while `default` stops for every tool
-    /// call and reads as the approval not having taken — people who want that
-    /// press `allowManual` instead. A CLI too old to parse `auto` would drop
-    /// the mode and leave the session in plan mode, so it keeps `default`.
-    public static func reply(_ kind: PermissionButton.Kind, toolName: String, toolInput: JSONValue, cliVersion: String? = nil) -> PermissionReply {
+    public static func reply(_ kind: PermissionButton.Kind, toolName: String, toolInput: JSONValue, cliVersion: String? = nil) -> PermissionReply { // addons: cliVersion
         switch kind {
         case .allow:
-            guard planNames.contains(toolName) else { return PermissionReply(allow: true) }
-            let mode = AgentDefaults.permissionModeSupportedByCli("auto", cliVersion: cliVersion) ? "auto" : "default"
-            return PermissionReply(allow: true, mode: mode, permissionMode: mode)
-        case .allowManual:
-            return PermissionReply(allow: true, mode: "default", permissionMode: "default")
+            if let reply = addonsPlanAllow(toolName: toolName, cliVersion: cliVersion) { return reply } // addons
+            return PermissionReply(allow: true, permissionMode: planNames.contains(toolName) ? "default" : nil)
+        case .allowManual: return addonsManualReply // addons
         case .allowAllEdits:
             return PermissionReply(allow: true, mode: "acceptEdits", permissionMode: "acceptEdits")
         case .allowEverything:
