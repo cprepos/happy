@@ -126,3 +126,25 @@ its key prefix (for example `native.compute.`) to `otherPrefixes` in
 `packages/happy-ios/Tests/HappyCoreTests/AccountKindNamingTests.swift`. That
 allowlist is ours, upstream's test has none, and a prefix missing from it
 fails `testEveryLanguageHasTheKindsWords`.
+
+## Our Docs
+
+Upstream docs keep at most one `<!-- addons -->` pointer line; our text lives
+in these files (and the `*.addons.md` files next to upstream docs):
+
+- `docs/deployment.addons.md`: our server's optional Redis and S3, standalone
+  mode, extra env vars.
+- `docs/plans/codex-app-server-migration.addons.md`: the Codex version check
+  without a default model.
+- `docs/plans/android-parity.md`: plan for bringing Android up to the iOS app.
+- `docs/plans/happyify-desktop-sync.md`: desktop app sessions in the daemon.
+- `browser-stack/README.md`, `browser-stack/browser/README.md`,
+  `browser-stack/browser/docs/per-chat-pods-plan.md`,
+  `browser-stack/browser/filler/README.md`: the live browser and the filler.
+- `selfhost/README.md`, `selfhost/VOICE_SERVICES.md`,
+  `selfhost/happy-agent/README.md`, `selfhost/mac-voice/README.md`,
+  `selfhost/mac-voice/experiments/README.md`, `selfhost/vault/README.md`,
+  `selfhost/vault/docs/plan.md`: the self-hosted stack.
+- `packages/happy-server-rs/docs/addons.md`: the Rust server's addons.
+- Skills: `.agents/skills/happy-upstream-management/SKILL.md`,
+  `.agents/skills/happy-ios-ota/SKILL.md`, `.agents/skills/agent-vault/SKILL.md`.
