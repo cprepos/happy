@@ -452,7 +452,7 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
     }
 
     /// The person's text size, as the composer draws it.
-    private var textScale: TextScale? {
+    var textScale: TextScale? { // addons: read by +Addons
         traitCollection.textEnvironment?.scale
     }
 
@@ -465,7 +465,7 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
         return true
     }
 
-    private func layout(width: CGFloat) -> AgentInputLayout {
+    func layout(width: CGFloat) -> AgentInputLayout { // addons: read by +Addons
         // Measured before the first trait update: measure what will be drawn.
         syncTextSize()
         let screenWidth = self.screenWidth
@@ -480,26 +480,8 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
             panel: card.panelInput(width: innerWidth),
             usageWeek: usage?.weekPercent == nil ? nil : weekSize,
             usageContext: usage?.context == nil ? nil : contextButton.labelSize,
-            browserText: liveBrowserText
+            browserText: liveBrowserText // addons
         ))
-    }
-
-    /// The status row's style at the person's text size: what the
-    /// live-browser line is drawn in.
-    var statusStyle: TextStyle {
-        textScale.map { TextStyles.composerStatus.scaled($0) } ?? TextStyles.composerStatus
-    }
-
-    /// The card at `width`, in the composer's coordinates.
-    func cardFrame(fitting width: CGFloat) -> CGRect {
-        layout(width: width).card
-    }
-
-    /// The card and the status row's top (the card's, with no row), in
-    /// the composer's coordinates: where the live browser's player stands.
-    var liveBrowserAnchor: (card: CGRect, top: CGFloat) {
-        let layout = layout(width: bounds.width)
-        return (layout.card, (layout.status ?? layout.browser)?.frame.minY ?? layout.card.minY)
     }
 
     override func layoutSubviews() {
