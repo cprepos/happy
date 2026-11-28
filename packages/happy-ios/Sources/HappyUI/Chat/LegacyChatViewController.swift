@@ -1067,7 +1067,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
     /// At the right only Compose, a glass circle as Back is: the session's
     /// permission mode and details are on its profile, which the title opens.
     private var composeItems: [UIBarButtonItem] {
-        [HeaderBar.composeItem { [weak self] in self?.compose() }]
+        HeaderBar.trailing([.compose: HeaderBar.composeItem { [weak self] in self?.compose() }, .call: voiceCallItem]) // addons: the relay voice's phone
     }
 
     /// The name as the header says it (`updateHeader`).

@@ -96,6 +96,7 @@ final class CallBarButtonItem: UIBarButtonItem {
         })
         accessibilityIdentifier = "voice-call"
         NotificationCenter.default.addObserver(self, selector: #selector(callChanged), name: CallController.stateDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(callChanged), name: .voiceStateChanged, object: nil) // addons: the relay voice
         update(animated: false)
     }
 
@@ -107,6 +108,7 @@ final class CallBarButtonItem: UIBarButtonItem {
         let live = CallController.shared.state.isLive
         accessibilityLabel = live ? Strings.Call.end : Strings.Call.start
         tintColor = live ? UIColor(Palette.CallButton.hangUp) : nil
+        if !live { tintColor = Self.relayVoiceTint } // addons: blue while the relay voice runs
         guard live != self.live else { return }
         self.live = live
         let image = live ? Self.hangUp : Self.phone

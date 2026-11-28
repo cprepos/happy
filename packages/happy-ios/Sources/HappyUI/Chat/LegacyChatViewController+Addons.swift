@@ -167,4 +167,23 @@ extension LegacyChatViewController {
         }
     }
 }
+
+// MARK: The header's phone
+
+extension LegacyChatViewController {
+    /// The header's phone, beside Compose: the relay voice on this chat,
+    /// exactly as the blue voice line over the composer starts it. With no
+    /// voice running a tap starts one on this chat; while one runs the tap
+    /// opens its sheet (mute, close), as tapping the blue line does: both
+    /// go through `VoiceCoordinator.start`. The phone is blue while the
+    /// voice runs (`CallBarButtonItem.relayVoiceTint`).
+    var voiceCallItem: UIBarButtonItem {
+        HeaderBar.callItem { [weak self] in self?.startVoiceFromHeader() }
+    }
+
+    private func startVoiceFromHeader() {
+        view.endEditing(true)
+        VoiceCoordinator.shared.start(account: account, sessionId: chatId, presenting: self)
+    }
+}
 #endif
