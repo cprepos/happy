@@ -197,26 +197,17 @@ struct HomeRowDrawing: Sendable {
             guard let frame else { return }
             parts.append(to: &plan, at: frame)
         }
-        func harnessText(_ name: String?, _ style: TextStyle) -> HomeRowHarnessText? {
-            name.map { HomeRowHarnessText(name: measured($0, style), separator: measured(HomeRowHarness.separator, style)) }
-        }
-        func drawHarness(_ name: String?, _ style: TextStyle, _ color: ColorToken, separator: CGRect?, frame: CGRect?) {
-            if let separator { text(HomeRowHarness.separator, style, color, separator) }
-            if let name, let frame, frame.width > 0 { text(name, style, color, frame) }
-        }
-        func session(_ row: SessionRow, archived: Bool, flatLayout: Bool, groupedByHost: Bool = false) {
+        let isGrouped = grouped // addons: read by session's own grouped
+        func session(_ row: SessionRow, archived: Bool, flatLayout: Bool? = nil, groupedByHost: Bool = false) { // addons: HomeRowDrawing+Addons
+            let grouped = flatLayout.map { !$0 } ?? isGrouped // addons
             let name = row.title ?? catalog("session.newChat")
-            // After the worktree on its line, `feature-x · OpenCode`. A chat with
-            // no worktree, or grouped by host, has it as its own text at the head.
-            let onWorktreeLine = !groupedByHost && row.workspaceName != nil
-            let status = row.state == .permissionRequired ? catalog("status.permissionRequired") : row.state == .inputRequired ? catalog("status.inputRequired") : row.corner != .timestamp ? catalog("status.unread") : nil
-            let place = onWorktreeLine ? [row.hostName, row.workspaceName, row.harnessName] : [row.harnessName, row.hostName, row.workspaceName]
-            plan.accessibilityLabel = ([name, status, row.projectName] + place + [row.timestamp]).compactMap { $0 }.joined(separator: ", ")
+            plan.accessibilityLabel = [name, row.state == .permissionRequired ? catalog("status.permissionRequired") : row.state == .inputRequired ? catalog("status.inputRequired") : row.corner != .timestamp ? catalog("status.unread") : nil, row.projectName, row.workspaceName, row.timestamp].compactMap { $0 }.joined(separator: ", ")
+            if let label = Self.locatedAccessibilityLabel(row, name: name, groupedByHost: groupedByHost, catalog: catalog) { plan.accessibilityLabel = label } // addons
             plan.avatar = row.avatar
-            if !flatLayout { plan.avatar?.harness = nil }
-            plan.avatarAlpha = archived || (flatLayout && row.faded) ? 0.6 : 1
-            plan.contentAlpha = archived || (flatLayout && row.faded) ? 0.6 : 1
-            if !flatLayout {
+            if grouped { plan.avatar?.harness = nil }
+            plan.avatarAlpha = archived || (!grouped && row.faded) ? 0.6 : 1
+            plan.contentAlpha = archived || (!grouped && row.faded) ? 0.6 : 1
+            if grouped {
                 plan.accessibilityLabel = [name, row.timestamp].joined(separator: ", ")
                 let layout = ProjectChatRowLayout(width: rowWidth, name: measured(name, TextStyles.projectName), corner: row.corner == .timestamp ? measured(row.timestamp, TextStyles.projectTimestamp) : .fixed(width: ProjectListMetrics.chatDotSize, height: ProjectListMetrics.chatDotSize))
                 plan.size = layout.size
@@ -230,7 +221,7 @@ struct HomeRowDrawing: Sendable {
                 let avatarSize = inCard ? HomeCardLayout.Metrics.sessionAvatar : FlatSessionRowLayout.Metrics.avatarSize
                 separatorX = FlatSessionRowLayout.Metrics.contentX(avatar: avatarSize)
                 // In a card, the card draws the hairline.
-                let layout = FlatSessionRowLayout(.init(width: rowWidth, title: measured(name, TextStyles.sessionTitle), timestamp: measured(row.timestamp, TextStyles.sessionTimestamp), project: measured(row.projectName, TextStyles.sessionProject), workspace: row.workspaceName.map { measured($0, TextStyles.sessionWorkspace) }, leadingHarness: onWorktreeLine ? nil : row.harnessName.map { measured($0, TextStyles.sessionHarness) }, host: row.hostName.map { measured($0, TextStyles.sessionWorkspace) }, branchIcon: environment.rows.branchIcon, changes: row.changes == nil ? nil : changesSize(parts).size, draftIcon: row.hasDraft ? draftBox : nil, showsDivider: !inCard && row.showsDivider, lines: environment.rows.sessionLines, avatarSize: avatarSize, harness: onWorktreeLine ? harnessText(row.harnessName, TextStyles.sessionWorkspace) : nil))
+                let layout = FlatSessionRowLayout(Self.located(.init(width: rowWidth, title: measured(name, TextStyles.sessionTitle), timestamp: measured(row.timestamp, TextStyles.sessionTimestamp), project: measured(row.projectName, TextStyles.sessionProject), workspace: row.workspaceName.map { measured($0, TextStyles.sessionWorkspace) }, branchIcon: environment.rows.branchIcon, changes: row.changes == nil ? nil : changesSize(parts).size, draftIcon: row.hasDraft ? draftBox : nil, showsDivider: !inCard && row.showsDivider, lines: environment.rows.sessionLines, avatarSize: avatarSize), row, groupedByHost: groupedByHost, measured: measured)) // addons
                 plan.size = layout.size
                 plan.avatarFrame = layout.avatar
                 plan.avatarAlpha = row.faded ? 0.5 : 1
@@ -239,12 +230,7 @@ struct HomeRowDrawing: Sendable {
                 if row.corner == .timestamp { text(row.timestamp, TextStyles.sessionTimestamp, Palette.textSecondary, layout.timestamp) }
                 else { fill(row.corner == .blockedDot ? Palette.sessionBlockedDot : Palette.sessionReadyDot, layout.dot, round: true) }
                 text(row.projectName, TextStyles.sessionProject, Palette.textSecondary, layout.project)
-                if !onWorktreeLine, let name = row.harnessName, let frame = layout.harness { text(name, TextStyles.sessionHarness, Palette.textSecondary, frame) }
-                if let frame = layout.hostIcon { plan.marks.append(.icon("desktop-outline", 13, Palette.textSecondary, frame)) }
-                // A name with no room left is not drawn: at width 0 text isn't held to its frame.
-                if let name = row.hostName, let frame = layout.host, frame.width > 0 || layout.harness == nil { text(name, TextStyles.sessionWorkspace, Palette.textSecondary, frame) }
-                if let name = row.workspaceName, let frame = layout.workspace, frame.width > 0 || layout.harness == nil { text(name, TextStyles.sessionWorkspace, Palette.textSecondary, frame) }
-                if onWorktreeLine { drawHarness(row.harnessName, TextStyles.sessionWorkspace, Palette.textSecondary, separator: layout.harnessSeparator, frame: layout.harness) }
+                if let marks = Self.locationMarks(row, layout, groupedByHost: groupedByHost) { plan.marks += marks } else if let name = row.workspaceName, let frame = layout.workspace { text(name, TextStyles.sessionWorkspace, Palette.textSecondary, frame) } // addons
                 if let frame = layout.branchIcon { plan.marks.append(.icon("git-branch-outline", 13, Palette.textSecondary, frame)) }
                 if let frame = layout.draftIcon { plan.marks.append(.icon("create-outline", 13, Palette.textSecondary, frame)) }
                 drawChanges(parts, at: layout.changes)
@@ -253,13 +239,10 @@ struct HomeRowDrawing: Sendable {
             }
         }
         switch row {
-        case .flat(.session(let row)): session(row, archived: false, flatLayout: !grouped)
-        case .project(.bot(let row)), .project(.task(let row)): session(row, archived: false, flatLayout: !grouped)
-        // A chat grouped by host is the flat list's row, under a heading.
-        case .project(.chat(let row)): session(row, archived: false, flatLayout: true, groupedByHost: true)
-        // An archived chat belongs to no checkout any more: the flat list's
-        // row, faded, so it keeps its project, host and harness name.
-        case .project(.archived(let row)): session(row, archived: true, flatLayout: true)
+        case .flat(.session(let row)): session(row, archived: false)
+        case .project(.bot(let row)), .project(.task(let row)): session(row, archived: false)
+        case .project(.chat(let row)): session(row, archived: false, flatLayout: true, groupedByHost: true) // addons: a chat grouped by host is the flat list's row
+        case .project(.archived(let row)): session(row, archived: true, flatLayout: true) // addons: the flat list's row, faded, keeping its host and harness
         case .flat(.dayHeader), .project(.section), .project(.archiveHeader):
             // Only the room between two cards.
             plan.size = CGSize(width: width, height: HomeCardLayout.Metrics.gap)
@@ -279,22 +262,21 @@ struct HomeRowDrawing: Sendable {
             plan.accessibilityLabel = name; plan.isHeading = true
         case .project(.project(let entry)):
             let parts = changes(entry.changes, flat: false)
-            let layout = ProjectCardLayout(.init(width: rowWidth, hairline: environment.rows.hairline, name: measured(entry.name, TextStyles.projectName), harness: entry.harnessName.map { measured($0, TextStyles.sessionHarness) }, showsDot: entry.activity.blocked || entry.activity.unread, changes: entry.changes == nil ? nil : .fixed(changesSize(parts).size), showsAdd: entry.origin != nil, showsTree: entry.worktreeCount > 0))
+            let layout = ProjectCardLayout(.init(width: rowWidth, hairline: environment.rows.hairline, name: measured(entry.name, TextStyles.projectName), harness: entry.harnessName.map { measured($0, TextStyles.sessionHarness) }, showsDot: entry.activity.blocked || entry.activity.unread, changes: entry.changes == nil ? nil : .fixed(changesSize(parts).size), showsAdd: entry.origin != nil, showsTree: entry.worktreeCount > 0)) // addons
             plan.size = layout.size; plan.avatar = entry.avatar; plan.avatarFrame = layout.avatar; plan.addFrame = layout.add
             title(entry.name, style: TextStyles.projectName, frame: layout.name, working: entry.activity.working)
-            if let name = entry.harnessName, let frame = layout.harness { text(name, TextStyles.sessionHarness, Palette.textSecondary, frame) }
             fill(Palette.textSecondary, layout.stem); activity(entry.activity, frame: layout.dot)
-            drawChanges(parts, at: layout.changes); plan.accessibilityLabel = [entry.name, entry.harnessName].compactMap { $0 }.joined(separator: ", ")
+            drawChanges(parts, at: layout.changes); plan.accessibilityLabel = entry.name
+            if let name = entry.harnessName { if let frame = layout.harness { text(name, TextStyles.sessionHarness, Palette.textSecondary, frame) }; plan.accessibilityLabel = [entry.name, name].joined(separator: ", ") } // addons
         case .project(.worktree(let worktree, let last)):
             let parts = changes(worktree.changes, flat: false)
-            let layout = WorktreeRowLayout(.init(width: rowWidth, hairline: environment.rows.hairline, label: measured(worktree.title, TextStyles.worktreeName), showsDot: worktree.activity.blocked || worktree.activity.unread, changes: worktree.changes == nil ? nil : .fixed(changesSize(parts).size), last: last, harness: harnessText(worktree.harnessName, TextStyles.worktreeName)))
+            let layout = WorktreeRowLayout(.init(width: rowWidth, hairline: environment.rows.hairline, label: measured(worktree.title, TextStyles.worktreeName), showsDot: worktree.activity.blocked || worktree.activity.unread, changes: worktree.changes == nil ? nil : .fixed(changesSize(parts).size), last: last, harness: Self.harnessText(worktree.harnessName, TextStyles.worktreeName, measured: measured))) // addons
             plan.size = layout.size
-            // A name with no room left is not drawn: at width 0 text isn't held to its frame.
-            if layout.label.width > 0 || layout.harness == nil { title(worktree.title, style: TextStyles.worktreeName, frame: layout.label, working: worktree.activity.working) }
-            drawHarness(worktree.harnessName, TextStyles.worktreeName, Palette.text, separator: layout.harnessSeparator, frame: layout.harness)
+            if layout.label.width > 0 || layout.harness == nil { title(worktree.title, style: TextStyles.worktreeName, frame: layout.label, working: worktree.activity.working) } // addons: a name with no room left is not drawn
             fill(Palette.textSecondary, layout.trunk); fill(Palette.textSecondary, layout.elbow)
             activity(worktree.activity, frame: layout.dot); drawChanges(parts, at: layout.changes)
-            plan.accessibilityLabel = [worktree.title, worktree.harnessName].compactMap { $0 }.joined(separator: ", ")
+            plan.accessibilityLabel = worktree.title
+            if let name = worktree.harnessName { plan.marks += Self.harnessMarks(name, TextStyles.worktreeName, Palette.text, separator: layout.harnessSeparator, frame: layout.harness); plan.accessibilityLabel = [worktree.title, name].joined(separator: ", ") } // addons
         case .project(.worktreeToggle(let toggle)):
             let value = toggle.expanded ? catalog("sidebar.showFewerWorkspaces") : catalog("sidebar.showAllWorkspaces", ["count": .number(toggle.worktreeCount)])
             let layout = WorktreeRowLayout(.init(width: rowWidth, hairline: environment.rows.hairline, label: measured(value, TextStyles.worktreeToggle), chevron: environment.rows.branchIcon, showsDot: toggle.activity.blocked || toggle.activity.unread, changes: nil, last: true))
@@ -306,8 +288,9 @@ struct HomeRowDrawing: Sendable {
             plan.accessibilityLabel = value; plan.accessibilityValue = toggle.expanded ? "expanded" : "collapsed"
         }
         switch row {
-        case .flat(.session) where !carded, .project(.chat) where !carded: plan.press = .fill(Palette.surfaceSelected)
-        case .flat(.session), .project(.chat), .project(.project), .project(.worktree), .project(.worktreeToggle), .project(.bot), .project(.task), .project(.archived):
+        case .project(.chat): plan.press = .fill(carded ? Palette.groupedCellHighlight : Palette.surfaceSelected) // addons: Group by Host
+        case .flat(.session) where !carded: plan.press = .fill(Palette.surfaceSelected)
+        case .flat(.session), .project(.project), .project(.worktree), .project(.worktreeToggle), .project(.bot), .project(.task), .project(.archived):
             plan.press = .fill(carded ? Palette.groupedCellHighlight : Palette.surfacePressed)
         case .flat(.archiveToggle), .project(.archiveToggle): plan.press = .dim
         case .flat(.dayHeader), .project(.machine), .project(.section), .project(.archiveHeader): plan.press = .none

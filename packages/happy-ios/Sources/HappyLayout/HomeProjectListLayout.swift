@@ -70,20 +70,17 @@ public struct ProjectCardLayout: Equatable, Sendable {
         public var width: CGFloat
         public var hairline: CGFloat
         public var name: Measurable
-        /// What runs the chat a tap opens; nil for a project with only
-        /// worktrees.
-        public var harness: Measurable?
+        public var harness: Measurable? // addons: HomeProjectListLayout+Addons
         /// The blocked or unread dot.
         public var showsDot: Bool
         public var changes: Measurable?
         public var showsAdd: Bool
         public var showsTree: Bool
 
-        public init(width: CGFloat, hairline: CGFloat, name: Measurable, harness: Measurable? = nil, showsDot: Bool, changes: Measurable?, showsAdd: Bool, showsTree: Bool) {
+        public init(width: CGFloat, hairline: CGFloat, name: Measurable, showsDot: Bool, changes: Measurable?, showsAdd: Bool, showsTree: Bool) {
             self.width = width
             self.hairline = hairline
             self.name = name
-            self.harness = harness
             self.showsDot = showsDot
             self.changes = changes
             self.showsAdd = showsAdd
@@ -95,12 +92,13 @@ public struct ProjectCardLayout: Equatable, Sendable {
     public var avatar: CGRect
     public var stem: CGRect?
     public var name: CGRect
-    public var harness: CGRect?
     public var dot: CGRect?
     public var changes: CGRect?
     public var add: CGRect?
+    public var harness: CGRect? // addons
 
     public init(_ input: Input) {
+        if let harness = input.harness { self = Self(input, harness: harness); return } // addons
         typealias M = ProjectListMetrics
         let width = max(0, input.width)
         var sizes: [CGSize] = []
@@ -111,12 +109,11 @@ public struct ProjectCardLayout: Equatable, Sendable {
         // Where the trailing column starts doesn't depend on the height.
         let trailingMinX = trailingFrames(sizes, right: width - M.paddingX, midY: 0, gap: M.trailingGap).minX
         let nameRight = sizes.isEmpty ? width - M.paddingX : trailingMinX - M.trailingMarginLeft
-        let text = ProjectRowText(x: M.nameX, right: nameRight, rowRight: width - M.paddingX, name: input.name, harness: input.harness)
-        let trailingHeight = sizes.map(\.height).max() ?? 0
+        let nameWidth = max(0, nameRight - M.nameX)
+        let nameHeight = input.name.height(fitting: nameWidth)
 
-        let height = text.rowHeight(designed: M.projectRowHeight, trailing: trailingHeight, changes: changesSize?.height ?? 0)
+        let height = M.rowHeight(M.projectRowHeight, text: max(nameHeight, changesSize?.height ?? 0))
         let midY = height / 2
-        let textMidY = text.midY(rowMidY: midY, trailing: trailingHeight)
         size = CGSize(width: width, height: height)
         avatar = CGRect(x: M.paddingX, y: midY - M.avatarSize / 2, width: M.avatarSize, height: M.avatarSize)
         let line = M.treeLineWidth(hairline: input.hairline)
@@ -124,12 +121,11 @@ public struct ProjectCardLayout: Equatable, Sendable {
         stem = input.showsTree
             ? CGRect(x: M.paddingX + (M.avatarSize - line) / 2, y: stemTop, width: line, height: height - stemTop)
             : nil
-        var frames = trailingFrames(sizes, right: width - M.paddingX, midY: text.trailingMidY(midY: midY), gap: M.trailingGap).frames[...]
+        var frames = trailingFrames(sizes, right: width - M.paddingX, midY: midY, gap: M.trailingGap).frames[...]
         dot = input.showsDot ? frames.popFirst() : nil
         changes = changesSize != nil ? frames.popFirst() : nil
         add = input.showsAdd ? frames.popFirst() : nil
-        name = CGRect(x: M.nameX, y: text.nameY(midY: textMidY), width: text.lane, height: text.name.height)
-        harness = text.harnessFrame(midY: textMidY)
+        name = CGRect(x: M.nameX, y: midY - nameHeight / 2, width: nameWidth, height: nameHeight)
     }
 }
 
@@ -146,10 +142,9 @@ public struct WorktreeRowLayout: Equatable, Sendable {
         public var showsDot: Bool
         public var changes: Measurable?
         public var last: Bool
-        /// The harness after a worktree's name; the name hugs its text then.
-        public var harness: HomeRowHarnessText?
+        public var harness: HomeRowHarnessText? // addons: HomeProjectListLayout+Addons
 
-        public init(width: CGFloat, hairline: CGFloat, label: Measurable, chevron: CGSize? = nil, showsDot: Bool, changes: Measurable?, last: Bool, harness: HomeRowHarnessText? = nil) {
+        public init(width: CGFloat, hairline: CGFloat, label: Measurable, chevron: CGSize? = nil, showsDot: Bool, changes: Measurable?, last: Bool) {
             self.width = width
             self.hairline = hairline
             self.label = label
@@ -157,7 +152,6 @@ public struct WorktreeRowLayout: Equatable, Sendable {
             self.showsDot = showsDot
             self.changes = changes
             self.last = last
-            self.harness = harness
         }
     }
 
@@ -168,8 +162,8 @@ public struct WorktreeRowLayout: Equatable, Sendable {
     public var label: CGRect
     public var dot: CGRect?
     public var changes: CGRect?
-    public var harnessSeparator: CGRect?
-    public var harness: CGRect?
+    public var harnessSeparator: CGRect? // addons
+    public var harness: CGRect? // addons
 
     public init(_ input: Input) {
         typealias M = ProjectListMetrics
@@ -194,15 +188,13 @@ public struct WorktreeRowLayout: Equatable, Sendable {
         dot = input.showsDot ? frames.popFirst() : nil
         changes = changesSize != nil ? frames.popFirst() : nil
         chevron = input.chevron.map { CGRect(x: M.nameX, y: midY - $0.height / 2, width: $0.width, height: $0.height) }
-        let harnessLine = input.harness.map { HomeRowHarnessLine($0, x: labelX, midY: midY, lane: lane, label: text.width) }
-        harnessSeparator = harnessLine?.separator
-        harness = harnessLine?.harness
         label = CGRect(
             x: labelX,
             y: midY - text.height / 2,
-            width: harnessLine?.labelWidth ?? (input.chevron == nil ? lane : min(text.width, lane)),
+            width: input.chevron == nil ? lane : min(text.width, lane),
             height: text.height
         )
+        placeHarness(input, labelX: labelX, midY: midY, lane: lane, text: text.width) // addons
     }
 }
 
