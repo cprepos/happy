@@ -42,7 +42,7 @@ import { isProcessIdentityAlive, readLiveSessionOwner, type SessionOwnerRecord }
 import { createDesktopDaemon } from '@/addons/desktopDaemon'; // addons
 import { logsPrune } from '@/utils/logsPrune';
 import { restartRunningDaemonThroughItsSupervisor, exitForSupervisor } from '@/addons/daemonSupervisor'; // addons
-import { detectDaemonSupervisor } from './supervisor'; // addons
+import { detectDaemonSupervisor } from '@/addons/supervisor'; // addons
 import { webhookTimeoutMessage, resumeFolderMissing } from '@/addons/resumeWording'; // addons
 
 /** Shell-escape a string for safe interpolation into tmux commands. */

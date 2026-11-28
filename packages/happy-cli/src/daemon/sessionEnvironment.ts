@@ -1,4 +1,4 @@
-import { withoutDaemonScopedEnv } from './supervisor'; // addons
+import { withoutDaemonScopedEnv } from '@/addons/supervisor'; // addons
 
 /**
  * Environment variables that identify one particular Happy or provider

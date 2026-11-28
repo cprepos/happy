@@ -3,7 +3,7 @@
  * so upstream merges do not conflict there. Upstream has none: its daemon
  * replaces itself in-process (run.ts says it "should probably migrate" to
  * launchd/systemd), and its daemon/mac/install.ts LaunchDaemon is unused.
- * The parsing and the restart command live in daemon/supervisor.ts.
+ * The parsing and the restart command live in addons/supervisor.ts.
  *
  * Why: a daemon kept up by a service manager that replaces itself, or that
  * another CLI process replaces, leaves an unsupervised daemon beside the
@@ -16,7 +16,7 @@
  *   EnvironmentVariables) or `systemd:happy-cli-daemon.service` (unit). On
  *   macOS a job installed before that still has
  *   XPC_SERVICE_NAME=com.happy.cli-daemon, which counts as the same. Neither
- *   reaches session children (daemon/supervisor.ts, withoutDaemonScopedEnv).
+ *   reaches session children (addons/supervisor.ts, withoutDaemonScopedEnv).
  * - The daemon writes it to its state file (daemon.control.json) as
  *   `supervisor` (the DaemonLocallyPersistedState augmentation below).
  * - When the bundle is replaced on disk, a supervised daemon releases its
@@ -48,7 +48,7 @@ import {
   detectDaemonSupervisor,
   restartSupervisedDaemon,
   type RestartSupervisedDaemonDeps,
-} from '@/daemon/supervisor';
+} from '@/addons/supervisor';
 
 declare module '../persistence' {
   interface DaemonLocallyPersistedState {

@@ -7,7 +7,7 @@ import {
     sessionEnvironmentKeysToUnset,
     wrapTmuxCommandWithSessionEnvironmentSanitizer,
 } from './sessionEnvironment';
-import { DAEMON_SCOPED_ENV_KEYS } from './supervisor';
+import { DAEMON_SCOPED_ENV_KEYS } from '@/addons/supervisor'; // addons
 
 function contaminatedEnvironment(): NodeJS.ProcessEnv {
     return {
