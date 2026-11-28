@@ -32,7 +32,7 @@ import UIKit
 /// are when a computer arrives, as they do in happy-app.
 public final class LegacyHomeViewController: UIViewController, ComposeHosting {
     private let context: AppContext
-    private let session: AccountSession
+    let session: AccountSession
     /// Home's content worked out off the main thread from the account's
     /// home feed (`HomeDerivation`); only what changed is applied here.
     private var pipeline: ApplyPipeline<HomeDerivation.Input, HomeDerivation.Applied, HomeUpdate>?
@@ -43,7 +43,7 @@ public final class LegacyHomeViewController: UIViewController, ComposeHosting {
     private var state: HomeContent?
     /// The home filter's choice, as last derived.
     private var grouping: SessionListGrouping = .flat
-    private var content: UIViewController?
+    private(set) var content: UIViewController?
     /// The session the main panel beside home shows, on an iPad.
     private var shownSessionId: String?
     private var preparesArchives = false
@@ -85,7 +85,7 @@ public final class LegacyHomeViewController: UIViewController, ComposeHosting {
         view.addSubview(bottomBar)
         minimalBackButton()
         switcher = AccountSwitcher(context: context, controller: self)
-        switcher?.onRefresh = { [weak self] in self?.refresh() }
+        switcher?.onRefresh = { [weak self] in self?.refresh() } // addons
         let pipeline = ApplyPipeline<HomeDerivation.Input, HomeDerivation.Applied, HomeUpdate>(
             input: HomeDerivation.Input(
                 expandedProjects: context.account.localSettings.expandedProjects,
@@ -430,23 +430,7 @@ public final class LegacyHomeViewController: UIViewController, ComposeHosting {
     var headerState: Strings.HeaderStatus.State = .online {
         didSet { if headerState != oldValue { switcher?.link = headerState } }
     }
-
-    /// Asks the server again for home: through the list's pull, so its
-    /// spinner shows, or straight to the account when no list is up (the
-    /// connecting and offline notices).
-    func refresh() {
-        if let list = content as? SessionListViewController {
-            list.refresh()
-        } else {
-            Task { [session] in _ = await session.refresh(scope: .home) }
-        }
-    }
-
-    public override var keyCommands: [UIKeyCommand]? {
-        [RefreshShortcut.command(action: #selector(refreshFromKeyboard))] + (super.keyCommands ?? [])
-    }
-
-    @objc private func refreshFromKeyboard() { refresh() }
+    public override var keyCommands: [UIKeyCommand]? { RefreshShortcut.commands(super.keyCommands, action: #selector(refreshFromKeyboard)) } // addons
     private var linkWatch: Watch?
 
     /// Whether the phone has a way out at all (`NetworkPath`): its return

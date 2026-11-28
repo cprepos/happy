@@ -1,7 +1,9 @@
+#if canImport(UIKit)
 import HappyCore
 import UIKit
 
-// Our addons for the Legacy home screen, kept out of HomeScreens.swift so
+// Our addons for the Legacy home screen (its refresh, and its reconnect
+// on a move to another interface), kept out of HomeScreens.swift so
 // upstream merges do not conflict there.
 extension LegacyHomeViewController {
     /// Whether the way out moved to another interface (Wi-Fi to cellular,
@@ -15,4 +17,19 @@ extension LegacyHomeViewController {
         if satisfied { networkMoves = moves }
         return moved
     }
+
+    /// Asks the server again for home: through the list's pull, so its
+    /// spinner shows, or straight to the account when no list is up (the
+    /// connecting and offline notices). Command-R, or the status tapped
+    /// while not online (`AccountSwitcher.onRefresh`).
+    func refresh() {
+        if let list = content as? SessionListViewController {
+            list.refresh()
+        } else {
+            Task { [session] in _ = await session.refresh(scope: .home) }
+        }
+    }
+
+    @objc func refreshFromKeyboard() { refresh() }
 }
+#endif

@@ -23,7 +23,7 @@ import UIKit
 final class AgentHomeViewController: UIViewController, ComposeHosting {
     private let context: AppContext
     private let id: String
-    private let v2: HomeViewController
+    let v2: HomeViewController
     private(set) lazy var search = BarSearch(host: self, placeholder: Strings.search, fieldIdentifier: "search-field")
     /// Search and the bar at the foot, as the iPad's sidebar has them.
     private(set) lazy var sidebarSearch = SidebarSearchField(placeholder: Strings.search)
@@ -129,11 +129,7 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    override var keyCommands: [UIKeyCommand]? {
-        [RefreshShortcut.command(action: #selector(refreshFromKeyboard))] + (super.keyCommands ?? [])
-    }
-
-    @objc private func refreshFromKeyboard() { v2.refresh() }
+    override var keyCommands: [UIKeyCommand]? { RefreshShortcut.commands(super.keyCommands, action: #selector(refreshFromKeyboard)) } // addons
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -173,7 +169,7 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
             v2.botsAndTasksOnly = true
             switcher?.onTap = { [weak self] in self?.drawer?.open() }
         }
-        switcher?.onRefresh = { [weak self] in self?.v2.refresh() }
+        switcher?.onRefresh = { [weak self] in self?.v2.refresh() } // addons
         headerWatch = Session.session(for: id, context: context)?.watchHeader { [weak self] in self?.headerState = $0 }
         accessWatch = Session.session(for: id, context: context)?.watchAccess { [weak self] in
             guard let self, shownMayWrite != mayWrite else { return }
