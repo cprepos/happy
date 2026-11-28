@@ -15,7 +15,7 @@
 
 import { createHash } from 'node:crypto';
 import { createEnvelope, type SessionEnvelope } from '@slopus/happy-wire';
-import { AcpSessionManager } from '@/agent/acp/AcpSessionManager';
+import { StreamingAcpSessionManager } from '@/addons/acpStreamFlush';
 
 export type OpencodeEvent = {
     type: string;
@@ -165,7 +165,7 @@ type PartLike = {
 
 export class OpencodeEventMapper {
     private currentSessionId: string;
-    private readonly manager = new AcpSessionManager();
+    private readonly manager = new StreamingAcpSessionManager();
     private turnOpen = false;
     private busy = false;
     private turnStatus: 'completed' | 'failed' | 'cancelled' = 'completed';

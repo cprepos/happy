@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionConfigOption } from '@agentclientprotocol/sdk';
-import { extractConfigSelector } from './runAcp';
+import { acpConfigOptionFor } from './acpConfigSelector';
 
 // The order and shape `opencode acp` 1.19 returns from session/new.
 const OPENCODE_CONFIG_OPTIONS = [
@@ -22,19 +22,19 @@ const OPENCODE_CONFIG_OPTIONS = [
   },
 ] as unknown as SessionConfigOption[];
 
-describe('extractConfigSelector', () => {
+describe('acpConfigOptionFor', () => {
   it('does not mistake a model option listed first for the mode selector', () => {
-    expect(extractConfigSelector(OPENCODE_CONFIG_OPTIONS, 'mode')).toEqual({
-      configId: 'mode',
-      currentCode: 'build',
-      options: [{ code: 'build', value: 'build' }, { code: 'plan', value: 'plan' }],
-    });
-    expect(extractConfigSelector(OPENCODE_CONFIG_OPTIONS, 'model')?.configId).toBe('model');
+    expect(acpConfigOptionFor(OPENCODE_CONFIG_OPTIONS, 'mode')).toEqual([OPENCODE_CONFIG_OPTIONS[1]]);
+    expect(acpConfigOptionFor(OPENCODE_CONFIG_OPTIONS, 'model').map((option) => option.id)).toEqual(['model']);
   });
 
   it('falls back to id heuristics when no category is declared', () => {
     const uncategorized = OPENCODE_CONFIG_OPTIONS.map(({ category: _category, ...rest }) => rest) as unknown as SessionConfigOption[];
-    expect(extractConfigSelector(uncategorized, 'mode')?.configId).toBe('mode');
-    expect(extractConfigSelector(uncategorized, 'model')?.configId).toBe('model');
+    expect(acpConfigOptionFor(uncategorized, 'mode').map((option) => option.id)).toEqual(['mode']);
+    expect(acpConfigOptionFor(uncategorized, 'model').map((option) => option.id)).toEqual(['model']);
+  });
+
+  it('answers nothing when no select option controls the category', () => {
+    expect(acpConfigOptionFor([], 'mode')).toEqual([]);
   });
 });

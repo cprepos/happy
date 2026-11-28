@@ -1,4 +1,3 @@
-import { consumeSessionScopedEnv } from '@/daemon/sessionEnvironment';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { ApiClient } from '@/api/api';
@@ -7,6 +6,12 @@ import type { AgentMessage } from '@/agent/core';
 import { AcpBackend, type AcpPermissionHandler } from './AcpBackend';
 import { DefaultTransport } from '@/agent/transport';
 import { AcpSessionManager } from './AcpSessionManager';
+import { StreamingAcpSessionManager } from '@/addons/acpStreamFlush'; // addons
+import { AcpRunAddons, type AcpRunAddonOptions } from '@/addons/acpRunner'; // addons
+import { acpConfigOptionFor } from '@/addons/acpConfigSelector'; // addons
+import { reconnectedSession } from '@/addons/reconnectedSession'; // addons
+import { reopenReconnectedSession } from '@/addons/reopenSession'; // addons
+import { consumeSessionScopedEnv } from '@/daemon/sessionEnvironment'; // addons
 import type { SessionEnvelope } from '@slopus/happy-wire';
 import { logger } from '@/ui/logger';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
@@ -16,10 +21,7 @@ import { initialMachineMetadata } from '@/daemon/run';
 import { createSessionMetadata } from '@/utils/createSessionMetadata';
 import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import { notifyDaemonSessionStarted } from '@/daemon/controlClient';
-import { decodeBase64, encodeBase64 } from '@/api/encryption';
-import type { Metadata, Session as ApiSession } from '@/api/types';
-import { opencodeModeAgent, opencodeModePolicy, withOpencodePermissionModes, type OpencodePermissionPolicy } from '@/opencode/acpPermissionModes';
-import { parseOpencodeMode } from '@/opencode/tui/opencodeSessionConfig';
+import { encodeBase64 } from '@/api/encryption';
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler';
 import { startHappyServer } from '@/claude/utils/startHappyServer';
 import { projectPath } from '@/projectPath';
@@ -33,7 +35,6 @@ import {
   mergeAcpSessionConfigIntoMetadata,
 } from './sessionConfigMetadata';
 import type { SessionConfigOption, SessionModeState, SessionModelState } from '@agentclientprotocol/sdk';
-import { happySessionEnv } from '@/utils/happySessionEnv';
 
 const TURN_TIMEOUT_MS = 5 * 60 * 1000;
 const ACP_EVENT_PREVIEW_CHARS = 240;
@@ -324,40 +325,34 @@ function flattenSelectOptions(options: unknown): AcpSelectableOption[] {
   return flattened;
 }
 
-/**
- * Find the select option that controls the agent's mode or model.
- *
- * An option whose declared category matches always wins. Only when no option
- * declares the category do id/name heuristics apply, and the mode heuristic
- * skips anything that looks like a model: OpenCode lists its `model` option
- * before `mode`, and "model" contains "mode".
- */
-export function extractConfigSelector(
+function extractConfigSelector(
   configOptions: SessionConfigOption[],
   category: 'mode' | 'model',
 ): AcpConfigSelector | null {
-  const looksLikeCategory = (option: SessionConfigOption): boolean => {
+  const optionMatchesCategory = (option: SessionConfigOption): boolean => {
+    if (option.category === category) {
+      return true;
+    }
+    // Some ACP providers omit category; fallback to id/name heuristics.
     const id = normalizeComparable(option.id);
     const name = normalizeComparable(option.name);
-    const looksLikeModel = id.includes('model') || name.includes('model');
     if (category === 'model') {
-      return looksLikeModel;
+      return id.includes('model') || name.includes('model');
     }
-    return !looksLikeModel
-      && (id.includes('mode') || id.includes('permission') || name.includes('mode') || name.includes('permission'));
+    return id.includes('mode') || id.includes('permission') || name.includes('mode') || name.includes('permission');
   };
 
-  const selects = configOptions.filter((option) => option.type === 'select');
-  const option = selects.find((candidate) => candidate.category === category)
-    ?? selects.find(looksLikeCategory);
-  if (!option || option.type !== 'select') {
-    return null;
+  for (const option of configOptions) {
+    if (option.type !== 'select' || !optionMatchesCategory(option)) {
+      continue;
+    }
+    return {
+      configId: option.id,
+      currentCode: option.currentValue,
+      options: flattenSelectOptions(option.options),
+    };
   }
-  return {
-    configId: option.id,
-    currentCode: option.currentValue,
-    options: flattenSelectOptions(option.options),
-  };
+  return null;
 }
 
 function normalizeComparable(value: string): string {
@@ -418,11 +413,7 @@ function resolveRequestedLegacyModelCode(models: SessionModelState, requested: s
 class GenericAcpPermissionHandler extends BasePermissionHandler implements AcpPermissionHandler {
   private readonly logPrefix: string;
 
-  /**
-   * @param autoApprove When it returns true, a request is approved once
-   * without asking (OpenCode's auto mode); otherwise it goes to the app.
-   */
-  constructor(session: ApiSessionClient, agentName: string, private readonly autoApprove: () => boolean = () => false) {
+  constructor(session: ApiSessionClient, agentName: string) {
     super(session);
     this.logPrefix = `[${agentName}]`;
   }
@@ -432,24 +423,6 @@ class GenericAcpPermissionHandler extends BasePermissionHandler implements AcpPe
   }
 
   async handleToolCall(toolCallId: string, toolName: string, input: unknown): Promise<PermissionResult> {
-    if (this.autoApprove()) {
-      logger.debug(`${this.logPrefix} Auto-approving tool ${toolName} (${toolCallId})`);
-      this.session.updateAgentState((currentState) => ({
-        ...currentState,
-        completedRequests: {
-          ...currentState.completedRequests,
-          [toolCallId]: {
-            tool: toolName,
-            arguments: input,
-            createdAt: Date.now(),
-            completedAt: Date.now(),
-            status: 'approved',
-            decision: 'approved',
-          },
-        },
-      }));
-      return { decision: 'approved' };
-    }
     return new Promise<PermissionResult>((resolve, reject) => {
       this.pendingRequests.set(toolCallId, {
         resolve,
@@ -486,18 +459,8 @@ export async function runAcp(opts: {
   args: string[];
   startedBy?: 'daemon' | 'terminal';
   verbose?: boolean;
-  /** The agent's ACP session id to continue (`happy opencode --resume <id>`). */
-  resumeSessionId?: string;
-  /**
-   * OpenCode only: `auto` (default) approves permission requests once without
-   * asking, like `opencode --auto`; `ask` shows them in the app. Messages from
-   * the app can switch it per message through their mode.
-   */
-  permissionPolicy?: OpencodePermissionPolicy;
-}): Promise<void> {
-  // Take the session-scoped launch values out of process.env before
-  // anything can spawn a child, so no descendant can join this session.
-  const sessionEnv = consumeSessionScopedEnv();
+} & AcpRunAddonOptions): Promise<void> { // addons
+  const sessionEnv = consumeSessionScopedEnv(); // addons: before anything can spawn a child
   const verbose = opts.verbose === true;
   const sessionTag = randomUUID();
   connectionState.setBackend(opts.agentName);
@@ -513,42 +476,15 @@ export async function runAcp(opts: {
     metadata: initialMachineMetadata,
   });
 
-  const flavor = resolveSessionFlavor(opts.agentName);
   const { state, metadata } = createSessionMetadata({
-    flavor,
+    flavor: resolveSessionFlavor(opts.agentName),
     machineId: settings.machineId,
     startedBy: opts.startedBy,
     sandbox: settings.sandboxConfig,
   });
-  if (flavor === 'opencode' && opts.resumeSessionId) {
-    metadata.opencodeSessionId = opts.resumeSessionId;
-  }
-  const launchPolicy: OpencodePermissionPolicy = opts.permissionPolicy ?? 'auto';
-  let permissionPolicy: OpencodePermissionPolicy = launchPolicy;
-  // OpenCode's mode list is shown as <Agent>-auto / <Agent>-ask (see acpPermissionModes).
-  const withSessionConfig = (current: Metadata, snapshot: Parameters<typeof mergeAcpSessionConfigIntoMetadata>[1]): Metadata => {
-    const merged = mergeAcpSessionConfigIntoMetadata(current, snapshot);
-    return flavor === 'opencode' ? withOpencodePermissionModes(merged, permissionPolicy) : merged;
-  };
-
-  // The daemon sets these to resume a Happy session in place.
-  const reconnect = sessionEnv.reconnect;
-  let response: ApiSession | null;
-  if (reconnect) {
-    logger.debug(`[${opts.agentName}] Reconnecting to existing session ${reconnect.sessionId}`);
-    response = {
-      id: reconnect.sessionId,
-      seq: reconnect.seq,
-      encryptionKey: decodeBase64(reconnect.keyBase64),
-      encryptionVariant: reconnect.variant,
-      metadata,
-      metadataVersion: reconnect.metadataVersion,
-      agentState: state,
-      agentStateVersion: reconnect.agentStateVersion,
-    };
-  } else {
-    response = await api.getOrCreateSession({ tag: sessionTag, metadata, state });
-  }
+  const addons = new AcpRunAddons(opts, metadata); // addons
+  const response = reconnectedSession(sessionEnv.reconnect, metadata, state, addons.log) // addons
+    ?? await api.getOrCreateSession({ tag: sessionTag, metadata, state });
   if (response) {
     logAcp('muted', `Happy Session ID: ${response.id}`);
   }
@@ -569,17 +505,7 @@ export async function runAcp(opts: {
     },
   });
   session = initialSession;
-
-  // On reconnect, un-archive the session and skip replaying old messages.
-  if (reconnect) {
-    session.suppressNextArchiveSignal();
-    session.skipExistingMessages();
-    session.updateMetadata((currentMetadata) => ({
-      ...currentMetadata,
-      lifecycleState: 'running',
-      archivedBy: undefined,
-    }));
-  }
+  reopenReconnectedSession(session, sessionEnv.reconnect); // addons
 
   if (response) {
     try {
@@ -595,16 +521,13 @@ export async function runAcp(opts: {
     }
   }
 
-  permissionHandler = new GenericAcpPermissionHandler(
-    session,
-    opts.agentName,
-    () => flavor === 'opencode' && permissionPolicy === 'auto',
-  );
+  permissionHandler = new GenericAcpPermissionHandler(session, opts.agentName);
+  addons.autoApprove(permissionHandler); // addons
   // Drop any permission requests left in agent state from a previous CLI
   // process that died while a tool prompt was open — see the matching
   // call in claudeRemoteLauncher for the full rationale.
   permissionHandler.reset('Previous CLI process exited before responding');
-  const sessionManager = new AcpSessionManager();
+  const sessionManager = new StreamingAcpSessionManager(); // addons
   const messageQueue = new MessageQueue2<AcpSwitchMode>((mode) => hashObject(mode));
   let currentPermissionMode: string | undefined;
   let currentModel: string | null | undefined;
@@ -633,9 +556,7 @@ export async function runAcp(opts: {
     permissionHandler,
     transportHandler: new DefaultTransport(opts.agentName),
     verbose,
-    resumeSessionId: opts.resumeSessionId,
-    // The Happy session id, so MCP servers the agent starts (the browser bridge) know which chat they serve.
-    env: happySessionEnv(response?.id),
+    ...addons.backendOptions(response?.id), // addons
   });
 
   let thinking = false;
@@ -733,34 +654,6 @@ export async function runAcp(opts: {
     }
   };
 
-  /**
-   * An OpenCode mode key picks an agent and/or a permission policy
-   * (`build:ask`, `plan`, `bypassPermissions`, ...). The policy applies from
-   * this message on; the agent is switched through ACP as before.
-   */
-  const applyOpencodeMode = async (requestedMode: string): Promise<void> => {
-    const agentNames = [
-      ...(modeSelector?.options.map((option) => option.code) ?? []),
-      ...(legacyModes?.availableModes.map((mode) => mode.id) ?? []),
-    ].map(opencodeModeAgent);
-    const parsed = parseOpencodeMode(requestedMode, agentNames, launchPolicy);
-    // Before the agent list is known, `<agent>:<policy>` still sets the policy.
-    const policy = parsed.policy ?? opencodeModePolicy(requestedMode) ?? undefined;
-    const agent = parsed.agent;
-    if (policy && policy !== permissionPolicy) {
-      logger.debug(`[${opts.agentName}] Permission policy: ${policy}`);
-      permissionPolicy = policy;
-    }
-    if (agent) {
-      await switchPermissionModeIfRequested(agent);
-    } else if (!policy) {
-      // Not an OpenCode mode key: match it against the agent's modes as before.
-      await switchPermissionModeIfRequested(requestedMode);
-    }
-    const currentModeId = modeSelector?.currentCode ?? legacyModes?.currentModeId;
-    session.updateMetadata((currentMetadata) => withSessionConfig(currentMetadata, currentModeId ? { currentModeId } : {}));
-  };
-
   const switchModelIfRequested = async (requestedModel: string): Promise<void> => {
     if (!requestedModel) {
       return;
@@ -840,8 +733,8 @@ export async function runAcp(opts: {
           }
         }
 
-        modeSelector = extractConfigSelector(configOptions, 'mode');
-        modelSelector = extractConfigSelector(configOptions, 'model');
+        modeSelector = extractConfigSelector(acpConfigOptionFor(configOptions, 'mode'), 'mode'); // addons
+        modelSelector = extractConfigSelector(acpConfigOptionFor(configOptions, 'model'), 'model'); // addons
         if (verbose) {
           if (modeSelector) {
             sawModes = true;
@@ -863,7 +756,7 @@ export async function runAcp(opts: {
           }
         }
         session.updateMetadata((currentMetadata) =>
-          withSessionConfig(currentMetadata, { configOptions }),
+          addons.mergeSessionConfig(currentMetadata, { configOptions }), // addons
         );
       }
     }
@@ -880,7 +773,7 @@ export async function runAcp(opts: {
           }
         }
         session.updateMetadata((currentMetadata) =>
-          withSessionConfig(currentMetadata, { modes }),
+          addons.mergeSessionConfig(currentMetadata, { modes }), // addons
         );
       }
     }
@@ -897,7 +790,7 @@ export async function runAcp(opts: {
           }
         }
         session.updateMetadata((currentMetadata) =>
-          withSessionConfig(currentMetadata, { models }),
+          addons.mergeSessionConfig(currentMetadata, { models }), // addons
         );
       }
     }
@@ -918,7 +811,7 @@ export async function runAcp(opts: {
           };
         }
         session.updateMetadata((currentMetadata) =>
-          withSessionConfig(currentMetadata, { currentModeId }),
+          addons.mergeSessionConfig(currentMetadata, { currentModeId }), // addons
         );
       }
     }
@@ -985,11 +878,7 @@ export async function runAcp(opts: {
   const keepAliveInterval = setInterval(() => {
     session.keepAlive(thinking, 'remote');
   }, 2000);
-  // Forward finished paragraphs of long streamed text while the turn runs,
-  // instead of only when the text ends.
-  const streamFlushInterval = setInterval(() => {
-    sendEnvelopes(sessionManager.flushCompleteParagraphs());
-  }, 1000);
+  addons.startStreamFlush(() => sendEnvelopes(sessionManager.flushCompleteParagraphs())); // addons
 
   async function handleAbort() {
     try {
@@ -1016,21 +905,7 @@ export async function runAcp(opts: {
   try {
     const started = await backend.startSession();
     acpSessionId = started.sessionId;
-    if (flavor === 'opencode') {
-      // Recorded so the session can be resumed later (app Resume, `happy resume`).
-      session.updateMetadata((currentMetadata) => ({
-        ...currentMetadata,
-        opencodeSessionId: started.acpSessionId,
-      }));
-    }
-    if (started.opening.kind === 'resumed') {
-      logAcp('muted', `Resumed ${opts.agentName} session ${started.acpSessionId} (${started.opening.method})`);
-    }
-    if (started.opening.kind === 'resume-failed') {
-      const notice = `Could not resume the previous ${opts.agentName} session, so a new one was started and ${opts.agentName} will not remember the earlier conversation. ${started.opening.reason}`;
-      logAcp('error', notice);
-      session.sendSessionEvent({ type: 'message', message: notice });
-    }
+    addons.sessionStarted(started, session, logAcp); // addons
     if (verbose) {
       if (!sawSlashCommands) {
         logAcp('muted', `Outgoing slash commands from ${opts.agentName}: not reported yet`);
@@ -1066,11 +941,7 @@ export async function runAcp(opts: {
       const turnEnded = waitForTurnEnd();
       try {
         if (typeof batch.mode.permissionMode === 'string' && batch.mode.permissionMode.length > 0) {
-          if (flavor === 'opencode') {
-            await applyOpencodeMode(batch.mode.permissionMode);
-          } else {
-            await switchPermissionModeIfRequested(batch.mode.permissionMode);
-          }
+          await addons.switchMode(batch.mode.permissionMode, switchPermissionModeIfRequested, () => ({ modeSelector, legacyModes }), session); // addons
         }
         if (typeof batch.mode.model === 'string' && batch.mode.model.length > 0) {
           await switchModelIfRequested(batch.mode.model);
@@ -1101,7 +972,7 @@ export async function runAcp(opts: {
     }
   } finally {
     clearInterval(keepAliveInterval);
-    clearInterval(streamFlushInterval);
+    addons.dispose(); // addons
     reconnectionHandle?.cancel();
     clearPendingTurn(new Error('ACP runner shutting down'));
 
