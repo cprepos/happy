@@ -3,8 +3,7 @@ import { readDaemonState } from '@/persistence' // addons
 import { checkIfDaemonRunningAndCleanupStaleState, isDaemonRunningCurrentlyInstalledHappyVersion } from './controlClient'
 import { spawnHappyCLI } from '@/utils/spawnHappyCLI'
 import { sanitizeSessionEnvironment } from './sessionEnvironment'
-import { restartDaemonThroughSupervisor } from '@/addons/daemonSupervisor'
-export { restartDaemonThroughSupervisor } from '@/addons/daemonSupervisor' // addons: run.ts imports it from here
+import { restartDaemonThroughSupervisor } from '@/addons/daemonSupervisor' // addons
 
 const DAEMON_READY_TIMEOUT_MS = 5000
 const DAEMON_READY_POLL_INTERVAL_MS = 100
