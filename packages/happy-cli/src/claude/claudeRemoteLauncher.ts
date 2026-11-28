@@ -24,7 +24,7 @@ import type { ContentBlockParam } from '@anthropic-ai/sdk/resources';
 interface PermissionsField {
     date: number;
     result: 'approved' | 'denied';
-    mode?: 'auto' | 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan';
+    mode?: 'auto' | 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan'; // addons: auto
     allowedTools?: string[];
 }
 
