@@ -35,6 +35,14 @@ final class LegacyChatAddons {
     /// the sessions that goes after it if they go on waiting.
     var questionsAwaiting: Set<String> = []
     let questionRefetch = LegacyChatTaskHolder()
+
+    // Resume
+
+    /// One Resume, from the tap until the agent is back.
+    var resumeProgress = ResumeProgress()
+    var resumeWait: Task<Void, Never>?
+    /// The dock's bars show the resume again.
+    var resumeChanged: (@MainActor () -> Void)?
 }
 
 /// A task cancelled when its holder goes, with the screen.
@@ -284,6 +292,72 @@ extension LegacyChatViewController {
     func resetQuestionRefetch() {
         chatAddons.questionsAwaiting = []
         chatAddons.questionRefetch.task?.cancel()
+    }
+
+    // MARK: Resume
+
+    /// The hint's Resume runs `resumeUntilAgentBack` in place of upstream's
+    /// `resume`, which stops spinning once the machine answers: check that
+    /// one on each upstream merge. `changed` updates the dock's bars.
+    func installResumeProgress(_ hint: ChatInactiveHintView, changed: @escaping @MainActor () -> Void) {
+        chatAddons.resumeChanged = changed
+        hint.onResume = { [weak self] in self?.resumeUntilAgentBack() }
+    }
+
+    /// The hint's spinner.
+    var resumeSpinning: Bool { chatAddons.resumeProgress.isSpinning }
+
+    /// The dock's bars are updated: a hint gone ends the wait for the agent.
+    func resumeHintChanged(_ hint: InactiveSessionHint?) {
+        if hint == nil, chatAddons.resumeProgress.agentCameBack() { chatAddons.resumeWait?.cancel() }
+    }
+
+    /// The chat switched: the resume of the one left is forgotten.
+    func resetResumeProgress() {
+        chatAddons.resumeWait?.cancel()
+        chatAddons.resumeProgress = ResumeProgress()
+    }
+
+    /// useSessionQuickActions' performResume: one at a time, spinning until
+    /// it is done; a failure is an alert. The session reconnects under its
+    /// own id, so the hint just goes once it is back. The machine answers
+    /// before the agent's first heartbeat, so it keeps spinning until then
+    /// rather than offering Resume again.
+    func resumeUntilAgentBack() {
+        let state = chatAddons
+        guard let record = session.record, state.resumeProgress.begin() else { return }
+        let resume = services.resume
+        let machine = session.machine
+        state.resumeChanged?()
+        Task { [weak self] in
+            do {
+                let opened = try await resume(record, machine)
+                guard let self else { return }
+                if opened == self.chatId {
+                    self.chatAddons.resumeProgress.machineAnswered()
+                    self.waitForAgent()
+                } else {
+                    self.chatAddons.resumeProgress.finished()
+                    if let opened { self.push(.session(id: opened), context: self.context) }
+                }
+            } catch {
+                self?.chatAddons.resumeProgress.finished()
+                if let self { DetailActionAlert.show(error, on: self) }
+            }
+            self?.chatAddons.resumeChanged?()
+        }
+    }
+
+    /// An agent that never shows up gets its Resume back.
+    func waitForAgent() {
+        let state = chatAddons
+        state.resumeWait?.cancel()
+        state.resumeWait = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(ResumeProgress.agentWaitSeconds))
+            guard !Task.isCancelled, let self else { return }
+            self.chatAddons.resumeProgress.finished()
+            self.chatAddons.resumeChanged?()
+        }
     }
 }
 #endif
