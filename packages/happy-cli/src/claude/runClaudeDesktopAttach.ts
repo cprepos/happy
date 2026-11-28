@@ -33,6 +33,7 @@ import { ApiClient } from '@/api/api';
 import type { Metadata } from '@/api/types';
 import { encodeBase64 } from '@/api/encryption';
 import { createDesktopTitleReader } from '@/claude/utils/desktopTitle';
+import { createDesktopMirrorDedupe } from '@/addons/desktop/mirrorDedupe';
 import { configuration } from '@/configuration';
 import { notifyDaemonSessionStarted } from '@/daemon/controlClient';
 import { initialMachineMetadata } from '@/daemon/run';
@@ -258,6 +259,7 @@ export async function runClaudeDesktopAttach(credentials: Credentials, options: 
     // session, which marks what is on disk as sent: earlier history is not
     // backfilled but loaded on demand.
     const echoes = createDesktopEchoMatcher();
+    const dedupe = createDesktopMirrorDedupe();
     let sendChain = Promise.resolve();
     const scanner = await createSessionScanner({
         sessionId: claudeSessionId,
@@ -273,7 +275,7 @@ export async function runClaudeDesktopAttach(credentials: Credentials, options: 
             const toSend = decision.kind === 'foreign' ? decision.message : message;
             sendChain = sendChain.then(async () => {
                 try {
-                    await session.sendClaudeSessionMessageFromLocalTranscript(toSend);
+                    await dedupe.forward(toSend, () => session.sendClaudeSessionMessageFromLocalTranscript(toSend));
                 } catch (error) {
                     logger.debug('[ATTACH] Failed to send transcript message', error);
                 }

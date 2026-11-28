@@ -25,6 +25,7 @@ import {
 } from '@/claude/utils/sessionProtocolMapper';
 import { InvalidateSync } from '@/utils/sync';
 import { readDeliveredSeq, writeDeliveredSeq } from './deliveredMessageCursor';
+import { desktopMirrorMessage } from '@/addons/desktop/mirrorDedupe'; // addons
 import axios from 'axios';
 
 /**
@@ -774,8 +775,9 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     private enqueueMessage(content: unknown, invalidate: boolean = true) {
+        const mirrorLocalId = desktopMirrorMessage(content); // addons: the desktop app mirror's stable ids
         const encrypted = encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, content));
-        const localId = randomUUID();
+        const localId = mirrorLocalId ?? randomUUID();
         this.ownLocalIds?.add(localId);
         this.pendingOutbox.push({
             content: encrypted,
