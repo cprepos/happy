@@ -86,8 +86,6 @@ actor ChatPlanner {
 
     /// An inline page's height until it has measured itself.
     static let pageHeight: CGFloat = 120
-    /// A live browser's card, which never measures itself.
-    static let liveBrowserHeight = LiveBrowserChipView.height
 
     private let syntax: CodeSyntaxService
     /// Each row as last planned, by item ID. Behind a lock rather than the
@@ -357,14 +355,13 @@ actor ChatPlanner {
     /// An agent message's pieces in the parts `layout` places: desktop's
     /// agent text (Figtree 16/24 markdown, soft breaks as spaces, blocks 8
     /// apart, no copy button: a long press selects instead) and the
-    /// pictures, recordings, files and artifacts where they were presented,
-    /// and the live browsers it linked.
+    /// pictures, recordings, files and artifacts where they were presented.
     static func body(_ item: ChatItem, key: Key, syntax: CodeSyntaxService, proposals: [String: ProposalShown], revealable: Bool = false, layout: ([MessageLayout.Part]) -> MessageLayout) -> ChatRowPlan {
         let environment = key.environment
         let text = HappyReferences.plain(item.text, instanceId: key.references.instanceId, view: key.references.view)
         var parts: [MessageLayout.Part] = []
         enum Draft {
-            case liveBrowser(LiveBrowserLink) // plugins: first, away from where upstream adds
+            case liveBrowser(LiveBrowserLink) // addons: first, away from where upstream adds
             case markdown(MarkdownPiece)
             case gallery([Media])
             case tree(ChatMediaPlan.Tree)
@@ -380,8 +377,7 @@ actor ChatPlanner {
         var spoken: [String] = text.isEmpty ? [] : [text]
         for piece in item.pieces {
             switch piece {
-            case .liveBrowser(let id, let url): // plugins: first, away from where upstream adds
-                // Across the column, as an inline page is, at its own height.
+            case .liveBrowser(let id, let url): // addons: first, away from where upstream adds; ChatPlanner+Addons
                 guard let link = LiveBrowserLink(url: url) ?? LiveBrowserLink(id: id) else { break }
                 drafts.append(.liveBrowser(link))
                 parts.append(.page(height: Self.liveBrowserHeight))
@@ -465,7 +461,7 @@ actor ChatPlanner {
         }
         for (placed, draft) in zip(layout.parts, drafts) {
             switch (placed, draft) {
-            case (.page(let frame), .liveBrowser(let link)): // plugins: first, away from where upstream adds
+            case (.page(let frame), .liveBrowser(let link)): // addons: first, away from where upstream adds
                 items.append(.embed(.liveBrowser(link), frame: frame))
             case (.markdown(let placed, let origin), .markdown(let markdown)):
                 let drawn = markdown.draw(placed, origin: origin)
