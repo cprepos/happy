@@ -205,8 +205,7 @@ enum ChatEmbed: Equatable, Sendable {
     case genUIMessage(GenUIMessageEmbed)
     /// A question's field for a written answer (`ChatQuestionFieldView`).
     case questionField(ChatQuestionField)
-    /// A browser an agent drives, its chip (`LiveBrowserChipView`), which opens the chat's player.
-    case liveBrowser(LiveBrowserLink)
+    case liveBrowser(LiveBrowserLink) // addons: LiveBrowserChipView, which opens the chat's player
 }
 
 /// A written answer's field in a question form.
