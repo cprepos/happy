@@ -39,8 +39,6 @@ public final class WebSocketTunnel: BrowserStream, @unchecked Sendable {
     static let maximumMessage = 1 << 20
     static let pingInterval: Duration = .seconds(20)
     static let silence: TimeInterval = 45
-    /// The longest a ping's write is waited for.
-    static let pingDeadline: Duration = .seconds(15)
     private static let guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
     private let base: any BrowserStream
@@ -62,25 +60,11 @@ public final class WebSocketTunnel: BrowserStream, @unchecked Sendable {
 
     /// Upgrades `stream` at `path`, the credential in `Authorization` only.
     /// A refusal is thrown as `TunnelRefusal` with its (bounded) body.
-    ///
-    /// `credential` nil sends no `Authorization` (the live browser's VNC
-    /// socket is authorised by its link, not a bearer); `host` replaces the
-    /// stream's authority in `Host`; `protocols` go in
-    /// `Sec-WebSocket-Protocol`, which websockify wants as `binary`.
-    public static func open(_ stream: any BrowserStream, path: String, credential: String?, host: String? = nil, protocols: [String] = [],
+    public static func open(_ stream: any BrowserStream, path: String, credential: String?, host: String? = nil, protocols: [String] = [], // addons: credential nil, host, protocols
                             key: Data = OAuthSignInRequest.randomBytes(16),
                             mask: @escaping @Sendable () -> [UInt8] = WebSocketTunnel.randomMask, keepalive: Bool = true) async throws -> WebSocketTunnel {
-        let unsafe: (String) -> Bool = { $0.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" }) }
-        guard path.hasPrefix("/"), !path.contains(where: { $0 == "\r" || $0 == "\n" || $0 == " " }),
-              !(credential.map(unsafe) ?? false), !(host.map(unsafe) ?? false), host?.isEmpty != true,
-              !protocols.contains(where: { $0.isEmpty || unsafe($0) || $0.contains(",") || $0.contains(" ") })
-        else { throw WebSocketTunnelError.protocolViolation }
         let encodedKey = key.base64EncodedString()
-        var head = "GET \(path) HTTP/1.1\r\nHost: \(host ?? stream.authority)\r\n"
-        if let credential { head += "Authorization: Bearer \(credential)\r\n" }
-        head += "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: \(encodedKey)\r\nSec-WebSocket-Version: 13\r\n"
-        if !protocols.isEmpty { head += "Sec-WebSocket-Protocol: \(protocols.joined(separator: ", "))\r\n" }
-        head += "\r\n"
+        let head = try upgradeHead(path: path, authority: stream.authority, credential: credential, host: host, protocols: protocols, key: encodedKey) // addons
         try await stream.write(Data(head.utf8))
         let (response, rest) = try await BrowserRelay.head(stream)
         let status = Int(response.line.split(separator: " ").dropFirst().first ?? "") ?? 0
@@ -121,13 +105,7 @@ public final class WebSocketTunnel: BrowserStream, @unchecked Sendable {
                     await self.base.close()
                     return
                 }
-                // A ping stuck behind a write that never finishes would
-                // stop the silence check too: past the deadline the tunnel
-                // is dead.
-                let writer = self.writer
-                do { try await LiveBrowserFeed.within(Self.pingDeadline) { try await writer.send(opcode: 0x9, payload: Data()) } }
-                catch BrowserError.timeout { await self.base.close(); return }
-                catch {}
+                guard await Self.ping(self.writer, closing: self.base) else { return } // addons
             }
         }
     }
