@@ -83,7 +83,7 @@ enum HappyScan {
         log.debug("code \(describe(text), privacy: .public) → \(String(describing: route).prefix(40), privacy: .public)")
         switch route {
         case .connectAgent:
-            return PairingFlow.openIfAgentPairing(text, context: context, on: controller, start: start) ? .pairing : .ended
+            return PairingFlow.openIfAgentPairing(text, context: context, on: controller, start: start) ? .pairing : .ended // addons: a failed open ends the scan
         case .connectComputer(let key):
             guard let session = context.account.session else { return .ended }
             return await approve(.terminal(publicKey: key), session: session, start: start, on: controller, busy: busy)

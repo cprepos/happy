@@ -1,8 +1,11 @@
 #if canImport(UIKit)
 import UIKit
 
-/// Our additions to `PairingFlow`: the pairing screen's push, kept out of
+/// Addons to `PairingFlow`: the pairing screen's push, kept out of
 /// AgentPairingScreens.swift so upstream merges do not conflict there.
+/// With it `openIfAgentPairing` is true only when the pairing screen opens;
+/// false when it is not an agent link, or it could not open and that was
+/// said, so a scan that found a bad link ends (`HappyScan`).
 extension PairingFlow {
     /// `pairing` pushed onto `controller`'s stack, or else the window's
     /// topmost one, once nothing is shown over it (`afterPresentationsClear`).

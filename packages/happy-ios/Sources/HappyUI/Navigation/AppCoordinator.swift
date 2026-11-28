@@ -2,7 +2,6 @@
 import HappyAnalytics
 import HappyCore
 import HappyLayout
-import HappyStore
 import HappyWire
 import UIKit
 
@@ -48,8 +47,6 @@ public final class AppCoordinator {
     /// Decides the language of the screens about to be built, holding the
     /// window's touches meanwhile; a newer root replaces a pending one.
     private let language: ScreensLanguage
-    /// The shown account's Enter to send, kept in `SendShortcut` (AppCoordinator+Addons.swift).
-    var enterToSendObservation: NSObjectProtocol?
 
     public init(window: UIWindow, context: AppContext) {
         self.window = window
@@ -389,7 +386,7 @@ public final class AppCoordinator {
     }
 
     private func install(session: AccountSession?, pending: AccountSummary?, animated: Bool) {
-        followEnterToSend(session)
+        followEnterToSend(session) // addons
         // A swipe back under way (from settings, say) ends first.
         if let transition = shell.stackTransition {
             transition.animate(alongsideTransition: nil) { [weak self] _ in self?.install(session: session, pending: pending, animated: animated) }
@@ -491,8 +488,17 @@ public final class AppCoordinator {
     /// `-[_UIContextMenuPresentation dismiss]`, a link arriving while the
     /// install screen's ⋯ was open).
     private func clearedForLink(then: @escaping @MainActor () -> Void) -> Bool {
-        // Shared with in-app pairing links: PresentationsClear.swift.
-        shell.clearedOfPresentations(then: then)
+        guard let presented = shell.presentedViewController else { return true }
+        if presented.isBeingDismissed {
+            if let coordinator = presented.transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { _ in then() }
+            } else {
+                DispatchQueue.main.async { then() }
+            }
+            return false
+        }
+        shell.dismiss(animated: true) { then() }
+        return false
     }
 
     /// The title of happy-app's UIKit headers (react-native-screens 4.22.0

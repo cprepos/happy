@@ -677,13 +677,12 @@ final class HomeViewController: UIViewController {
             },
             QuickAction(id: "connect-agent", title: Strings.connectAgent, glyph: "laptop-outline") { [weak self] in
                 guard let self else { return }
-                // Its pairing screen pushes onto home, so the search goes first.
-                endSearch(animated: false)
+                endSearch(animated: false) // addons: its pairing screen pushes onto home, so the search goes first
                 AccountAdding.begin(context: context, from: self)
             },
             QuickAction(id: "scan", title: Strings.scanQRCode, glyph: "qr-code-outline") { [weak self] in
                 guard let self else { return }
-                endSearch(animated: false)
+                endSearch(animated: false) // addons
                 Scan.scan(context: context, on: self)
             },
             QuickAction(id: "settings", title: Strings.openSettingsAction, glyph: "settings-outline") { [weak self] in
@@ -695,7 +694,7 @@ final class HomeViewController: UIViewController {
 
     @objc private func keyboardWillChange(_ notification: Notification) {
         guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-        keyboardTop = min(view.bounds.height, view.keyboardFrame(fromScreen: frame).minY)
+        keyboardTop = min(view.bounds.height, view.keyboardFrame(fromScreen: frame).minY) // addons: keyboardFrame
         resultsView.keyboardTop = keyboardTop
         guard search != nil, view.window != nil else { return }
         // A keyboard of a screen over home's moves it only once it's back.
