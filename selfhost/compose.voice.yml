@@ -1,5 +1,5 @@
-# Self-hosted voice stack: LiveKit (media/signaling), STT (Nemotron streaming),
-# TTS (Kokoro-FastAPI), LLM (vLLM).  Run via `make voice-up` (see voice.mk):
+# GPU voice services on prep-ml: STT (Nemotron streaming), TTS (Kokoro-FastAPI), LLM (vLLM,
+# profile local-llm). Run via `make voice-up` (see voice.mk):
 #   docker compose -p happy-voice -f compose.voice.yml --env-file .env.voice up -d
 # Contract for consumers: VOICE_SERVICES.md
 name: happy-voice
@@ -8,32 +8,9 @@ x-hf-cache: &hf-cache
   - ${HF_CACHE_DIR:-/mnt/ai-data/huggingface}:/hf-cache
 
 services:
-  # LiveKit and the voice-agent worker now run natively on prep-air (selfhost/mac-voice, launchd
-  # com.openclaw.livekit and com.happy.voice-agent; see VOICE_SERVICES.md). The prep-ml copies are
-  # kept behind the `local-livekit` profile as a fallback:
-  #   docker compose ... --profile local-livekit up -d livekit voice-agent
-  livekit:
-    profiles: ["local-livekit"]
-    image: livekit/livekit-server:v1.13.10
-    container_name: happy-voice-livekit
-    restart: unless-stopped
-    command: ["--config", "/etc/livekit.yaml"]
-    environment:
-      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?set in .env.voice}: ${LIVEKIT_API_SECRET:?set in .env.voice}"
-    volumes:
-      - ./livekit.yaml:/etc/livekit.yaml:ro
-    # On happy-server's network (the happy-selfhost project must be up first), reachable there
-    # as ws://livekit:7880. The address is assigned by Docker: this network has no user
-    # configured subnet, so Docker refuses a fixed ipv4_address. LiveKit advertises whatever
-    # address it gets (rtc.ips.includes in livekit.yaml covers the whole subnet).
-    networks:
-      happy:
-        aliases: [livekit]
-    # Signaling for the voice agent on the host network only. RTC ports (7881/tcp, 7882/udp)
-    # stay inside the docker network: the agent reaches them at the container IP.
-    ports:
-      - "127.0.0.1:7880:7880"
-
+  # LiveKit and the voice agent worker run natively on prep-air (selfhost/mac-voice, launchd
+  # com.happy.livekit and com.happy.voice-agent-el; see VOICE_SERVICES.md), and so do the STT
+  # and TTS the worker uses. These GPU copies are not started by anything on the call path.
   stt:
     build:
       context: ./stt
@@ -157,55 +134,6 @@ services:
             - driver: nvidia
               device_ids: ["${LLM_GPU_A:-0}", "${LLM_GPU_B:-1}"]
               capabilities: [gpu]
-
-  # LiveKit Agents worker (packages/happy-voice-agent). CPU only; host network so it reaches
-  # livekit signaling, stt, tts and llm on 127.0.0.1 (LiveKit media goes to the container IP
-  # on the happy-selfhost bridge). Dispatched explicitly as "happy-voice".
-  voice-agent:
-    profiles: ["local-livekit"]
-    build:
-      context: ../packages/happy-voice-agent
-    image: happy-voice-agent:local
-    container_name: happy-voice-agent
-    restart: unless-stopped
-    network_mode: host
-    env_file: .env.voice
-    environment:
-      LIVEKIT_URL: ws://127.0.0.1:7880
-      # Full URL overrides (e.g. the prep-air Mac services in .env.voice); the loopback
-      # defaults apply when unset.
-      STT_URL: ${STT_URL:-ws://127.0.0.1:${STT_PORT:-8090}/v1/stream}
-      TTS_URL: ${TTS_URL:-http://127.0.0.1:${TTS_PORT:-8880}/v1}
-      # default: the host coder stack's virtual `coder` model on agentgateway (systemd), leaving
-      # the choice of backend to the gateway. Voice does not name a tier -- naming the MoE one
-      # cost it tool calling on 2026-10-29, and the tier layout is the gateway's to settle. See
-      # happy_voice/config.py.
-      # .env.voice's LLM_MODEL is the local-llm profile's HF weights id, so the agent reads
-      # VOICE_LLM_* instead.
-      LLM_BASE_URL: ${VOICE_LLM_BASE_URL:-http://127.0.0.1:8903/v1}
-      LLM_MODEL: ${VOICE_LLM_MODEL:-coder}
-      # default Kokoro voice/speed when the app does not pick one for the chat; a blend such
-      # as "am_michael(2)+am_onyx(1)" mixes voices by weight
-      TTS_VOICE: ${TTS_VOICE:-af_heart}
-      TTS_SPEED: ${TTS_SPEED:-1.0}
-      # 0 disables the Kokoro lead trim (happy_voice/tts_trim.py)
-      TTS_TRIM_LEAD: ${TTS_TRIM_LEAD:-1}
-      # 1 makes livekit-agents write every TTS segment to selfhost/lk_dump/ as a WAV. Diagnostic
-      # only, and it writes one file per sentence, so leave it unset outside a capture.
-      LK_DUMP_TTS: ${LK_DUMP_TTS:-}
-      VOICE_AGENT_NAME: happy-voice
-      # the worker's health/debug HTTP server; 8081 is commonly taken on shared hosts
-      VOICE_AGENT_HTTP_PORT: ${VOICE_AGENT_HTTP_PORT:-8791}
-    volumes:
-      # where LK_DUMP_TTS writes: the plugin opens lk_dump/<label>_... relative to /app and does
-      # not create the directory, so it has to exist on both sides
-      - ./lk_dump:/app/lk_dump
-
-networks:
-  # happy-server's compose network (selfhost/docker-compose.yml, project happy-selfhost).
-  happy:
-    external: true
-    name: happy-selfhost_default
 
 volumes:
   vllm-cache:

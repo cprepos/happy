@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke test for the self-hosted voice stack (compose.voice.yml).
+# Smoke test for the voice services (prep-air LiveKit/STT/TTS, the coder LLM).
 #  1. LiveKit: HTTP health + token-based room join that publishes an audio track
 #  2. TTS:     Kokoro streaming synthesis, time-to-first-byte
 #  3. STT:     stream the TTS audio in real time over the websocket, print partials + final
@@ -48,6 +48,9 @@ STT = (
     if E.get("STT_URL")
     else f"127.0.0.1:{E.get('STT_PORT', '8090')}"
 )
+# LiveKit runs on prep-air (selfhost/mac-voice, launchd com.happy.livekit)
+LK_HTTP = (E.get("VOICE_SMOKE_LIVEKIT") or "http://192.168.2.56:7880").rstrip("/")
+LK_WS = "ws" + LK_HTTP[len("http"):]
 LLM = (E.get("VOICE_LLM_BASE_URL") or "http://127.0.0.1:9080/v1").rstrip("/")
 LLM_NAME = E.get("VOICE_LLM_MODEL") or "coder"
 SENTENCE = "Hey, tell Claude to list the files in the source directory and then run the tests."
@@ -70,7 +73,7 @@ async def livekit_check():
     from livekit import api, rtc
 
     try:
-        r = httpx.get("http://127.0.0.1:7880/", timeout=3)
+        r = httpx.get(f"{LK_HTTP}/", timeout=3)
         assert r.text.strip() == "OK", r.text
     except Exception as e:
         return fail("livekit.health", repr(e))
@@ -87,7 +90,7 @@ async def livekit_check():
     room = rtc.Room()
     t0 = time.perf_counter()
     try:
-        await asyncio.wait_for(room.connect("ws://127.0.0.1:7880", token), 15)
+        await asyncio.wait_for(room.connect(LK_WS, token), 15)
         t_join = (time.perf_counter() - t0) * 1000
         src = rtc.AudioSource(48000, 1)
         track = rtc.LocalAudioTrack.create_audio_track("mic", src)
@@ -97,7 +100,7 @@ async def livekit_check():
         frame = rtc.AudioFrame.create(48000, 1, 480)
         for _ in range(50):
             await src.capture_frame(frame)
-        lk = api.LiveKitAPI("http://127.0.0.1:7880", E["LIVEKIT_API_KEY"], E["LIVEKIT_API_SECRET"])
+        lk = api.LiveKitAPI(LK_HTTP, E["LIVEKIT_API_KEY"], E["LIVEKIT_API_SECRET"])
         for _ in range(20):  # the server registers the track once media starts flowing
             parts = await lk.room.list_participants(api.ListParticipantsRequest(room=room_name))
             tracks = [t.sid for p in parts.participants for t in p.tracks]
