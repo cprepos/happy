@@ -310,7 +310,7 @@ enum DeviceSecretFlow {
     }
 
     /// Resumes an action sheet's wait once.
-    private final class Answer<Value> {
+    private final class Answer<Value: Sendable> {
         var continuation: CheckedContinuation<Value?, Never>?
         func give(_ value: Value?) {
             continuation?.resume(returning: value)
