@@ -59,7 +59,7 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
 
     public enum Piece: Equatable, Sendable {
         case text(String)
-        case liveBrowser(id: String, url: URL) // plugins: Conversation+LiveBrowser.swift
+        case liveBrowser(id: String, url: URL) // addons: Conversation+LiveBrowser.swift
         /// A picture sent with a message, inline.
         case picture(id: String, mimeType: String, data: Data)
         /// A file sent with a message the computer hasn't taken yet, from
@@ -419,7 +419,7 @@ public actor Conversation {
     private var checkpointClaims: [String: Task<Void, Error>] = [:]
     private var attachmentCleanup: Set<String> = []
     private struct KeptConversation: Codable, Equatable, Sendable {
-        var modePicked: Bool? = nil // plugins: Conversation+StartingMode.swift
+        var modePicked: Bool? = nil // addons: Conversation+StartingMode.swift
         struct Run: Codable, Equatable, Sendable { var id: String; var messageIds: [String]; var time: RunTime? }
         struct Picture: Codable, Equatable, Sendable { var mimeType: String; var data: Data }
         struct Send: Codable, Equatable, Sendable {
@@ -464,7 +464,7 @@ public actor Conversation {
     /// The agents this one spawns or retitles while it is open.
     private var children: Task<Void, Never>?
     var reading: Task<Void, Never>?
-    // plugins: stored for Conversation+Reload.swift and +StartingMode.swift, which say what each is.
+    // addons: stored for Conversation+Reload.swift and +StartingMode.swift, which say what each is.
     var starting = false, followed = false, stopped = false, followsDefault = false
     var claimOverride: (@Sendable (String) async throws -> Void)?
     private var reloadSoon: Task<Void, Never>?
@@ -619,13 +619,13 @@ public actor Conversation {
         picked = mode
         self.mode = mode
         snapshot.mode = mode
-        followsDefault = mode == nil && newTask != nil; if mode == nil { self.mode = startingMode; snapshot.mode = startingMode } // plugins
+        followsDefault = mode == nil && newTask != nil; if mode == nil { self.mode = startingMode; snapshot.mode = startingMode } // addons
     }
 
     // MARK: Life
 
     public func start() async {
-        guard beginStart() else { return }; defer { endStart() } // plugins
+        guard beginStart() else { return }; defer { endStart() } // addons
         guard following == nil else { return }
         if creation == nil, !holdsHome { holdsHome = store.chatsFirst.opening() }
         do { try await checkpointClaim(for: "conversation:\(agentId)").value }
