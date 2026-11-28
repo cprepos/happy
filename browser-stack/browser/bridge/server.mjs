@@ -89,8 +89,11 @@ const bridge = createBridge({
         } : null,
         // The phone opens http://localhost:<port>; the MCP server and probes use 127.0.0.1.
         allowedHosts: [`localhost:${cfg.port}`, `127.0.0.1:${cfg.port}`, `[::1]:${cfg.port}`],
+        // The box it runs on, named in every link answer (lib/app.mjs boxField).
+        box: cfg.box,
     },
 });
+if (!cfg.box?.instance_id) log('BOX_INSTANCE_ID is not set: links name no instance id, and the app matches the box by host name');
 
 const server = createServer(bridge.handler);
 // noVNC's websocket for /live/<id>/vnc/websockify; every other upgrade is refused.

@@ -101,7 +101,7 @@ function fakePods(store) {
 }
 
 let server, base, store, pods, bridgeApp;
-async function start({ withPods = true, novncUrl = 'http://localhost:6080/vnc.html', tools = null } = {}) {
+async function start({ withPods = true, novncUrl = 'http://localhost:6080/vnc.html', tools = null, box = null } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'chatpods-'));
     store = new LinkStore({ path: join(dir, 'links.json'), idleMs: 3600_000 });
     pods = withPods ? fakePods(store) : null;
@@ -109,7 +109,7 @@ async function start({ withPods = true, novncUrl = 'http://localhost:6080/vnc.ht
     const bridge = bridgeApp = createBridge({
         client: shared, store, log: () => {},
         config: {
-            bridgeToken: TOKEN, vncPassword: 'sharedpw', novncUrl, pods, tunnelCheckMs: 50,
+            bridgeToken: TOKEN, vncPassword: 'sharedpw', novncUrl, pods, tunnelCheckMs: 50, box,
             listTools: async () => tools ?? [{ name: 'browser.observe', inputSchema: { properties: { session_id: {} } } }],
             onEnd: pods ? async ({ id }) => { const c = pods.chatForLink(id); if (c) await pods.stopChat(c.chatKey, 'user_ended'); } : null,
         },
@@ -162,6 +162,7 @@ test('/api/pod starts the chat\'s pod; the chat link is found by chat key, each 
     assert.equal(same.startedAt, d.startedAt, 'a lookup changes nothing');
     await api('/api/pod', { chat_key: KEY_A, source: 'happy' });
     assert.equal((await (await fetch(`${base}/live/chat/${KEY_A}`)).json()).startedAt, d.startedAt, 'a running browser keeps its startedAt');
+    assert.equal('box' in d, false, 'no box set: none named');
     // A restart in the same link: a new session and a later startedAt.
     await pods.stopChat(KEY_A, 'crashed');
     const r = await (await api('/api/pod', { chat_key: KEY_A, source: 'happy' })).json();
@@ -1036,4 +1037,14 @@ test('router: scope "screen" is refused on the shared browser', async () => {
     assert.match(r.result.content[0].text, /shared/);
     assert.ok(!h.seen.bridge.some((b) => b.path === '/api/screen'));
     assert.ok(!h.seen.calls.some((c) => c.name === 'browser.screenshot'));
+});
+
+test('/api/pod and /live/chat name the box the bridge runs on', async () => {
+    const box = { instance_id: 'xu3gmj87p4goav2ubm6sw1m2', host: 'prep-ml' };
+    await start({ box });
+    const a = await (await api('/api/pod', { chat_key: KEY_A, source: 'happy' })).json();
+    assert.deepEqual(a.box, box);
+    const d = await (await fetch(`${base}/live/chat/${KEY_A}`)).json();
+    assert.equal(d.id, a.link_id);
+    assert.deepEqual(d.box, box);
 });

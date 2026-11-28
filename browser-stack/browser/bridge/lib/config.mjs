@@ -51,6 +51,8 @@ export function loadConfig(env = process.env) {
         },
         // Optional second listener on a LAN address (lanConfig below): null when off.
         lan: lanConfig(env, port),
+        // The box this bridge runs on (boxConfig below), or null when neither part is set.
+        box: boxConfig(env),
         files: {
             apiToken: join(secrets, 'api-token'),
             vncPassword: join(secrets, 'vnc-password'),
@@ -64,6 +66,20 @@ export function readSecret(path) {
     const v = readFileSync(path, 'utf8').trim();
     if (!v) throw new Error(`empty secret file ${path}`);
     return v;
+}
+
+// A Happy Agent installation's health instanceId (~/.happy/agent/instance-id), as the app checks it.
+const INSTANCE_ID = /^[a-z][a-z0-9]{23}$/;
+
+// The box this bridge runs on, so the app opens a chat's live browser through that very computer:
+// BOX_INSTANCE_ID (the host agent's instance id, which the app keeps for each paired computer)
+// and BOX_HOST (the host name, as the CLI daemon reports it). browser.mk sets both from the host;
+// a container's own os.hostname() is not the box's. A malformed id is left out, never guessed.
+export function boxConfig(env) {
+    const id = String(env.BOX_INSTANCE_ID || '').trim();
+    const instanceId = INSTANCE_ID.test(id) ? id : null;
+    const host = String(env.BOX_HOST || '').replace(/[\u0000-\u001f\u007f]+/g, '').trim().slice(0, 253) || null;
+    return instanceId || host ? { instance_id: instanceId, host } : null;
 }
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;

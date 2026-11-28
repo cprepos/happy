@@ -46,8 +46,10 @@
 // Unknown id -> 404, expired id -> 410.
 //
 // Private, for the MCP server (Authorization: Bearer <bridge-token>):
-//   POST /api/links     {session_id}                -> {id, url, status}
-//   POST /api/takeover  {session_id, reason}        -> {id, url, status}
+//   POST /api/links     {session_id}                -> {id, url, status, box?}
+//   POST /api/takeover  {session_id, reason}        -> {id, url, status, box?}
+//                       box: {instance_id, host}, the box the bridge runs on (BOX_INSTANCE_ID,
+//                       BOX_HOST), on these, /api/pod and /live/chat; left out when neither is set.
 //   POST /api/wait      {id, wait_s}                -> state, once status leaves takeover/user or wait_s passes
 //   POST /api/release   {id, reason}                -> state; a takeover nobody finished goes back to watching
 //   POST /api/state     {session_id?, action?}      -> the session's link state ({status: null} without one);
@@ -252,6 +254,8 @@ export function createBridge({ client, store, config, now = Date.now, log = () =
         // focus route (404) is not asked again for focusRetryMs.
         focusCacheMs = 250,
         focusRetryMs = 60_000,
+        // {instance_id, host}: the box this bridge runs on (config.mjs boxConfig), or null.
+        box = null,
     } = config;
     if (!bridgeToken) throw new Error('bridgeToken is required');
 
@@ -265,6 +269,9 @@ export function createBridge({ client, store, config, now = Date.now, log = () =
     // `base` is the listener's public base: localhost for the loopback listener, the LAN address
     // for the LAN one (createBridge's listener()), so a link fetched over the LAN points back there.
     const linkUrl = (rec, base = publicRoot) => `${base}/live/${rec.id}`;
+    // Every answer that hands out a link names the box it runs on, so the app opens it through
+    // that computer (by its instance id, else its host name) and never has to ask which.
+    const boxField = () => (box ? { box: { instance_id: box.instance_id ?? null, host: box.host ?? null } } : {});
     // noVNC's own query (autoconnect, resize) from NOVNC_URL; its port is the shared browser's
     // noVNC, which a link without a pod uses. Upstreams are always 127.0.0.1, and the port always
     // comes from the bridge's own records, never from the request.
@@ -752,7 +759,7 @@ export function createBridge({ client, store, config, now = Date.now, log = () =
                 rt(rec.id).frame = null;
                 setStatus(rec, 'takeover', reason);
             }
-            return send(res, 200, { id: rec.id, url: linkUrl(rec), status: rec.status });
+            return send(res, 200, { id: rec.id, url: linkUrl(rec), status: rec.status, ...boxField() });
         }
 
         if (path === '/api/state') {
@@ -911,7 +918,7 @@ export function createBridge({ client, store, config, now = Date.now, log = () =
                 }
                 const d = await pods.ensure(key, { source, verify: body.verify === true, check: body.check === true, ...(forkedFrom ? { forkedFrom } : {}) });
                 const rec = store.findChat(key);
-                return send(res, 200, { ...d, url: rec ? linkUrl(rec) : null, status: rec?.status ?? null });
+                return send(res, 200, { ...d, url: rec ? linkUrl(rec) : null, status: rec?.status ?? null, ...boxField() });
             }
             if (path === '/api/pod/close') {
                 const key = chatKeyOf(body);
@@ -955,7 +962,7 @@ export function createBridge({ client, store, config, now = Date.now, log = () =
     function chatLink(res, key, base) {
         const rec = store.findChat(key);
         if (!rec) return send(res, 404, { error: 'no_link' });
-        return send(res, 200, { id: rec.id, url: linkUrl(rec, base), sessionId: rec.sessionId ?? null, startedAt: rec.startedAt ?? rec.createdAt ?? null, ...stateOf(rec), ...liveOf(rec) });
+        return send(res, 200, { id: rec.id, url: linkUrl(rec, base), sessionId: rec.sessionId ?? null, startedAt: rec.startedAt ?? rec.createdAt ?? null, ...stateOf(rec), ...liveOf(rec), ...boxField() });
     }
 
     // POST /live/<id>/nav: back, forward, reload or goto on the link's own session, for the

@@ -255,6 +255,10 @@ services:
       BRIDGE_LAN_BIND: ${BRIDGE_LAN_BIND:-}
       BRIDGE_LAN_ALLOW: ${BRIDGE_LAN_ALLOW:-}
       BRIDGE_LAN_PUBLIC_BASE: ${BRIDGE_LAN_PUBLIC_BASE:-}
+      # The box every link answer names (browser.mk reads both on the host): the host agent's
+      # instance id and the host's name. A container's own hostname is not the box's.
+      BOX_INSTANCE_ID: ${BOX_INSTANCE_ID:-}
+      BOX_HOST: ${BOX_HOST:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.BRIDGE_PORT||6090)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 10s

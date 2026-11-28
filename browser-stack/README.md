@@ -98,6 +98,12 @@ embeds it like this:
   or 404 when the chat has no browser. `chat_key` is the key above; for a Happy chat it is
   `sha256("happy:" + session id)[:32]`. This is the source of truth for whether a chat shows a
   live browser.
+- **The box.** Every link answer (`/live/chat`, and the MCP's `/api/links`, `/api/takeover`,
+  `/api/pod`) carries `box: {instance_id, host}`: the host agent's health `instanceId` and the
+  host's name (`BOX_INSTANCE_ID`, `BOX_HOST`, which `browser.mk` reads on the host). Every tool
+  result about a session carries it too, structured (`box`) and as a line after the live link,
+  `Browser box: instance_id=<id> host=<host>`. The app opens a chat's browser through the paired
+  computer with that instance id, else the one named like that host, and never asks which.
 - **The page.** `GET /live/<id>` is a self-contained page that fits a phone. Load it in a web
   view or an iframe. Its parts are also available on their own: `/live/<id>/frame.jpg` (the
   latest frame) and `/live/<id>/state` (`watching | user | takeover | done`, the url and

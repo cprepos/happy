@@ -123,6 +123,17 @@ const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 // Tools whose result names no session the agent goes on using.
 const NO_LINK_TOOLS = new Set(['browser_list_sessions', 'browser_close_session', 'browser_list_auth_profiles']);
 
+// The box a link answer names ({instance_id, host}, lib/app.mjs boxField), or null.
+export function boxOf(answer) {
+    const b = answer?.box;
+    if (!b || typeof b !== 'object') return null;
+    const instance_id = typeof b.instance_id === 'string' && /^[a-z][a-z0-9]{23}$/.test(b.instance_id) ? b.instance_id : null;
+    const host = typeof b.host === 'string' && /^[^\s]{1,253}$/.test(b.host) ? b.host : null;
+    return instance_id || host ? { instance_id, host } : null;
+}
+// The box in a result's text, which the app reads when a result has no structured part.
+export const boxLine = (box) => `Browser box: ${[box.instance_id && `instance_id=${box.instance_id}`, box.host && `host=${box.host}`].filter(Boolean).join(' ')}`;
+
 // The browser session a passed-through call is about: its session_id argument, else the session its
 // result names (browser_create_session returns the session, browser_observe without a session_id
 // creates one, browser_execute_action returns {session: {...}}).
@@ -895,11 +906,12 @@ export function createMcpServer({ bridgeUrl, bridgeToken, write, fetchImpl = fet
             return value;
         }
         if (!l?.url) return value;
-        const text = `Live view of browser session ${sid}: ${l.url}\nThe user's app offers this live view on its own; there is no need to post the link.`;
+        const box = boxOf(l);
+        const text = `Live view of browser session ${sid}: ${l.url}${box ? `\n${boxLine(box)}` : ''}\nThe user's app offers this live view on its own; there is no need to post the link.`;
         // First, so it survives a client that cuts a long result (an observe, a page's HTML) short.
         const out = { ...value, content: [{ type: 'text', text }, ...(Array.isArray(value.content) ? value.content : [])] };
         if (value.structuredContent && typeof value.structuredContent === 'object' && !Array.isArray(value.structuredContent)) {
-            out.structuredContent = { ...value.structuredContent, live_link: l.url };
+            out.structuredContent = { ...value.structuredContent, live_link: l.url, ...(box ? { box } : {}) };
         }
         return out;
     }
@@ -966,7 +978,8 @@ export function createMcpServer({ bridgeUrl, bridgeToken, write, fetchImpl = fet
         const via = await ownVia(args, signal, cc, true);
         if (await endedByUser(args, signal, via)) throw new Error(USER_ENDED);
         const r = await bridge('/api/links', linkRef(String(args.session_id ?? ''), via), signal);
-        return { link: r.url, status: r.status, ...(via?.recovered ? { note: recoveredNote(via) } : {}), instructions: 'Post this link in chat on its own line so the user can watch live.' };
+        const box = boxOf(r);
+        return { link: r.url, status: r.status, ...(box ? { box } : {}), ...(via?.recovered ? { note: recoveredNote(via) } : {}), instructions: 'Post this link in chat on its own line so the user can watch live.' };
     }
 
     async function waitForHuman(args, signal, progress, cc = null) {
