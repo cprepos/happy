@@ -1,7 +1,8 @@
 import Foundation
 import HappyWire
 
-/// Our plugins' additions to `SessionDetails`: info.tsx's Harness row,
+/// Our addons' additions to `SessionDetails`: info.tsx's Harness row, the
+/// added harnesses' resume commands and ids, and Happy Agent's provider row,
 /// kept out of SessionDetails.swift so upstream merges do not conflict there.
 extension SessionDetails {
     /// info.tsx's Harness row: which harness is running this session, by
@@ -23,5 +24,34 @@ extension SessionDetails {
         // replaced switch mapped, and sessions carrying them still exist.
         if flavor == "gpt" || flavor == "openai" { return HarnessCatalog.name("codex") }
         return HarnessCatalog.name(flavor)
+    }
+
+    /// The added harnesses' resume commands (`happy opencode --resume`,
+    /// `happy agy --resume`), each only for its own flavor. Nil hands over
+    /// to upstream's Codex and Claude commands. A desktop app session never
+    /// gets here: the desktop app owns resuming it.
+    static func addonsResumeInvocation(_ metadata: JSONValue?) -> String? {
+        let flavor = metadata?["flavor"]?.stringValue
+        if flavor == OpencodeHarness.key, let id = truthy(metadata?[OpencodeHarness.resumeIdField]) {
+            return "happy opencode --resume \(id)"
+        }
+        if flavor == "agy", let conversation = truthy(metadata?["agyConversationId"]) {
+            return "happy agy --resume \(conversation)"
+        }
+        return nil
+    }
+
+    /// Whether an added harness left a resumable id. A desktop app chat
+    /// resumes too, by its Claude id: the daemon asks the desktop app to
+    /// reopen it, and its mirror brings this same session back.
+    static func addonsHasResumeId(_ metadata: JSONValue?) -> Bool {
+        ["agyConversationId", OpencodeHarness.resumeIdField].contains { truthy(metadata?[$0]) != nil }
+    }
+
+    /// info.tsx's AI Provider row, which only Happy Agent sessions still show:
+    /// there the model provider really is what the session is configured with.
+    /// Nil for every other session, which names its harness instead.
+    public static func addonsAIProvider(_ metadata: JSONValue?) -> String? {
+        RigIdentity(metadata)?.providerName
     }
 }

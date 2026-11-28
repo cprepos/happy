@@ -42,7 +42,6 @@ public struct SessionQuickActions: Equatable, Sendable {
 
         public init(session: SessionRecord, machine: MachineRecord?) {
             let metadata = session.metadata
-            // A Claude Desktop chat resumes by reopening in the desktop app.
             if session.isRig || metadata?["capabilities"]?["resume"]?.boolValue == false {
                 self = .hidden
                 return
@@ -56,8 +55,8 @@ public struct SessionQuickActions: Equatable, Sendable {
                 self.init(canResume: false, canShowResume: true, blocker: .missingMachine)
                 return
             }
-            let backendId = ["claudeSessionId", "codexThreadId", "agyConversationId", OpencodeHarness.resumeIdField]
-                .contains { !(metadata?[$0]?.stringValue ?? "").isEmpty }
+            let backendId = [metadata?["claudeSessionId"]?.stringValue, metadata?["codexThreadId"]?.stringValue]
+                .contains { !($0 ?? "").isEmpty } || SessionDetails.addonsHasResumeId(metadata) // addons
             guard backendId else {
                 self.init(canResume: false, canShowResume: true, blocker: .missingBackendId)
                 return

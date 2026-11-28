@@ -71,10 +71,8 @@ public struct SessionInfoModel: Equatable, Sendable {
         public var operatingSystem: String?
         /// Happy Agent's client and version.
         public var client: String?
-        /// Happy Agent only: the configured model provider.
-        public var aiProvider: String?
-        /// Every other session: which harness is running it.
-        public var harness: String?
+        public var aiProvider: String? // addons: Happy Agent only, the configured model provider
+        public var harness: String? // addons: every other session, which harness is running it
         public var model: String?
         /// Not shown for Happy Agent.
         public var sandbox: String?
@@ -139,17 +137,15 @@ public struct SessionInfoModel: Equatable, Sendable {
                 let version = SessionDetails.truthy(metadata["client"]?["version"])
                 client = name + (version.map { " \($0)" } ?? "")
             }
-            // A Claude Desktop session's `hostPid` is its mirror's, not the
-            // desktop's Claude: no process row rather than the wrong one.
-            let pid = ClaudeDesktopHarness.isSession(metadata) ? nil : metadata["hostPid"]
+            let pid = Self.addonsHostPid(metadata) // addons
             self.metadata = Metadata(
                 host: string("host"),
                 path: SessionDetails.pathRelativeToHome(string("path") ?? "", homeDir: homeDir),
                 cliVersion: version,
                 operatingSystem: SessionDetails.truthy(metadata["os"]).map(SessionDetails.osPlatform),
                 client: client,
-                aiProvider: SessionDetails.aiProvider(metadata),
-                harness: SessionDetails.harness(metadata),
+                aiProvider: SessionDetails.addonsAIProvider(metadata), // addons
+                harness: SessionDetails.harness(metadata), // addons
                 model: identity?.modelName,
                 sandbox: isRig ? nil : SessionDetails.sandbox(metadata["sandbox"], homeDir: homeDir),
                 dangerouslySkipPermissions: isRig ? nil : SessionDetails.dangerouslySkipPermissions(
@@ -186,7 +182,7 @@ public struct SessionInfoModel: Equatable, Sendable {
         return SessionAvatar(
             seed: session.avatarSeed, isBot: session.isBot, isTask: session.isTask,
             harness: settings.bool("showHarnessIconInSessionHeader")
-                ? SessionAvatar.harness(flavor: metadata?["flavor"]?.stringValue, clientId: metadata?["client"]?["id"]?.stringValue, harness: metadata?["harness"]?.stringValue)
+                ? SessionAvatar.harness(flavor: metadata?["flavor"]?.stringValue, clientId: metadata?["client"]?["id"]?.stringValue, harness: metadata?["harness"]?.stringValue) // addons
                 : nil
         )
     }
@@ -206,12 +202,10 @@ public struct SessionInfoModel: Equatable, Sendable {
 /// app/(app)/machine/[id].tsx's rows.
 public struct MachineDetailsModel: Equatable, Sendable {
     public var machineId: String
-    /// `displayName || host || 'unknown machine'`, with the Happy Agent's
-    /// node name before the host (`MachineName`).
+    /// `displayName || host || 'unknown machine'`.
     public var name: String
     public var online: Bool
-    /// The rename prompt's default and placeholder: the name the machine
-    /// has without the person's (`MachineName.unnamed`).
+    /// The rename prompt's default and placeholder.
     public var displayName: String
     public var hostPlaceholder: String?
 
@@ -243,11 +237,8 @@ public struct MachineDetailsModel: Equatable, Sendable {
         public var codex: Bool
         public var gemini: Bool
         public var openclaw: Bool
-        /// Only daemons that know OpenCode report it.
-        public var opencode: Bool? = nil
-        /// Only daemons that know Claude Desktop report it: true while the
-        /// desktop app runs with the plugin.
-        public var claudeDesktop: Bool? = nil
+        public var opencode: Bool? = nil // addons: only daemons that know OpenCode report it
+        public var claudeDesktop: Bool? = nil // addons: true while the desktop app runs with its extension
         /// Only daemons that know Happy Agent report it.
         public var rig: Bool?
         public var detectedAt: Int64
@@ -267,10 +258,10 @@ public struct MachineDetailsModel: Equatable, Sendable {
         let metadata = machine.metadata
         let string = { (key: String) in SessionDetails.truthy(metadata?[key]) }
         machineId = machine.id
-        name = MachineName.named(metadata) ?? "unknown machine"
+        name = MachineName.named(metadata) ?? "unknown machine" // addons
         online = machine.active
         displayName = string("displayName") ?? ""
-        hostPlaceholder = MachineName.unnamed(metadata)
+        hostPlaceholder = MachineName.unnamed(metadata) // addons
 
         if let state = machine.daemonState, state != .null {
             func positive(_ key: String) -> Double? {
@@ -295,8 +286,8 @@ public struct MachineDetailsModel: Equatable, Sendable {
                 codex: SessionInfoModel.truthy(cli["codex"]),
                 gemini: SessionInfoModel.truthy(cli["gemini"]),
                 openclaw: SessionInfoModel.truthy(cli["openclaw"]),
-                opencode: cli[OpencodeHarness.key].map { SessionInfoModel.truthy($0) },
-                claudeDesktop: cli[ClaudeDesktopHarness.key].map { SessionInfoModel.truthy($0) },
+                opencode: cli[OpencodeHarness.key].map { SessionInfoModel.truthy($0) }, // addons
+                claudeDesktop: cli[ClaudeDesktopHarness.key].map { SessionInfoModel.truthy($0) }, // addons
                 rig: rig == nil ? nil : SessionInfoModel.truthy(rig),
                 detectedAt: Int64(cli["detectedAt"]?.numberValue ?? 0)
             )

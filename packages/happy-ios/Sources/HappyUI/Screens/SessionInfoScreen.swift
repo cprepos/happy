@@ -689,14 +689,7 @@ final class SessionInfoViewController: UIViewController, UIScrollViewDelegate {
         if let client = metadata.client {
             rows.append(info("client", S.client, subtitle: client, glyph: "terminal-outline", tile: .purple))
         }
-        // Exactly one of these is set: the harness for a normal session, the
-        // provider for Happy Agent (SessionDetails.harness / .aiProvider).
-        if let harness = metadata.harness {
-            rows.append(info("harness", S.harness, subtitle: harness, glyph: "sparkles-outline", tile: .purple))
-        }
-        if let provider = metadata.aiProvider {
-            rows.append(info("ai-provider", S.aiProvider, subtitle: provider, glyph: "sparkles-outline", tile: .purple))
-        }
+        rows += Self.addonsHarnessRows(metadata) // addons
         if let modelName = metadata.model {
             rows.append(info("model", S.model, subtitle: modelName, glyph: "hardware-chip-outline", tile: .purple))
         }

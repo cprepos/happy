@@ -9,7 +9,7 @@ import UIKit
 extension MachineViewController {
     /// Claude Desktop after Claude, and OpenCode after OpenClaw, when the
     /// daemon reported them. `rows` starts as upstream's four.
-    func addForkHarnesses(to rows: inout [ItemRowView], _ cli: MachineDetailsModel.CLIAvailability, row: (String, Bool) -> ItemRowView) {
+    func addAddonHarnesses(to rows: inout [ItemRowView], _ cli: MachineDetailsModel.CLIAvailability, row: (String, Bool) -> ItemRowView) {
         if let desktop = cli.claudeDesktop { rows.insert(row(Strings.Harnesses.claudeDesktop, desktop), at: 1) }
         if let opencode = cli.opencode { rows.append(row(Strings.Harnesses.opencode, opencode)) }
     }

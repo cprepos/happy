@@ -88,17 +88,11 @@ public enum SessionDetails {
         if metadata?["client"]?["id"]?.stringValue == "rig" || metadata?["capabilities"]?["resume"]?.boolValue == false {
             return nil
         }
-        // The desktop app owns resuming its sessions.
-        if ClaudeDesktopHarness.isSession(metadata) { return nil }
+        if ClaudeDesktopHarness.isSession(metadata) { return nil } // addons
+        if let command = addonsResumeInvocation(metadata) { return command } // addons
         let flavor = metadata?["flavor"]?.stringValue
-        if flavor == OpencodeHarness.key, let id = truthy(metadata?[OpencodeHarness.resumeIdField]) {
-            return "happy opencode --resume \(id)"
-        }
         if flavor == "codex" || flavor == "openai" || flavor == "gpt", let thread = truthy(metadata?["codexThreadId"]) {
             return "happy codex --resume \(thread)"
-        }
-        if flavor == "agy", let conversation = truthy(metadata?["agyConversationId"]) {
-            return "happy agy --resume \(conversation)"
         }
         if let claude = truthy(metadata?["claudeSessionId"]) {
             return "happy claude --resume \(claude)"
@@ -148,11 +142,17 @@ public enum SessionDetails {
         return "Unknown"
     }
 
-    /// info.tsx's AI Provider row, which only Happy Agent sessions still show:
-    /// there the model provider really is what the session is configured with.
-    /// Nil for every other session, which names its harness instead.
-    public static func aiProvider(_ metadata: JSONValue?) -> String? {
-        RigIdentity(metadata)?.providerName
+    /// info.tsx's AI Provider row: Happy Agent's provider, else the flavor.
+    public static func aiProvider(_ metadata: JSONValue?) -> String {
+        if let identity = RigIdentity(metadata) { return identity.providerName }
+        let flavor = truthy(metadata?["flavor"]) ?? "claude"
+        switch flavor {
+        case "claude": return "Claude"
+        case "gpt", "openai": return "Codex"
+        case "gemini": return "Gemini"
+        case "openclaw": return "OpenClaw"
+        default: return flavor
+        }
     }
 
     /// The Activity group's counters (`metadata.activity`), hard-coded
@@ -215,12 +215,9 @@ public enum SessionDetails {
     public static func resumeAvailability(_ session: SessionRecord, machine: MachineRecord?) -> ResumeAvailability {
         let metadata = session.metadata
         if session.isRig || metadata?["capabilities"]?["resume"]?.boolValue == false { return .hidden }
-        // A Claude Desktop chat resumes too: the daemon asks the desktop app
-        // to reopen it, and its mirror brings this same session back.
         if SessionState(session) != .disconnected { return .hidden }
         guard truthy(metadata?["machineId"]) != nil else { return .missingMachine }
-        let backendIds = ["claudeSessionId", "codexThreadId", "agyConversationId", OpencodeHarness.resumeIdField]
-        guard backendIds.contains(where: { truthy(metadata?[$0]) != nil }) else {
+        guard truthy(metadata?["claudeSessionId"]) != nil || truthy(metadata?["codexThreadId"]) != nil || addonsHasResumeId(metadata) else { // addons
             return .missingBackendId
         }
         guard let machine else { return .sameMachineOnly }

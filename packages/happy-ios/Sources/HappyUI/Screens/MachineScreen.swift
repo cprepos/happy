@@ -187,7 +187,7 @@ final class MachineViewController: UIViewController {
             return row
         }
         var rows = [row("Claude", cli.claude), row("Codex", cli.codex), row("Gemini", cli.gemini), row("OpenClaw", cli.openclaw)]
-        addForkHarnesses(to: &rows, cli, row: row)
+        addAddonHarnesses(to: &rows, cli, row: row) // addons
         if let rig = cli.rig { rows.append(row("Rig", rig)) }
         let detected = ItemRowView(title: S.lastDetected, subtitle: SessionDetails.localeDateTime(cli.detectedAt))
         detected.showsChevron = false
