@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     readDaemonState: vi.fn(),
@@ -16,7 +16,7 @@ vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn(), warn: vi.fn() } }));
 
 import { exitForSupervisor, restartRunningDaemonThroughItsSupervisor } from './daemonSupervisor';
 
-let exit: ReturnType<typeof vi.spyOn>;
+let exit: MockInstance<typeof process.exit>;
 beforeEach(() => {
     vi.stubEnv('HAPPY_DAEMON_SUPERVISOR', '');
     vi.stubEnv('XPC_SERVICE_NAME', '');
