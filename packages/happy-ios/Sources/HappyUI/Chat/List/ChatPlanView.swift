@@ -46,9 +46,9 @@ final class ChatPlanView: UIView {
     var onChunksPlaced: (() -> Void)?
     /// A chunk of a tall plan: touches go through it to the row's other chunks.
     private var passesTouches = false
-    /// The pictures, recordings, pages, Gen UI and live browsers the plan shows now.
+    /// The pictures, recordings, pages and Gen UI the plan shows now.
     var mediaViews: [UIView] {
-        (media as [UIView] + pages as [UIView] + genUIs as [UIView] + liveBrowsers as [UIView]).filter { !$0.isHidden }
+        (media as [UIView] + pages as [UIView] + genUIs as [UIView] + liveBrowserPool.views as [UIView]).filter { !$0.isHidden } // addons
             + chunkViews.keys.sorted().flatMap { chunkViews[$0]?.mediaViews ?? [] }
     }
     private var boxes: [UIView] = []
@@ -70,7 +70,7 @@ final class ChatPlanView: UIView {
     private var media: [ChatMediaView] = []
     private var fileStatuses: [ChatFileStatusView] = []
     private var pages: [InlinePageView] = []
-    private var liveBrowsers: [LiveBrowserChipView] = []
+    private let liveBrowserPool = LiveBrowserChipPool() // addons
     private var genUIs: [GenUIBlockView] = []
     private var deliveries: [ChatDeliveryView] = []
     private var toolLines: [ChatToolLineView] = []
@@ -177,7 +177,7 @@ final class ChatPlanView: UIView {
         var mediaIndex = 0
         var fileStatusIndex = 0
         var pageIndex = 0
-        var liveBrowserIndex = 0
+        liveBrowserPool.begin() // addons
         var genUIIndex = 0
         var deliveryIndex = 0
         var toolLineIndex = 0
@@ -314,11 +314,8 @@ final class ChatPlanView: UIView {
                 view.setLayoutFrame(frame)
                 view.apply(page)
                 order.append(view)
-            case .embed(.liveBrowser(let link), let frame):
-                let view = take(&liveBrowsers, &liveBrowserIndex) { LiveBrowserChipView() }
-                view.setLayoutFrame(frame)
-                view.apply(link)
-                order.append(view)
+            case .embed(.liveBrowser(let link), let frame): // addons
+                order.append(liveBrowserPool.place(link, frame: frame, in: self)) // addons
             case .embed(.genUI(let embed), let frame):
                 let view = take(&genUIs, &genUIIndex) { GenUIBlockView() }
                 view.setLayoutFrame(frame)
@@ -409,10 +406,7 @@ final class ChatPlanView: UIView {
             view.apply(nil)
             view.isHidden = true
         }
-        for view in liveBrowsers[liveBrowserIndex...] {
-            view.apply(nil)
-            view.isHidden = true
-        }
+        liveBrowserPool.hideRest() // addons
         for view in genUIs[genUIIndex...] { view.isHidden = true }
         for view in deliveries[deliveryIndex...] {
             view.apply(nil)
