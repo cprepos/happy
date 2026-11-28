@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { Update, UpdateMachineBody } from '@slopus/happy-wire';
 import { UsageSchema } from '@/claude/types'
 import type { SandboxConfig } from '@/persistence'
+import { ScreenSchema } from '@/addons/screens/types' // addons
 
 export {
   SessionMessageContentSchema,
@@ -160,6 +161,7 @@ export const MachineMetadataSchema = z.object({
     happyAgentAuthenticated: z.boolean(),
     detectedAt: z.number(),
   }).optional(),
+  screens: z.array(ScreenSchema).optional(), // addons: src/addons/screens
 })
 
 export type MachineMetadata = z.infer<typeof MachineMetadataSchema>

@@ -42,6 +42,7 @@ import { logsPrune } from '@/utils/logsPrune';
 import { restartRunningDaemonThroughItsSupervisor, exitForSupervisor } from '@/addons/daemonSupervisor'; // addons
 import { detectDaemonSupervisor } from '@/addons/supervisor'; // addons
 import { webhookTimeoutMessage, resumeFolderMissing } from '@/addons/resumeWording'; // addons
+import { startScreenWatch } from '@/addons/screens/publish'; // addons
 
 /** Shell-escape a string for safe interpolation into tmux commands. */
 function shellescape(s: string): string {
@@ -1049,6 +1050,7 @@ export async function startDaemon(): Promise<void> {
     // Create API client
     const api = await ApiClient.create(credentials);
 
+    initialMachineMetadata.screens = await startScreenWatch(); // addons
     // Get or create machine
     const machine = await api.getOrCreateMachine({
       machineId,

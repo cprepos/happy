@@ -14,6 +14,7 @@ import { backoff } from '@/utils/time';
 import { RpcHandlerManager } from './rpc/RpcHandlerManager';
 import { detectCLIAvailability, CLIAvailability } from '@/utils/detectCLI';
 import { detectResumeSupport, type ResumeSupport } from '@/resume/localHappyAgentAuth';
+import { registerScreenHandlers, screensChanged, publishedScreens } from '@/addons/screens/publish'; // addons
 import {
     releaseReconnectCapabilityMonitor,
     retainReconnectCapabilityMonitor,
@@ -173,6 +174,7 @@ export class ApiMachineClient {
         // null = unrestricted: the daemon serves the whole machine, and its
         // process.cwd() is an accident of where it was started, not a workspace.
         registerCommonHandlers(this.rpcHandlerManager, null);
+        registerScreenHandlers(this.rpcHandlerManager); // addons
     }
 
     setRPCHandlers({
@@ -611,7 +613,8 @@ export class ApiMachineClient {
             || prev.openclaw !== newAvailability.openclaw
             || prev.agy !== newAvailability.agy
             || prev.opencode !== newAvailability.opencode
-            || prev['claude-desktop'] !== newAvailability['claude-desktop']; // addons
+            || prev['claude-desktop'] !== newAvailability['claude-desktop'] // addons
+            || screensChanged(this.machine.metadata); // addons: src/addons/screens/publish
         const resumeSupportChanged = !prevResume
             || prevResume.rpcAvailable !== newResumeSupport.rpcAvailable
             || prevResume.happyAgentAuthenticated !== newResumeSupport.happyAgentAuthenticated;
@@ -631,6 +634,7 @@ export class ApiMachineClient {
                 happyCliVersion: configuration.currentCliVersion,
                 cliAvailability: newAvailability,
                 resumeSupport: { ...newResumeSupport, rpcAvailable: !!this.resumeSessionHandler },
+                screens: publishedScreens(metadata), // addons
             })).catch((err) => {
                 logger.debug('[API MACHINE] Failed to update machine capabilities:', err);
             });

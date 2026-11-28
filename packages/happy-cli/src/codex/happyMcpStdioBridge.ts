@@ -16,6 +16,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { z } from 'zod';
+import { registerScreenToolForwarders } from '@/addons/screen-tools/stdioForward'; // addons
 
 function parseArgs(argv: string[]): { url: string | null } {
   let url: string | null = null;
@@ -89,6 +90,8 @@ async function main() {
       }
     }
   );
+
+  registerScreenToolForwarders(server, ensureHttpClient); // addons
 
   // Start STDIO transport
   const stdio = new StdioServerTransport();
