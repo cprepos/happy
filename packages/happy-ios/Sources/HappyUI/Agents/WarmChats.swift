@@ -23,7 +23,7 @@ final class WarmChats {
         fileprivate(set) var snapshot = ChatSnapshot()
         /// Rows laid out ahead, for these items at this key.
         fileprivate(set) var plans: (items: [ChatItem], key: ChatPlanner.Key, plans: [ChatRowPlan])?
-        fileprivate var watchers: [UUID: (ChatSnapshot) -> Void] = [:]
+        fileprivate(set) var watchers: [UUID: (ChatSnapshot) -> Void] = [:]
         fileprivate var following: Task<Void, Never>?
         fileprivate var planning: Task<Void, Never>?
         fileprivate var left: Int?
@@ -57,7 +57,7 @@ final class WarmChats {
     private let store: Store
     private let persistence: SyncEngine?
     private let syntax: CodeSyntaxService
-    private var chats: [String: Chat] = [:]
+    private(set) var chats: [String: Chat] = [:]
     private var candidates: [Warmth.Candidate] = []
     /// The places among the sidebar's rows on screen.
     private var visible: ClosedRange<Int>?
@@ -218,16 +218,9 @@ final class WarmChats {
     /// started now, kept while the screen holds it. Hand it back with
     /// `release`. Rows being laid out ahead go on: the screen takes them
     /// from the same planner.
-    /// One kept from before whose read failed, or never finished, is read
-    /// again (`Conversation.retryLoad`).
     func hold(_ agentId: String) -> (chat: Chat, token: UUID) {
-        let chat: Chat
-        if let kept = chats[agentId] {
-            chat = kept
-            retry(kept)
-        } else {
-            chat = begin(agentId)
-        }
+        if let kept = chats[agentId] { retry(kept) } // addons
+        let chat = chats[agentId] ?? begin(agentId)
         let token = UUID()
         chat.watchers[token] = { _ in }
         return (chat, token)
@@ -321,13 +314,6 @@ final class WarmChats {
         return chat
     }
 
-    /// Reads `chat` again if its read failed or never finished; nothing
-    /// if it is read or being read.
-    private func retry(_ chat: Chat) {
-        let conversation = chat.conversation
-        Task { await conversation.retryLoad() }
-    }
-
     private func stop(_ chat: Chat) {
         chat.following?.cancel()
         chat.planning?.cancel()
@@ -399,9 +385,7 @@ final class WarmChats {
     private func enterForeground() {
         background = false
         pressed = false
-        // What a screen shows that failed to read, or never finished, is
-        // read again; the rest come back with the ranking.
-        for chat in chats.values where !chat.watchers.isEmpty { retry(chat) }
+        retryShown() // addons
         rerank()
     }
 
