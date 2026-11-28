@@ -25,9 +25,13 @@ test('boxConfig: a well-formed instance id and a host name, each optional, never
         assert.deepEqual(boxConfig({ BOX_INSTANCE_ID: bad, BOX_HOST: 'h' }), { instance_id: null, host: 'h' }, bad);
     }
     assert.equal(boxConfig({}), null);
+    // A container's own name is never the box: the Docker host's is.
+    assert.deepEqual(boxConfig({ BOX_INSTANCE_ID: ID, BOX_HOST: '3f2a9c1b7d4e' }), { instance_id: ID, host: null });
+    assert.equal(boxConfig({ BOX_HOST: 'a'.repeat(64) }), null);
+    assert.equal(boxConfig({ BOX_HOST: '3F2A9C1B7D4E' }), null);
     assert.equal(boxConfig({ BOX_INSTANCE_ID: 'bad', BOX_HOST: '  ' }), null);
     assert.deepEqual(loadConfig({ BOX_INSTANCE_ID: ID, BOX_HOST: 'prep-ml' }).box, { instance_id: ID, host: 'prep-ml' });
-    assert.equal(loadConfig({}).box, null);
+    assert.equal(loadConfig({}).box, null, "unset, the container's own hostname is not used");
 });
 
 test('boxOf and boxLine: only well-formed parts, in the line the app reads', () => {

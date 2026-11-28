@@ -74,11 +74,14 @@ const INSTANCE_ID = /^[a-z][a-z0-9]{23}$/;
 // The box this bridge runs on, so the app opens a chat's live browser through that very computer:
 // BOX_INSTANCE_ID (the host agent's instance id, which the app keeps for each paired computer)
 // and BOX_HOST (the host name, as the CLI daemon reports it). browser.mk sets both from the host;
-// a container's own os.hostname() is not the box's. A malformed id is left out, never guessed.
+// a container's own os.hostname() is not the box's, and a BOX_HOST that is a container's name
+// (Docker's 12 or 64 hex digit id) is left out too. A malformed id is left out, never guessed.
+export const CONTAINER_NAME = /^(?:[0-9a-f]{12}|[0-9a-f]{64})$/;
 export function boxConfig(env) {
     const id = String(env.BOX_INSTANCE_ID || '').trim();
     const instanceId = INSTANCE_ID.test(id) ? id : null;
-    const host = String(env.BOX_HOST || '').replace(/[\u0000-\u001f\u007f]+/g, '').trim().slice(0, 253) || null;
+    const name = String(env.BOX_HOST || '').replace(/[\u0000-\u001f\u007f]+/g, '').trim().slice(0, 253);
+    const host = name && !CONTAINER_NAME.test(name.toLowerCase()) ? name : null;
     return instanceId || host ? { instance_id: instanceId, host } : null;
 }
 
