@@ -32,19 +32,6 @@ Scope.
   those; a list still stays current through its feed (events, a resync
   after a gap, a read when it opens or the stream reconnects) without them.
 
-## Record kinds: session rows (replace and add to upstream's table)
-
-The `start` and `stop` rows replace upstream's ("invisible subagent
-lifecycle"); the `progress` and `agents` rows are added after them, before the
-`user-message-accepted` row.
-
-| Record kind | Status | Evidence and normalization |
-| --- | --- | --- |
-| Session `start` | Current | `happy-cli/src/claude/utils/sessionProtocolMapper.ts:354`, `happy-cli/src/codex/utils/sessionProtocolMapper.ts:108`; subagent lifecycle: no row, folded into the activity bar's panel (`SubagentFold`). |
-| Session `stop` | Current | `happy-cli/src/claude/utils/sessionProtocolMapper.ts:372`, `happy-cli/src/codex/utils/sessionProtocolMapper.ts:125`; subagent lifecycle: no row, folded into the activity bar's panel (`SubagentFold`). |
-| Session `progress` | Current | `happy-app/sources/sync/typesRaw.ts`, `happy-app/sources/sync/storage.ts`; a running subagent's numbers: no row, folded the same way. |
-| Session `agents` | Current | `happy-app/sources/sync/typesRaw.ts`; decoded, no row, and nothing folds it, as in happy-app. |
-
 ## Build and test: Self-host build (added after Variants, before Versioning)
 
 ### Self-host build
