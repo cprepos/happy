@@ -17,8 +17,8 @@ Measured at fork/main 0f1ad8972 against upstream 5e9f98e05:
 | iOS | 165 commits, 378 files, +27,678 / −1,000 |
 | Android | 1 commit, 15 files, +425 / −32 (generated strings, one test, ElevenLabs relay voice turned back on) |
 
-Total estimate (made with local voice in it): **about 2–4 months for one engineer**. The live browser is
-most of it; local voice (#2) is dropped.
+Total estimate: **about 2–4 months for one engineer**. The live browser and
+local voice are most of it.
 
 ## What Android is behind on
 
@@ -27,7 +27,7 @@ most of it; local voice (#2) is dropped.
 | # | Feature | Android today | Size |
 |---|---|---|---|
 | 1 | Live browser | nothing | XL, about 4–6 wks |
-| 2 | Local voice (stream backend) and voice settings | dropped: retired on iOS too | — |
+| 2 | Local voice (stream backend) and voice settings | ElevenLabs only | L, about 3–4 wks |
 | 3 | opencode harness | not an agent type | M |
 | 4 | Claude Desktop harness | nothing | M |
 | 5 | Subagents and running-agents panel | no parsing of the events | M |
@@ -131,10 +131,27 @@ tests in `bridge/test/*.test.mjs`; routing in
 
 ## Phase 2: Local voice (#2)
 
-Dropped. The relay voice this phase would have ported (the `stream` backend,
-`/v1/voice/stream` and `GET /v1/voice/config`) was retired on 2026-11-27.
-Voice on both apps is upstream's ElevenLabs call, which the self-hosted build
-answers through `packages/elevenlabs-server`, so there is nothing to port.
+- **Stream backend (L).** The phone opens a WebSocket to happy-server, which
+  joins LiveKit, with local Kokoro TTS and Nemotron STT behind it.
+  - **Contract** (`packages/happy-wire/src/voiceStream.ts`):
+    - `/v1/voice/stream`, opened with `hello` and answered by `ready` or `error`.
+    - Audio is binary PCM16 LE mono in 20 ms frames: 16 kHz up, 24 kHz down.
+    - Data topics `happy.text` and `happy.context`.
+    - RPCs `happy.getConfig`, `sendMessageToSession` and
+      `processPermissionRequest`.
+  - **Backends:** `GET /v1/voice/config` returns `{backends, defaultBackend}`
+    (`happy-server/sources/app/api/routes/voiceRoutes.ts`).
+  - **iOS reference:** `HappyCore/Voice/{VoiceBackend, VoiceStreamClient,
+    VoiceDsp, VoicePlaybackScheduler, VoiceSystemPrompt, VoiceContextRepeat,
+    VoiceActivityTracker}.swift` and `HappyUI/Voice/{StreamVoiceConnection,
+    VoiceAudioEngine, VoicePlaybackBuffer}.swift`.
+- **Voice settings (M).** Choosing the service, the Kokoro preset picker, a
+  voice per chat on the session info screen, a minimized voice strip, and calls
+  that survive a locked phone (a foreground service on Android).
+  - Honour the synced settings `voiceBackend`, `voiceAssistantVoice` and
+    `voiceBySession` (`HappyCore/Settings/AccountSettings.swift:110-114`).
+  - The `settings_voice_voice_picker_*` strings are already generated into
+    Android resources.
 
 ## Phase 3: Harnesses and agents (#3–#5)
 
