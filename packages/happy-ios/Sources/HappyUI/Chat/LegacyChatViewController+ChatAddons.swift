@@ -359,5 +359,17 @@ extension LegacyChatViewController {
             self.chatAddons.resumeChanged?()
         }
     }
+
+    // MARK: Rig activity
+
+    /// The rig's activity bar with the running agents in it, in place of
+    /// upstream's indicators alone. With `hides`, the bar goes when it has
+    /// nothing to show. Returns whether what it draws changed.
+    @discardableResult
+    func showRigActivity(_ bar: ChatRigActivityView, running: [SubagentInfo], hides: Bool = true) -> Bool {
+        let changed = bar.show(RigActivityIndicator.indicators(session.metadata), running: running)
+        if hides { bar.isHidden = bar.content.isEmpty }
+        return changed
+    }
 }
 #endif

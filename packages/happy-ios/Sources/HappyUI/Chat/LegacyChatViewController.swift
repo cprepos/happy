@@ -1892,8 +1892,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         goalBar.isHidden = goal == nil
         updateQuestionBanner()
         liveDock.chatWait = ChatWait.legacy(session.agentState) // addons
-        rigActivity.show(RigActivityIndicator.indicators(session.metadata), running: facts?.runningSubagents ?? [])
-        rigActivity.isHidden = rigActivity.content.isEmpty
+        showRigActivity(rigActivity, running: facts?.runningSubagents ?? []) // addons
 
         let bars = dockBars
         for bar in bars { bar.view.alpha = dockDetailsVisible ? 1 : 0 }
@@ -2042,7 +2041,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
                 updatePlaceholder()
                 updateComposer()
                 updateLiveBrowser(facts) // addons
-                if rigActivity.show(RigActivityIndicator.indicators(session.metadata), running: facts.runningSubagents) { updateDockBars() }
+                if showRigActivity(rigActivity, running: facts.runningSubagents, hides: false) { updateDockBars() } // addons
             }
             if let forms = update.questionForms { questionForms = forms }
             if let awaiting = update.questionsAwaiting { scheduleQuestionRefetch(awaiting) } // addons
