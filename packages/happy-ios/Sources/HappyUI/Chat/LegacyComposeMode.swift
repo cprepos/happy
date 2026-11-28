@@ -37,9 +37,21 @@ extension LegacyComposeStart {
     func modeMenuElements() -> [UIMenuElement] {
         guard let chip = modeChip else { return [] }
         let composer = composer
-        return [Self.section(chip.accessibilityLabel, composer.choices.permissionOptions, selected: chip.selectedKey) {
+        return [Self.modeSection(chip.accessibilityLabel, composer.choices.permissionOptions, selected: chip.selectedKey) {
             composer.selectPermission($0)
         }]
+    }
+
+    /// LegacyComposeStart's own `section`, copied so it stays private there.
+    private static func modeSection(_ title: String?, _ options: [NewSessionChoices.Option], selected: String?, select: @escaping (String) -> Void) -> UIMenu {
+        UIMenu(title: title ?? "", options: .displayInline, children: options.map { option in
+            UIAction(
+                title: option.name,
+                subtitle: option.description,
+                attributes: option.isDisabled ? .disabled : [],
+                state: !option.isAction && option.key == selected ? .on : .off
+            ) { _ in select(option.key) }
+        })
     }
 }
 #endif

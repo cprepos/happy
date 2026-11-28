@@ -314,7 +314,7 @@ final class NewSessionAgentButton: UIControl {
     }
 
     func update(key: String, label text: String) {
-        logo.image = UIImage.happy(Self.logo(key))?.withRenderingMode(.alwaysTemplate)
+        logo.image = UIImage.happy(Self.addonsLogo(key) ?? Self.logo(key))?.withRenderingMode(.alwaysTemplate) // addons
         label.string = text
         accessibilityLabel = Strings.NewSession.agent(text)
     }
@@ -325,9 +325,7 @@ final class NewSessionAgentButton: UIControl {
         case "rig": "logo-black"
         case "codex": "icon-gpt"
         case "agy": "icon-agy"
-        case "opencode": "icon-opencode"
-        case "claude", ClaudeDesktopHarness.key: "icon-claude"
-        default: "logo-black"
+        default: "icon-claude"
         }
     }
 

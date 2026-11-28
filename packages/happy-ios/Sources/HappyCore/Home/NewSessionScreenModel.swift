@@ -110,10 +110,10 @@ public struct NewSessionScreenModel: Equatable, Sendable {
     /// new/index.tsx's `ALL_AGENTS`: lowercased, in the dock's pick order.
     public static let agentLabels: [String: String] = [
         "claude": "claude code",
-        ClaudeDesktopHarness.key: ClaudeDesktopHarness.label,
+        ClaudeDesktopHarness.key: ClaudeDesktopHarness.label, // addons
         "codex": "codex",
         "agy": "antigravity",
-        OpencodeHarness.key: OpencodeHarness.label,
+        OpencodeHarness.key: OpencodeHarness.label, // addons
         "rig": "happy",
     ]
 
@@ -210,8 +210,10 @@ public struct NewSessionScreenModel: Equatable, Sendable {
         }
 
         agentItems = choices.agentOptions.map { Item(key: $0.key, label: Self.agentLabels[$0.key] ?? $0.name) }
-        agentKey = agent
-        agentLabel = Self.agentLabels[agent] ?? choices.resolvedAgent.name
+        let shown = Self.agentLabels[agent] != nil ? agent : "claude"
+        agentKey = shown
+        agentLabel = Self.agentLabels[shown] ?? shown
+        (agentKey, agentLabel) = Self.addonsAgentShown(agent, choices) // addons
         isCodex = agent == "codex"
         placeholder = agent == "codex" ? "Ask Codex" : "Ask \(agentLabel)"
 

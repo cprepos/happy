@@ -402,7 +402,7 @@ final class LegacyComposeStart: NSObject {
         ]
     }
 
-    static func section(_ title: String?, _ options: [NewSessionChoices.Option], selected: String?, select: @escaping (String) -> Void) -> UIMenu {
+    private static func section(_ title: String?, _ options: [NewSessionChoices.Option], selected: String?, select: @escaping (String) -> Void) -> UIMenu {
         UIMenu(title: title ?? "", options: .displayInline, children: options.map { option in
             UIAction(
                 title: option.name,

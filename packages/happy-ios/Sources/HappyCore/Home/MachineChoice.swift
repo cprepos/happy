@@ -60,19 +60,17 @@ public struct MachineChoice: Equatable, Sendable {
             || metadata?["cliAvailability"]?["rig"]?.boolValue == true
     }
 
-    /// `displayName || host || 'Unknown machine'`, with the Happy Agent's
-    /// node name before the host (`MachineName`); empty strings fall through.
+    /// `displayName || host || 'Unknown machine'`; empty strings fall through.
     public static func machineName(_ machine: MachineRecord) -> String {
-        MachineName.named(machine.metadata) ?? "Unknown machine"
+        MachineName.named(machine.metadata) ?? "Unknown machine" // addons: node name before host
     }
 
     /// Happy Agent's display name carries a suffix that only tells it apart
-    /// from its sibling, so a computer with only Happy Agent goes by its
-    /// node name, else its host.
+    /// from its sibling, so a computer with only Happy Agent goes by host.
     static func computerName(happy: MachineRecord?, rig: MachineRecord?) -> String {
         guard let named = happy ?? rig else { return "Unknown machine" }
-        if happy == nil, let unnamed = MachineName.unnamed(named.metadata) {
-            return unnamed
+        if happy == nil, let unnamed = MachineName.unnamed(named.metadata) { // addons: node name, else host
+            return unnamed // addons
         }
         return machineName(named)
     }

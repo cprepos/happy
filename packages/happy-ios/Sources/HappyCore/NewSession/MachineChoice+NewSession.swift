@@ -5,7 +5,7 @@ import HappyWire
 extension MachineChoice {
     /// Ports harnessCatalog.HARNESS_ORDER; retired Gemini/OpenClaw are omitted.
     public static var agentOrder: [String] {
-        ClaudeDesktopHarness.placed(in: OpencodeHarness.placed(in: ["claude", "codex", "agy", "rig"]))
+        ClaudeDesktopHarness.placed(in: OpencodeHarness.placed(in: ["claude", "codex", "agy", "rig"])) // addons
     }
 
     /// Ports machineChoices.findMachineChoice, including a stored sibling id.
@@ -20,8 +20,7 @@ extension MachineChoice {
         guard let happyMachine else { return false }
         let availability = happyMachine.metadata?["cliAvailability"]
         if agent == "agy" { return availability?["agy"]?.boolValue == true }
-        if agent == OpencodeHarness.key { return OpencodeHarness.available(cliAvailability: availability) }
-        if agent == ClaudeDesktopHarness.key { return ClaudeDesktopHarness.available(cliAvailability: availability) }
+        if let available = addonsAvailable(agent, availability) { return available } // addons
         return availability == nil || availability == .null || availability?[agent]?.boolValue == true
     }
 

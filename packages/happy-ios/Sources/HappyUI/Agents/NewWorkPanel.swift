@@ -46,7 +46,7 @@ final class NewWorkPanel: UIView, UITextFieldDelegate {
     let machine = NewWorkMenuRow(icon: .ionicons("desktop-outline"), showsStatus: true)
     let folder = NewWorkMenuRow(icon: .ionicons("folder-outline"))
     let harness = NewWorkMenuRow(icon: .ionicons("hardware-chip-outline"))
-    let modeRow = NewWorkPanel.makeModeRow()
+    let modeRow = NewWorkPanel.makeModeRow() // addons
     let note = UILabel()
     let art = StateSceneView(scene: .magicWand, size: NewWorkLayout.Metrics.art, play: .onDemand, replayLabel: Strings.Tablet.replayIllustration, immediate: true)
     /// The kind's picture; nil for a session.
@@ -109,7 +109,7 @@ final class NewWorkPanel: UIView, UITextFieldDelegate {
         }
     }
 
-    var modeTitle: String? { didSet { modeTitleChanged() } } // NewWorkPanel+Addons.swift
+    var modeTitle: String? { didSet { modeTitleChanged() } } // addons
 
     /// `.session`: the kinds this computer makes; one alone hides the
     /// control.
@@ -140,7 +140,7 @@ final class NewWorkPanel: UIView, UITextFieldDelegate {
         kind.isHidden = hidesKind
         folder.isHidden = current != .session
         harness.isHidden = current != .session
-        showMode()
+        showMode() // addons
         field.isHidden = current != .bot
         note.text = Self.note(current)
         showArt(Self.art(current))
@@ -212,7 +212,7 @@ final class NewWorkPanel: UIView, UITextFieldDelegate {
             harness.accessibilityIdentifier = "new-work-harness"
             machine.isHidden = true
             field.layer.borderColor = UIColor(Palette.textDestructive).cgColor
-            for view in [kind, machine, folder, harness, modeRow, field, note] { addSubview(view) }
+            for view in [kind, machine, folder, harness, modeRow, field, note] { addSubview(view) } // addons
         }
     }
 
@@ -227,7 +227,7 @@ final class NewWorkPanel: UIView, UITextFieldDelegate {
 
     /// `.session`'s rows, top to bottom, as the kind lays them out.
     private var sessionRows: [UIView] {
-        [machine, folder, harness, modeRow].filter { !$0.isHidden } + (sessionKind == .bot ? [field] : [])
+        [machine, folder, harness, modeRow].filter { !$0.isHidden } + (sessionKind == .bot ? [field] : []) // addons
     }
 
     /// `.session`: the kind is a choice, and holds still as it changes.
@@ -270,7 +270,7 @@ final class NewWorkPanel: UIView, UITextFieldDelegate {
                 kindHeight: kind.isHidden ? nil : kind.intrinsicContentSize.height,
                 givingWay: sessionRows.count,
                 note: sessionNoteRoom, art: artScene != nil,
-                reserveArt: holdsKind, reserveRows: holdsKind ? reservedSessionRows : 0, compactsWhenShort: true
+                reserveArt: holdsKind, reserveRows: holdsKind ? reservedSessionRows : 0, compactsWhenShort: true // addons
             )
         }
     }
@@ -292,7 +292,7 @@ final class NewWorkPanel: UIView, UITextFieldDelegate {
             }
         case .session:
             for (row, frame) in zip(sessionRows, layout.rows) { row.frame = frame }
-            field.layer.cornerRadius = field.bounds.height / 2 // compact rows (NewWorkLayout+Addons.swift)
+            field.layer.cornerRadius = field.bounds.height / 2 // addons: compact rows
             // At the top of the longest kind's room.
             if let room = layout.note {
                 note.frame = CGRect(x: room.minX, y: room.minY, width: room.width, height: Self.measured(note).size(fitting: room.width).height)
@@ -306,7 +306,7 @@ final class NewWorkPanel: UIView, UITextFieldDelegate {
     /// Only the controls take touches: a drag anywhere else is the
     /// transcript's, which takes the keyboard down.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let controls: [UIView] = mode == .work ? [art, kind, field] : [art, kind, machine, folder, harness, modeRow, field]
+        let controls: [UIView] = mode == .work ? [art, kind, field] : [art, kind, machine, folder, harness, modeRow, field] // addons
         return controls.contains { !$0.isHidden && $0.frame.insetBy(dx: -8, dy: -8).contains(point) }
     }
 
@@ -318,7 +318,7 @@ final class NewWorkPanel: UIView, UITextFieldDelegate {
             machine.isEnabled = !isLocked
             folder.isEnabled = !isLocked
             harness.isEnabled = !isLocked
-            modeRow.isEnabled = !isLocked
+            modeRow.isEnabled = !isLocked // addons
         }
     }
 
