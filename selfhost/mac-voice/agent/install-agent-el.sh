@@ -1,13 +1,12 @@
 #!/bin/bash
 # Install the ElevenLabs-protocol voice agent worker as the launchd user agent
-# com.happy.voice-agent-el, beside com.happy.voice-agent (which this never touches).
+# com.happy.voice-agent-el.
 #
-#   ./agent/install-agent-el.sh              write agent-el.env if missing, write the plist, (re)load it
+#   ./agent/install-agent-el.sh              build the venv if missing, write the plist, (re)load it
 #   ./agent/install-agent-el.sh --uninstall  unload it; the plist is moved to ~/trash, never deleted
 #
-# Uses the venv install-agent.sh builds. Its env file, ~/.config/happy-voice-agent/agent-el.env
-# (chmod 600), is created once from agent.env with VOICE_AGENT_NAME=happy-voice-el and its own
-# health port VOICE_AGENT_HTTP_PORT=8792; after that it is never rewritten.
+# Needs ~/.config/happy-voice-agent/agent-el.env (chmod 600), see README.md ("Voice agent").
+# VOICE_AGENT_NAME and VOICE_AGENT_HTTP_PORT default to happy-voice-el and 8792 in agent_el.py.
 set -euo pipefail
 VOICE_DIR=$(cd "$(dirname "$0")/.." && pwd)
 REPO=$(cd "$VOICE_DIR/../.." && pwd)
@@ -15,10 +14,8 @@ AGENT_DIR="$REPO/packages/happy-voice-agent"
 LABEL=com.happy.voice-agent-el
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DOMAIN="gui/$(id -u)"
-BASE_ENV="$HOME/.config/happy-voice-agent/agent.env"
 ENV_FILE="$HOME/.config/happy-voice-agent/agent-el.env"
-EL_NAME=${EL_AGENT_NAME:-happy-voice-el}
-EL_PORT=${EL_AGENT_HTTP_PORT:-8792}
+UV="$HOME/.local/bin/uv"
 
 trash() {
   local t="$HOME/trash/$(date +%Y%m%d_%H%M%S)_$LABEL"
@@ -32,16 +29,14 @@ if [ "${1:-}" = "--uninstall" ]; then
   exit 0
 fi
 
-[ -x "$AGENT_DIR/.venv/bin/python" ] || { echo "no venv at $AGENT_DIR/.venv: run install-agent.sh first" >&2; exit 1; }
-
-if [ ! -e "$ENV_FILE" ]; then
-  [ -r "$BASE_ENV" ] || { echo "create $BASE_ENV first (see README.md)" >&2; exit 1; }
-  umask 077
-  grep -vE '^(VOICE_AGENT_NAME|VOICE_AGENT_HTTP_PORT)=' "$BASE_ENV" > "$ENV_FILE"
-  printf 'VOICE_AGENT_NAME=%s\nVOICE_AGENT_HTTP_PORT=%s\n' "$EL_NAME" "$EL_PORT" >> "$ENV_FILE"
-  echo "wrote $ENV_FILE from $BASE_ENV (agent $EL_NAME, health port $EL_PORT)"
-fi
+[ -r "$ENV_FILE" ] || { echo "create $ENV_FILE first (see README.md)" >&2; exit 1; }
 chmod 600 "$ENV_FILE"
+
+if [ ! -x "$AGENT_DIR/.venv/bin/python" ]; then
+  "$UV" venv -p 3.12 "$AGENT_DIR/.venv"
+  VIRTUAL_ENV="$AGENT_DIR/.venv" "$UV" pip install -r "$AGENT_DIR/requirements.txt"
+  (cd "$AGENT_DIR" && .venv/bin/python agent_el.py download-files)
+fi
 
 mkdir -p "$VOICE_DIR/logs" "$HOME/Library/LaunchAgents"
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true

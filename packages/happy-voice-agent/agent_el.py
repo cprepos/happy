@@ -2,8 +2,11 @@
 
     python agent_el.py start           # production worker (explicit dispatch "happy-voice-el")
 
-Same env as agent.py; VOICE_AGENT_NAME defaults to happy-voice-el and the health port
-VOICE_AGENT_HTTP_PORT to 8792, so it runs beside the `happy-voice` worker.
+    python agent_el.py download-files  # fetch VAD and turn-detector weights
+
+Env: LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, STT_URL, TTS_URL, TTS_VOICE,
+LLM_BASE_URL, LLM_MODEL (see happy_voice/config.py for the rest). VOICE_AGENT_NAME defaults
+to happy-voice-el and the health port VOICE_AGENT_HTTP_PORT to 8792.
 """
 
 from __future__ import annotations
@@ -25,7 +28,9 @@ MAX_JOBS = int(os.environ.get("VOICE_AGENT_MAX_JOBS", "8"))
 
 
 def _job_load(srv: AgentServer) -> float:
-    # as agent.py: load is the share of job slots in use, not host CPU
+    # The default load is host CPU usage, which on a shared box regularly crosses the 0.7
+    # threshold and silently stops dispatch. The heavy work runs on the STT/TTS/LLM services,
+    # so load is the share of job slots in use.
     return min(len(srv.active_jobs) / MAX_JOBS, 1.0)
 
 
