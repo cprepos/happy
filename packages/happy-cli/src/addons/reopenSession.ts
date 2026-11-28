@@ -6,12 +6,20 @@
  * one line right after it makes the client:
  *
  *   reopenReconnectedSession(session, sessionEnv.reconnect); // addons
+ *
+ * `extra` is merged into the session's metadata with it, for values the
+ * runner records at launch that the session must carry from now on.
  */
 
 import type { ApiSessionClient } from '@/api/apiSession';
+import type { Metadata } from '@/api/types';
 import type { SessionReconnectEnv } from '@/daemon/sessionEnvironment';
 
-export function reopenReconnectedSession(session: ApiSessionClient, reconnect: SessionReconnectEnv | null): void {
+export function reopenReconnectedSession(
+  session: ApiSessionClient,
+  reconnect: SessionReconnectEnv | null,
+  extra: Partial<Metadata> = {},
+): void {
   if (!reconnect) {
     return;
   }
@@ -21,5 +29,6 @@ export function reopenReconnectedSession(session: ApiSessionClient, reconnect: S
     ...currentMetadata,
     lifecycleState: 'running',
     archivedBy: undefined,
+    ...extra,
   }));
 }

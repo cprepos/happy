@@ -10,7 +10,6 @@
  * same session pipeline used by the other backends.
  */
 
-import { consumeSessionScopedEnv } from '@/daemon/sessionEnvironment';
 import { randomUUID } from 'node:crypto';
 import React from 'react';
 import { render, type Instance as InkInstance } from 'ink';
@@ -26,7 +25,6 @@ import { createSessionMetadata } from '@/utils/createSessionMetadata';
 import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import { notifyDaemonSessionStarted } from '@/daemon/controlClient';
 import { encodeBase64 } from '@/api/encryption';
-import { reconnectedSession } from '@/addons/reconnectedSession';
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler';
 import { connectionState } from '@/utils/serverConnectionErrors';
 import { MessageBuffer } from '@/ui/ink/messageBuffer';
@@ -34,7 +32,10 @@ import { AgyDisplay } from '@/ui/ink/AgyDisplay';
 import type { AgentMessage } from '@/agent/core';
 import { normalizeRemotePermissionMode } from '@/claude/utils/permissionMode';
 import { AgyBackend } from './AgyBackend';
-import { happySessionEnv } from '@/utils/happySessionEnv';
+import { agyBackendOptions, agyResumeMetadata, type AgyRunAddonOptions } from '@/addons/agyRunner'; // addons
+import { reconnectedSession } from '@/addons/reconnectedSession'; // addons
+import { reopenReconnectedSession } from '@/addons/reopenSession'; // addons
+import { consumeSessionScopedEnv } from '@/daemon/sessionEnvironment'; // addons
 import {
   DEFAULT_AGY_EFFORT,
   DEFAULT_AGY_MODEL,
@@ -47,21 +48,17 @@ import {
 } from './constants';
 import type { PermissionMode } from '@/api/types';
 
-export interface RunAgyOptions {
+export interface RunAgyOptions extends AgyRunAddonOptions { // addons
   credentials: Credentials;
   startedBy?: 'daemon' | 'terminal';
   verbose?: boolean;
   model?: string;
   effort?: string;
   permissionMode?: PermissionMode;
-  /** agy conversation id to continue (`happy agy --resume <id>`). */
-  resumeConversationId?: string;
 }
 
 export async function runAgy(opts: RunAgyOptions): Promise<void> {
-  // Take the session-scoped launch values out of process.env before
-  // anything can spawn a child, so no descendant can join this session.
-  const sessionEnv = consumeSessionScopedEnv();
+  const sessionEnv = consumeSessionScopedEnv(); // addons: before anything can spawn a child
   const verbose = opts.verbose === true;
   const sessionTag = randomUUID();
   connectionState.setBackend('agy');
@@ -98,9 +95,7 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
   });
   metadata.models = availableModels;
   metadata.currentModelCode = selectedModel;
-  if (opts.resumeConversationId) {
-    metadata.agyConversationId = opts.resumeConversationId;
-  }
+  Object.assign(metadata, agyResumeMetadata(opts)); // addons
   const response = reconnectedSession(sessionEnv.reconnect, metadata, state, log) // addons
     ?? await api.getOrCreateSession({ tag: sessionTag, metadata, state });
   if (response) {
@@ -119,18 +114,7 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
     },
   });
   session = initialSession;
-
-  // On reconnect, un-archive the session and skip replaying old messages.
-  if (sessionEnv.reconnect) {
-    session.suppressNextArchiveSignal();
-    session.skipExistingMessages();
-    session.updateMetadata((currentMetadata) => ({
-      ...currentMetadata,
-      lifecycleState: 'running',
-      archivedBy: undefined,
-      ...(opts.resumeConversationId ? { agyConversationId: opts.resumeConversationId } : {}),
-    }));
-  }
+  reopenReconnectedSession(session, sessionEnv.reconnect, agyResumeMetadata(opts)); // addons
 
   if (response) {
     try {
@@ -159,16 +143,7 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
     model: selectedModel,
     effort: selectedEffort,
     log,
-    conversationId: opts.resumeConversationId ?? null,
-    // The Happy session, so MCP servers agy starts (the browser bridge) know which chat they serve.
-    env: happySessionEnv(response?.id),
-    // Recorded so the session can be resumed later (app Resume, `happy resume`).
-    onConversationId: (conversationId) => {
-      session.updateMetadata((currentMetadata) => ({
-        ...currentMetadata,
-        agyConversationId: conversationId,
-      }));
-    },
+    ...agyBackendOptions(opts, () => session, response?.id), // addons
   });
 
   // Terminal UI (only with a real TTY; the daemon runs headless).

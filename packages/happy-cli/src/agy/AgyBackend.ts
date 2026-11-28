@@ -15,7 +15,6 @@
  * by the CLI flags (see cliArgs.ts) plus agy's own settings.json.
  */
 
-import { sanitizeSessionEnvironment } from '@/daemon/sessionEnvironment';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { PermissionMode } from '@/api/types';
 import type {
@@ -28,21 +27,12 @@ import type {
 import { resolveAgyBin, AGY_PRINT_TIMEOUT, resolveAgyModelName } from './constants';
 import { buildAgyArgs } from './cliArgs';
 import { readAgyConversationId } from './conversationStore';
+import { agyTurnEnv, watchAgyLogin, type AgyBackendAddonOptions } from '@/addons/agyBackend'; // addons
 
 /** Signature of node's `spawn`, injectable so tests can supply a fake process. */
 export type SpawnFn = typeof spawn;
 
 const MAX_AGY_ERROR_DETAIL_CHARS = 2_000;
-
-/**
- * What an unauthenticated agy prints to stderr in print mode. It then waits 60s
- * for an OAuth code on stdin, which a headless turn can never supply.
- */
-const AGY_AUTH_REQUIRED_PATTERN = /Authentication required\. Please visit the URL to log in|You are not logged into Antigravity/;
-
-/** Error shown instead of the OAuth URL when agy has no stored login. */
-export const AGY_LOGIN_REQUIRED_DETAIL =
-  'Antigravity is not signed in on this machine. Run `agy` once in a terminal on this machine and complete the Google sign-in, then send the message again.';
 
 function cleanAgyErrorOutput(value: string): string {
   return value
@@ -51,7 +41,7 @@ function cleanAgyErrorOutput(value: string): string {
     .slice(-MAX_AGY_ERROR_DETAIL_CHARS);
 }
 
-export interface AgyBackendOptions {
+export interface AgyBackendOptions extends AgyBackendAddonOptions { // addons
   /** Working directory the agy process runs in (and the conversation cache key). */
   cwd: string;
   /** Initial permission mode; updated per turn from message meta. */
@@ -68,12 +58,6 @@ export interface AgyBackendOptions {
   spawnFn?: SpawnFn;
   /** Optional override for resolving the resume conversation id (tests). */
   resolveConversationId?: (cwd: string) => string | null;
-  /** agy conversation to continue from the first turn (`happy agy --resume <id>`). */
-  conversationId?: string | null;
-  /** Called once the backend knows which agy conversation this session uses. */
-  onConversationId?: (conversationId: string) => void;
-  /** Added to each turn's agy environment (`HAPPY_SESSION_ID`, for the MCP servers agy starts). */
-  env?: Record<string, string>;
 }
 
 /** Parse an agy duration string ("10m", "30s", "1h") to milliseconds; defaults to 10m. */
@@ -91,8 +75,7 @@ export class AgyBackend implements AgentBackend {
   private readonly log: (msg: string) => void;
   private readonly spawnFn: SpawnFn;
   private readonly resolveConversationId: (cwd: string) => string | null;
-  private readonly onConversationId: (conversationId: string) => void;
-  private readonly env: Record<string, string>;
+  private readonly addonOptions: AgyBackendAddonOptions; // addons
 
   private permissionMode: PermissionMode;
   private model?: string;
@@ -109,14 +92,8 @@ export class AgyBackend implements AgentBackend {
     this.log = opts.log ?? (() => {});
     this.spawnFn = opts.spawnFn ?? spawn;
     this.resolveConversationId = opts.resolveConversationId ?? readAgyConversationId;
-    this.onConversationId = opts.onConversationId ?? (() => {});
-    this.conversationId = opts.conversationId ?? null;
-    this.env = opts.env ?? {};
-  }
-
-  /** The agy conversation this session continues, once known. */
-  getConversationId(): string | null {
-    return this.conversationId;
+    this.addonOptions = opts; // addons
+    this.conversationId = opts.conversationId ?? null; // addons: a resumed conversation
   }
 
   /** Update the permission mode applied to subsequent turns. */
@@ -139,7 +116,7 @@ export class AgyBackend implements AgentBackend {
     // Deliberately do NOT seed from the cwd conversation cache: it holds whatever
     // conversation last ran in this cwd — possibly another live session's — so
     // seeding would cross-resume it. A fresh session starts a fresh conversation;
-    // a resumed one is handed its own id explicitly (options.conversationId).
+    // resuming a specific one across restarts needs explicit id plumbing (follow-up).
     return { sessionId: this.cwd };
   }
 
@@ -164,7 +141,7 @@ export class AgyBackend implements AgentBackend {
     await new Promise<void>((resolve, reject) => {
       const child = this.spawnFn(resolveAgyBin(), args, {
         cwd: this.cwd,
-        env: { ...sanitizeSessionEnvironment(process.env), ...this.env },
+        env: agyTurnEnv(this.addonOptions), // addons
         windowsHide: true,
         // agy --print blocks until stdin reaches EOF. We never write stdin, so
         // give the child an empty stdin (immediate EOF) instead of an open pipe;
@@ -176,7 +153,6 @@ export class AgyBackend implements AgentBackend {
       // Node can fire both 'error' and 'close' on spawn failure; act on the first only.
       let settled = false;
       let stderrTail = '';
-      let authRequired = false;
       const watchdog = setTimeout(() => {
         this.log(`agy turn exceeded ${this.printTimeout}; killing process`);
         child.kill('SIGKILL');
@@ -202,20 +178,15 @@ export class AgyBackend implements AgentBackend {
           this.log(`stderr: ${text}`);
         }
         stderrTail = `${stderrTail}${chunk}`.slice(-MAX_AGY_ERROR_DETAIL_CHARS * 2);
-        if (!authRequired && AGY_AUTH_REQUIRED_PATTERN.test(stderrTail)) {
-          // Without a login agy waits a minute for a code nobody can type here.
-          authRequired = true;
-          this.log('agy is not signed in; stopping the turn');
-          child.kill('SIGTERM');
-        }
       });
+      const loginWatch = watchAgyLogin(child, this.log); // addons
 
       child.on('error', (err: Error) => {
         if (settled) return;
         settled = true;
         cleanup();
         const detail = (err as NodeJS.ErrnoException).code === 'ENOENT'
-          ? `agy executable not found. Install the Antigravity CLI (curl -fsSL https://antigravity.google/cli/install.sh | bash), or set HAPPY_AGY_PATH to its absolute path (tried 'agy' on PATH and ~/.local/bin/agy).`
+          ? `agy executable not found. Install the Antigravity CLI (curl -fsSL https://antigravity.google/cli/install.sh | bash), or set HAPPY_AGY_PATH to its absolute path (tried 'agy' on PATH and ~/.local/bin/agy).` // addons: install hint
           : err.message;
         this.emit({ type: 'status', status: 'error', detail });
         reject(err);
@@ -239,16 +210,14 @@ export class AgyBackend implements AgentBackend {
           if (cid && cid !== preTurnCacheId) {
             this.conversationId = cid;
             this.log(`pinned agy conversation ${cid}`);
-            this.onConversationId(cid);
+            this.addonOptions.onConversationId?.(cid); // addons
           } else {
             this.log('agy conversation cache unchanged after turn; not adopting (will retry next turn)');
           }
         }
 
-        if (authRequired) {
-          this.emit({ type: 'status', status: 'error', detail: AGY_LOGIN_REQUIRED_DETAIL });
-          reject(new Error(AGY_LOGIN_REQUIRED_DETAIL));
-        } else if (code === 0) {
+        if (loginWatch.failTurn((message) => this.emit(message), reject)) return; // addons
+        if (code === 0) {
           this.emit({ type: 'status', status: 'idle' });
           resolve();
         } else {
