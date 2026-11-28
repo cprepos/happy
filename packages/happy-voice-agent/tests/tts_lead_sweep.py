@@ -5,7 +5,7 @@ artifact's level, the floor of the near-silent gap behind it, and the level of t
 speech -- then the bracket the detector has to live in: the loudest artifact it must ignore
 and the quietest speech it must still catch.
 
-    python tests/tts_lead_sweep.py [--env ../../selfhost/.env] [--voice am_morgan ...]
+    python tests/tts_lead_sweep.py [--env ../../selfhost/.env.voice] [--voice am_morgan ...]
 
 The lead is labelled by shape, never by level, so the output cannot be biased by the
 threshold being derived: a clip whose speech starts late has, in front of it, a run that
@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import sys
 from pathlib import Path
 
@@ -29,7 +28,7 @@ import aiohttp
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from e2e_common import DEFAULT_ENV, load_env, synthesize  # noqa: E402
+from e2e_fake_app import DEFAULT_ENV, load_env, synthesize  # noqa: E402
 
 WINDOW_MS = 10
 # A window counts as speech at this fraction of the clip's peak, and the gap behind the
@@ -133,11 +132,11 @@ async def main() -> int:
     args = ap.parse_args()
 
     env = load_env(Path(args.env)) if Path(args.env).exists() else {}
-    tts_url = args.tts or env.get("TTS_URL") or os.environ.get("TTS_URL") or "http://127.0.0.1:8880/v1"
+    tts_url = args.tts or env.get("TTS_URL") or "http://127.0.0.1:8880/v1"
     # am_morgan is the one with the artifact and the stock pair is the control, so all three
     # are always swept; the configured voice joins them when it is a fourth.
     voices = args.voice or list(
-        dict.fromkeys(["am_morgan", "af_heart", "bm_george", env.get("TTS_VOICE") or os.environ.get("TTS_VOICE") or ""])
+        dict.fromkeys(["am_morgan", "af_heart", "bm_george", env.get("TTS_VOICE") or ""])
     )
     voices = [v for v in voices if v]
     sample_rate = 24000  # Kokoro PCM

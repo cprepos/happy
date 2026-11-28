@@ -39,7 +39,15 @@ services:
       # Webapp bundle; served only if /webapp/index.html exists at startup.
       HAPPY_STATIC_DIR: /webapp
       HAPPY_INJECT_HTML_CONFIG: '{"disableAnalytics":true}'
-      # Upstream's voice routes (/v1/voice/conversations, /v1/voice/usage) call ElevenLabs with it.
+      # Voice: LiveKit keys (same pair as selfhost/.env.voice). Apps stream audio to this server
+      # (/v1/voice/stream), which joins the LiveKit room for them over the compose network:
+      # the livekit container (compose.voice.yml, project happy-voice) joins this project's
+      # default network with the alias "livekit". Without the key and secret, voice answers errors.
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      LIVEKIT_URL: ${LIVEKIT_URL:-ws://livekit:7880}
+      # Voice backends offered to apps. Empty means work it out from what is configured.
+      VOICE_BACKENDS: ${VOICE_BACKENDS:-}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
     # Apply pending migrations, then start the server.
     command: ["sh", "-c", "pnpm exec prisma migrate deploy --schema=prisma/schema.prisma && exec pnpm run start"]
@@ -82,6 +90,13 @@ services:
       DATA_DIR: /data
       HAPPY_STATIC_DIR: /webapp
       HAPPY_INJECT_HTML_CONFIG: '{"disableAnalytics":true}'
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      LIVEKIT_URL: ${LIVEKIT_URL:-ws://livekit:7880}
+      # Required with the LiveKit keys: the Rust server has no default for it (happy-server falls
+      # back to wss://livekit.girthbass.duckdns.org). Without it LiveKit grants answer 500.
+      LIVEKIT_PUBLIC_URL: ${LIVEKIT_PUBLIC_URL:-}
+      VOICE_BACKENDS: ${VOICE_BACKENDS:-}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
     # Apply pending migrations (the same Prisma migrations, embedded), then start the server.
     command: ["sh", "-c", "happy-server-rs migrate && exec happy-server-rs serve"]

@@ -118,7 +118,7 @@ class Settings:
     # voice misbehaves again, both of them the gateway's to resolve: a per-request router can
     # send a turn to a backend the warm-up did not warm, which costs that turn a full prefill;
     # and any backend that cannot reliably emit tool calls drops the relay to Claude Code
-    # entirely. The "message round trip" check in tests/e2e_elevenlabs_sdk.py catches the second.
+    # entirely. tests/e2e_fake_app.py step 8 is the regression test for the second.
     #
     # (The old coder-tool-proxy on 8899, which forced stream=False upstream, is retired; 8903
     # is the only coder entrypoint.)

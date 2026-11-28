@@ -1,6 +1,6 @@
 """Streaming STT adapter for the self-hosted Nemotron websocket server.
 
-Protocol (selfhost/VOICE_SERVICES.md, `selfhost/mac-voice/stt_server.py`):
+Protocol (selfhost/VOICE_SERVICES.md, `selfhost/stt/server.py`):
 
     WS /v1/stream?sample_rate=16000&interim_results=true
       in  binary   PCM16 LE mono 16 kHz

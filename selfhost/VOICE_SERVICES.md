@@ -1,87 +1,108 @@
 # Voice services contract
 
-This document is for whoever works on the voice agent worker (LiveKit Agents, Python,
-`packages/happy-voice-agent/agent_el.py`).
+This document is for whoever writes the voice-agent worker (LiveKit Agents, Python).
 
-The call path:
-
-```
-iOS app (ElevenLabs Swift SDK)
-  -> packages/elevenlabs-server (prep-ml, container elevenlabs-server; token + LiveKit proxy)
-  -> LiveKit on prep-air (launchd com.happy.livekit, ws://192.168.2.56:7880)
-  -> voice agent worker on prep-air (launchd com.happy.voice-agent-el, agent name happy-voice-el)
-       STT and TTS on prep-air (launchd com.happy.voice-stt / com.happy.voice-tts, selfhost/mac-voice)
-       LLM: coder-voice on prep-ml's LAN gateway (http://192.168.2.72:8904/v1)
-```
-
-Everything on the call path except elevenlabs-server runs natively on prep-air (192.168.2.56,
-launchd, no Docker); see "prep-air" below and `selfhost/mac-voice/README.md`.
+**Since 2026-11-13 LiveKit and the voice-agent worker run natively on prep-air** (192.168.2.56,
+launchd, no Docker), next to the Mac STT/TTS in `selfhost/mac-voice`; see "LiveKit on prep-air"
+below. The prep-ml `livekit` and `voice-agent` services in `selfhost/compose.voice.yml` (Compose
+project `happy-voice`) sit behind the `local-livekit` profile as a fallback. The rest of this
+document still describes the prep-ml services where it names containers.
 
 ```
-make voice-status          # health of prep-air's livekit/stt/tts, the worker job, the LLM, GPU memory
-make voice-smoke           # end-to-end check of LiveKit, STT, TTS and the LLM, prints latencies
-make voice-agent-e2e-el VOICE_AGENT_E2E_EL_ARGS="--livekit ws://192.168.2.56:7880"
-                           # a conversation with the running worker, acting as the Swift SDK
-make elevenlabs-server-e2e # the same through elevenlabs-server and Caddy (elevenlabs.mk)
-make voice-agent-test      # the worker's unit tests, no services needed
+make voice-up      # start livekit, stt, tts and the voice-agent worker
+make voice-agent-up   # rebuild/restart only the worker
+make voice-agent-e2e  # headless fake-app conversation against the running worker
+make voice-status  # health of every service + GPU memory
+make voice-smoke   # end-to-end check, prints the latencies below
+make voice-try     # browser test page on http://127.0.0.1:8897
+make voice-logs SVC=stt
 ```
 
-Tests and `voice-smoke` take the LiveKit key pair from elevenlabs-server's `selfhost/.env`
-(`VOICE_ENV` to use another file; only `LIVEKIT_*` is read) and the service URLs from `voice.mk`
-(`TTS_URL`, `STT_URL`, `VOICE_SMOKE_LIVEKIT`, `VOICE_LLM_BASE_URL`, `VOICE_LLM_MODEL`; prep-air's
-by default). The worker on prep-air reads `~/.config/happy-voice-agent/agent-el.env`.
+Config and secrets live in `selfhost/.env.voice` (gitignored; template `.env.voice.example`,
+`make voice-keys` generates the LiveKit key pair).
 
 ## Service map
 
-| Service | Where | Listens on | Model |
-|---|---|---|---|
-| LiveKit | prep-air, launchd `com.happy.livekit` | `192.168.2.56:7880` (HTTP + WS signaling), ICE/TCP 7881, UDP 50000-50100 | LiveKit 1.13.x (Homebrew) |
-| STT | prep-air, launchd `com.happy.voice-stt` | `:8090` | `nvidia/nemotron-speech-streaming-en-0.6b` (MLX, `selfhost/mac-voice/stt_server.py`) |
-| TTS | prep-air, launchd `com.happy.voice-tts` | `:8880` | Kokoro-82M (MLX, `selfhost/mac-voice/tts_server.py`), fine-tuned `am_morgan` |
-| Voice agent | prep-air, launchd `com.happy.voice-agent-el` | `127.0.0.1:8792` (health) | `packages/happy-voice-agent/agent_el.py` (LiveKit Agents 1.8.9) |
-| LLM | prep-ml host coder stack (systemd, not managed here) | `192.168.2.72:8904` (agentgateway LAN listener, per-Mac key) | `coder-voice`; see the LLM section |
-| Token server | prep-ml, container `elevenlabs-server` | `127.0.0.1:3015`, public through Caddy at `/elevenlabs/` | `packages/elevenlabs-server` |
+| Service | Container | Listens on | Model / image | GPU |
+|---|---|---|---|---|
+| LiveKit | `happy-voice-livekit` | `127.0.0.1:7880` (HTTP + WS signaling, published for the agent); 7881/tcp and 7882/udp (UDP mux) only on the container IP | `livekit/livekit-server:v1.13.10`, on the `happy-selfhost_default` network (alias `livekit`) | none |
+| STT | `happy-voice-stt` | `127.0.0.1:8090` | `nvidia/nemotron-speech-streaming-en-0.6b` (NeMo 3.0.0, cache-aware FastConformer RNNT), image built from `selfhost/stt/` | 0 |
+| TTS | `happy-voice-tts` | `127.0.0.1:8880` | `ghcr.io/remsky/kokoro-fastapi-gpu:v0.9.0` (Kokoro-82M) | 0 |
+| LLM | host coder stack (systemd, not managed here) | `127.0.0.1:8903` (agentgateway) | the virtual `coder`, routed per turn onto one of two vLLM tiers; see the LLM section | shared |
+| Voice agent | `happy-voice-agent` | `127.0.0.1:8791` (health) | `packages/happy-voice-agent` (LiveKit Agents 1.8.9), host networking | none (CPU) |
+| LLM (optional, profile `local-llm`) | `happy-voice-llm` | `127.0.0.1:8000` | `vllm/vllm-openai:v0.32.0` serving `QuantTrio/Qwen3.6-35B-A3B-AWQ` as `voice-llm`, TP=2 | 0 + 1 |
 
-LiveKit has no public endpoint. The app reaches it only through elevenlabs-server's proxy.
+LiveKit has no public endpoint. Apps stream audio to happy-server (`wss://happy.girthbass.duckdns.org/v1/voice/stream`,
+protocol in `packages/happy-wire/src/voiceStream.ts`), which joins the room over the docker network
+(`ws://livekit:7880`). No router forwards, ufw rules or Caddy site are needed for voice.
 
-## prep-air
+### GPU map
+
+| GPU | Use | Memory (measured) |
+|---|---|---|
+| 0 (3090) | STT (~1.6 GB in bf16) + TTS (~1.0 GB) -- both, since 2026-10-28 (`STT_GPU` / `TTS_GPU`) | ~2.6 GB of 24.6 GB, GPU 0 ~13.4 GB used in all |
+| 1 (3090 Ti) | no voice work | free for other services |
+| 2, 3 | the dense coder vLLM (`coder-dense`, TP=2) | full |
+
+TTS on GPU 0 measured no slower than on its own GPU (TTFB 111-165 ms either way).
+
+The voice LLM is a tier of the host's coder stack (systemd; never restarted or reconfigured from
+here). The old local voice LLM (`vllm-openai`, ~16.9 GB on each of GPUs 0 and 1) is
+retired and runs only when started on purpose: it sits behind the compose profile `local-llm`, so `make voice-up` no longer
+starts it. Opt in with `make voice-up SVC=llm` (or `--profile local-llm`), then point
+`VOICE_LLM_BASE_URL=http://127.0.0.1:8000/v1` and `VOICE_LLM_MODEL=voice-llm` at it. It starts only
+after STT and TTS are healthy and takes `LLM_GPU_MEM_UTIL=0.68` of each GPU, which leaves room
+for the ~1.6 GB STT holds on GPU 0 and the ~1.5 GB TTS holds on GPU 1. The `vllm-cache`
+volume and weights are kept.
+
+STT and TTS are deliberately on different GPUs (`STT_GPU=0`, `TTS_GPU=1`). The STT server takes
+one global GPU lock per 10-20 ms streaming step, so when Kokoro shared the device its synthesis
+bursts queued behind those steps and reply chunks arrived late enough to sound choppy.
+
+## LiveKit on prep-air (shared with OpenClaw)
+
+One LiveKit serves both Happy and OpenClaw on prep-air.
 
 | What | Where |
 |---|---|
-| LiveKit | launchd `com.happy.livekit`, `selfhost/mac-voice/livekit/` (plist template, `install-livekit.sh`), log `selfhost/mac-voice/logs/livekit.log` |
-| LiveKit config (no secrets) | `selfhost/mac-voice/livekit.yaml`: signaling 7880, ICE/TCP 7881, UDP 50000-50100, `node_ip` 192.168.2.56, ICE limited to that address, `empty_timeout` 300, `departure_timeout` 20, no participant cap |
-| LiveKit keys | `~/.config/livekit/keys.yaml` (chmod 600, `key_file`): one `name: secret` line per consumer |
-| Voice agent | launchd `com.happy.voice-agent-el`, `selfhost/mac-voice/agent/` (`run-agent-el.sh`, plist template, `install-agent-el.sh`), env `~/.config/happy-voice-agent/agent-el.env` (chmod 600), log `selfhost/mac-voice/logs/agent-el.log`, health `127.0.0.1:8792` |
-| elevenlabs-server | `ELEVENLABS_LIVEKIT_URL` (default `ws://192.168.2.56:7880`) and `LIVEKIT_API_KEY`/`LIVEKIT_API_SECRET` in `selfhost/.env` |
+| LiveKit 1.13.x (Homebrew) | launchd `com.openclaw.livekit` (label kept from OpenClaw), `~/Library/LaunchAgents/com.openclaw.livekit.plist`, log `/tmp/openclaw-livekit.err` |
+| Config (no secrets) | `selfhost/mac-voice/livekit.yaml`: signaling 7880, ICE/TCP 7881, UDP 50000-50100, `node_ip` 192.168.2.56, ICE limited to that address, `empty_timeout` 300, `departure_timeout` 20, no participant cap |
+| Keys | `~/.config/livekit/keys.yaml` (chmod 600, `key_file`): one pair per consumer (`openclaw_...` and Happy's `LIVEKIT_API_KEY`) |
+| Voice agent | launchd `com.happy.voice-agent`, `selfhost/mac-voice/agent/` (wrapper, plist template, `install-agent.sh`), env `~/.config/happy-voice-agent/agent.env` (chmod 600), log `selfhost/mac-voice/logs/agent.log`, health `127.0.0.1:8791` |
+| happy-server | `LIVEKIT_URL=ws://192.168.2.56:7880` in `selfhost/.env` |
 
-LAN only: no Caddy site, no router forward. The worker reaches STT/TTS on loopback and the LLM on
-prep-ml's LAN gateway (`http://192.168.2.72:8904/v1`, prep-air's gateway key, model `coder-voice`).
+LAN only: no Caddy site, no router forward. The worker on prep-air reaches STT/TTS on loopback
+and the LLM on prep-ml's LAN gateway (`http://192.168.2.72:8904/v1`, prep-air's gateway key,
+model `coder-voice`).
 
 **Every worker on this LiveKit must set an explicit `agent_name` and be dispatched explicitly.**
-A worker with no `agent_name` is auto-dispatched into every new room. The voice agent registers
-as `happy-voice-el`; elevenlabs-server dispatches it by that name (`ELEVENLABS_AGENTS`).
+A worker with no `agent_name` is auto-dispatched into every new room, Happy's `happy-voice-*`
+rooms included. Happy's worker registers as `happy-voice`.
 
 `make voice-status` probes prep-air's LiveKit, STT, TTS and the two launchd jobs.
 `scripts/check-no-public-livekit.sh` checks the public paths stay closed and the internal ones
-(prep-ml host and the server container to 192.168.2.56:7880/7881) work.
+(prep-ml host and the happy-server container to 192.168.2.56:7880/7881) work.
+
+Fallback to prep-ml: `docker compose -p happy-voice -f compose.voice.yml --env-file .env.voice
+--profile local-livekit up -d livekit voice-agent`, set `LIVEKIT_URL=ws://livekit:7880` (or drop
+the line), and recreate happy-server.
 
 ## LiveKit
 
-- API key/secret: `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`, the same pair in `selfhost/.env`
-  (elevenlabs-server, also read by the tests) and the worker's `agent-el.env`.
-- Worker URL (same host): `ws://127.0.0.1:7880`. From prep-ml: `ws://192.168.2.56:7880`. No client URL.
+- API key/secret: `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` in `.env.voice`.
+- Worker URL (same host): `ws://127.0.0.1:7880`. happy-server: `ws://192.168.2.56:7880` (prep-air; `ws://livekit:7880` for the prep-ml fallback) (`LIVEKIT_URL`). No client URL.
 - Health: `GET http://192.168.2.56:7880/` -> `OK`.
 - Token: a standard LiveKit JWT (`livekit-api` `AccessToken(...).with_grants(VideoGrants(room_join=True, room=...))`).
-- Room settings: `empty_timeout: 300`, `departure_timeout: 20` (`selfhost/mac-voice/livekit.yaml`).
+- Room settings: `empty_timeout: 300`, `departure_timeout: 20` (`selfhost/mac-voice/livekit.yaml`; `selfhost/livekit.yaml` for the fallback).
 
 ## STT: Nemotron streaming (`http://127.0.0.1:8090`)
 
 No LiveKit plugin speaks to Nemotron directly, so this is a small custom server
-(`selfhost/mac-voice/stt_server.py`, MLX). The worker needs a thin `stt.STT` subclass with `streaming=True`
+(`selfhost/stt/server.py`). The worker needs a thin `stt.STT` subclass with `streaming=True`
 that relays audio frames to the websocket below.
 
 ### `GET /health`
-`200 {"status":"ok","model":"nvidia/nemotron-speech-streaming-en-0.6b","chunk_ms":160,"att_context_size":[70,1],"dtype":"fp16",...}`; `503 {"status":"loading"}` while the model loads.
+`200 {"status":"ok","model":"nvidia/nemotron-speech-streaming-en-0.6b","sample_rate":16000,"chunk_ms":160,"att_context_size":[70,1],"device":"cuda","dtype":"bf16"}`; `503 {"status":"loading"}` while the model loads.
 
 ### `WS /v1/stream?sample_rate=16000[&endpoint_ms=0][&interim_results=true]`
 - **In, binary:** raw PCM16 little-endian, mono, 16 kHz, any frame size (20 ms = 640 bytes is typical). Resample LiveKit's 48 kHz frames before sending (`rtc.AudioResampler`).
@@ -95,7 +116,7 @@ that relays audio frames to the websocket below.
   - `{"type":"final","segment_id":0,"text":"...","audio_ms":4960,"flush_ms":81.4}` after `flush`, after `close`, or after an endpoint.
   - `{"type":"error","message":"..."}`.
 - `endpoint_ms` > 0 turns on a simple server-side endpoint: a `final` is sent after the transcript has not changed for that many ms of audio. Leave it at 0 when the worker has Silero VAD and the turn detector, and use `flush` instead.
-- Output is cased and punctuated. Each socket has its own decoder state; model steps from all sockets share one lock.
+- Output is cased and punctuated. Each socket has its own decoder state; GPU steps from all sockets share one lock, and each step takes about 10-20 ms.
 - Latency setting: `STT_RIGHT_CONTEXT` (0 = 80 ms chunks, 1 = 160 ms [default], 6 = 560 ms, 13 = 1120 ms).
   A 90-clip benchmark (3 voices, 3 SNRs) found 1/6/13 within noise of each other -- WER 5.39 / 5.23 /
   5.10 %, median 0.00 % at all three, and 6 *worse* than 1 at 10 dB -- so 1 takes the ~400 ms that 6
@@ -105,17 +126,22 @@ that relays audio frames to the websocket below.
   many frames have arrived, so 6 adds ~400 ms and 13 ~960 ms before the turn detector even sees
   the transcript.
 
-  Measured on the former prep-ml GPU server, same model (90 clips, 3 voices, clean/20 dB/10 dB,
-  each streamed in real time): WER mean 5.39% at rc=1, 5.23% at rc=6, 5.10% at rc=13 — median 0.00% at all three,
+  Measured here (90 clips, 3 voices, clean/20 dB/10 dB, each streamed in real time through its own
+  STT container): WER mean 5.39% at rc=1, 5.23% at rc=6, 5.10% at rc=13 — median 0.00% at all three,
   and the per-SNR split shows the spread is noise (rc=13 ties rc=1 at 20 dB; rc=6 is worse than rc=1
   at 10 dB). What is left at every setting is acoustic substitution, not truncation: "push it to main"
   → "push it to Maine", "stop for a second" → "stop the second". No first- or last-word loss at any
-  setting, because the server pads the tail with silence on a final — which is also why
+  setting, because `_finish()` in `stt/server.py` pads the tail by one full chunk — which is also why
   NeMo issue #16310 (cache-aware streaming dropping a short final chunk) does not reach us.
 
   So accuracy is not the reason for the default; 6 is set deliberately, and 1 is the setting to go
   back to if the added latency is felt in conversation.
-- Precision: `STT_DTYPE` (`fp16` [default], `bf16` or `fp32`).
+- Precision: `STT_DTYPE` (`bf16` [default] or `fp32`). bf16 runs the conformer encoder in bfloat16; the
+  mel preprocessor and the RNNT decoder + joint stay in fp32. VRAM per process (nvidia-smi): about
+  1.6 GB in bf16 against 2.8 GB in fp32 (5.1 GB before the model was loaded on the CPU first and the
+  allocator was set to `expandable_segments`), unchanged with two concurrent streams. On 24 Kokoro clips
+  (12 coding sentences, 6 voices, 134 s) bf16 and fp32 give word-for-word identical transcripts
+  (2.2% WER streaming and file) with the same latency.
 
 ### `POST /v1/audio/transcriptions` (OpenAI-style)
 multipart `file` (any format libsndfile reads; resampled to 16 kHz), optional `response_format=text`.
@@ -157,12 +183,7 @@ as pre-speech is passed through whole. Set `TTS_TRIM_LEAD=0` to disable it. The 
 re-extract `am_morgan.pt` from clean reference clips in the `mf-morgan` project; the trimmer is
 voice-agnostic and costs nothing once that happens.
 
-## LLM: vLLM (`LLM_BASE_URL`)
-
-The worker on prep-air uses `LLM_BASE_URL=http://192.168.2.72:8904/v1` (the gateway's LAN
-listener, prep-air's key) and `LLM_MODEL=coder-voice`. On prep-ml, `voice-status` and `voice-smoke`
-use `VOICE_LLM_BASE_URL` / `VOICE_LLM_MODEL` (`voice.mk`; default the loopback gateway,
-`http://127.0.0.1:8903/v1`, model `coder-voice`). The tier notes below were measured on prep-ml.
+## LLM: vLLM (`VOICE_LLM_BASE_URL`, default `http://127.0.0.1:8903/v1`)
 
 OpenAI Chat Completions. The host's coder stack was split into two tiers behind a gateway on
 2026-10-28:
@@ -194,13 +215,18 @@ worker uses 250). Three things follow from pointing at 8903 rather than a tier p
 `The model 'coder' does not exist` and the user reports "STT not working", this is why -- the STT is
 fine and the agent simply has no LLM to answer with.
 
-Always send `"chat_template_kwargs":{"enable_thinking":false}`.
+Configure with `VOICE_LLM_BASE_URL` / `VOICE_LLM_MODEL` in `.env.voice`; the worker, `voice-status`
+and `voice-smoke` all read them. `.env.voice`'s plain `LLM_MODEL` / `LLM_SERVED_NAME` belong to the
+opt-in `local-llm` container and the agent ignores them. Always send
+`"chat_template_kwargs":{"enable_thinking":false}`. The notes below describe the optional local
+`voice-llm` (`http://127.0.0.1:8000/v1`); tool calling and thinking work the same way on the coder
+tiers.
 Both Qwen chat templates reject a system message that is not first, so the worker folds later system
 context into user messages.
 
 - Tool calling: `--enable-auto-tool-choice --tool-call-parser qwen3_coder`. Pass `tools` in the standard OpenAI format and get back standard `tool_calls` deltas when streaming.
-- Thinking: to turn it on for one request, send `"chat_template_kwargs":{"enable_thinking":true}`; any reasoning is then split out of `content` into the reasoning field (`reasoning_content`/`reasoning`, depending on the vLLM version).
-- Prefix caching is on, so keep the system prompt stable.
+- Thinking is **off** by default (`--default-chat-template-kwargs '{"enable_thinking": false}'`, with `--reasoning-parser qwen3`). To turn it on for one request, send `"chat_template_kwargs":{"enable_thinking":true}`; any reasoning is then split out of `content` into the reasoning field (`reasoning_content`/`reasoning`, depending on the vLLM version).
+- Context: 32768 tokens (`LLM_MAX_MODEL_LEN`). Prefix caching is on, so keep the system prompt stable.
 - Health: `GET /health`, `GET /v1/models`.
 
 Tool schema used by the smoke test (copy for the agent):
@@ -214,7 +240,7 @@ Tool schema used by the smoke test (copy for the agent):
 ```
 Result: `sendMessageToSession({"sessionId":"sess_42","message":"List the files in the src directory."})`.
 
-## Measured latencies (2026-10-25, the former prep-ml GPU services, single request)
+## Measured latencies (2026-10-25, all services sharing the box, single request)
 
 | Stage | Result |
 |---|---|
@@ -234,14 +260,22 @@ multi-second stalls when both of its `MAX_SEQS=2` slots are busy.
 
 With `coder-moe` (2026-10-28): ~178 tok/s decode, and tool calls do work on the int4 tier. A cold
 prefix cache is expensive there -- the first tool call measured an 11.5 s first delta -- so the
-warm-up matters more, not less. The old worker's fake-app e2e (since removed): 14/14, p50 first
-audio 1959 ms over four turns (`coder-dense` the same day: 2083 ms).
+warm-up matters more, not less. `make voice-agent-e2e`: 14/14, p50 first audio 1959 ms over four
+turns (`coder-dense` the same day: 2083 ms).
 
-Full conversation through that fake-app e2e (Kokoro speech in, end of user speech -> first agent
-audio, including VAD silence 0.5 s and the turn detector): p50 1.84-2.11 s, max 2.46 s over 3 runs
-on `coder` (tool turns ~1.7-1.9 s because the app's scripted tool replies are spoken without a
-second LLM call). On the former local `voice-llm` it was p50 ~1.4 s with VAD silence 0.35 s.
+Full conversation, `make voice-agent-e2e` (fake app, Kokoro speech in, end of user speech -> first
+agent audio, including VAD silence 0.5 s and the turn detector): p50 1.84-2.11 s, max 2.46 s over
+3 runs on `coder` (tool turns ~1.7-1.9 s because the app's scripted tool replies are spoken without a
+second LLM call). On the old local `voice-llm` it was p50 ~1.4 s with VAD silence 0.35 s.
 
 So the expected service time from end of speech to first audio is roughly STT final (~100 ms) +
 LLM time to the first sentence (~150-300 ms) + TTS first byte (~140 ms), plus the turn detector's
-end-of-turn delay.
+end-of-turn delay. The `make voice-try` page's Chat section measures this end to end in a browser.
+
+## Test page (`make voice-try`)
+
+`selfhost/voice-test/` is an aiohttp server bound to **127.0.0.1:8897 only** (`VOICE_TRY_PORT`; it
+was 8899 until the host's agentgateway took that port). It serves `index.html` and proxies
+`/api/tts/voices`, `/api/tts/speech`, `/api/stt/health`, `/api/stt/stream` (WS) and `/api/llm/chat`
+so a single tunnel is enough: `ssh -L 8897:127.0.0.1:8897 prep@<host>`, then open `http://localhost:8897`
+(localhost counts as a secure context, so the microphone works).

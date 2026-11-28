@@ -6,7 +6,7 @@
 #
 # Runs Homebrew's livekit-server (brew install livekit) with ../livekit.yaml from this checkout.
 # The yaml has no secrets; its key_file is ~/.config/livekit/keys.yaml (chmod 600), see README.md
-# ("LiveKit and the voice agent"). The voice agent (com.happy.voice-agent-el) connects to it on
+# ("LiveKit and the voice agent"). The voice agent (com.happy.voice-agent) connects to it on
 # ws://127.0.0.1:7880.
 set -euo pipefail
 VOICE_DIR=$(cd "$(dirname "$0")/.." && pwd)

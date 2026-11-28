@@ -1,17 +1,17 @@
 # mac-voice: local STT and TTS on Apple Silicon
 
-Speech-to-text and text-to-speech services for an M-series Mac. The API shapes are the ones in
-`../VOICE_SERVICES.md` (the STT protocol; Kokoro-FastAPI's for TTS). MLX does all the work on the
-Mac. Nothing here runs an LLM.
+Speech-to-text and text-to-speech services for an M-series Mac. They use the same models and API
+shapes as the selfhost GPU services (`selfhost/stt`, Kokoro-FastAPI), so a client can point at
+either one. MLX does all the work on the Mac. Nothing here runs an LLM.
 
 | Service | Port | Model | Endpoints |
 |---|---|---|---|
 | STT | 8090 | `nvidia/nemotron-speech-streaming-en-0.6b` (mlx-audio port, fp16 encoder) | WS `/v1/stream` (partial/final JSON), `POST /v1/audio/transcriptions`, `GET /health` |
 | TTS | 8880 | Kokoro-82M (`prince-canuma/Kokoro-82M`, mlx-audio), voice `af_heart` | `POST /v1/audio/speech` (pcm, wav and mp3 stream; flac and opus are sent whole), `GET /v1/audio/voices`, `GET /v1/models`, `GET /health` |
 
-prep-air also runs LiveKit (`livekit.yaml`, launchd `com.happy.livekit`) and the voice agent
-worker (`agent/`, launchd `com.happy.voice-agent-el`); see "LiveKit and the voice agent" below and
-`../VOICE_SERVICES.md`.
+prep-air also runs the shared LiveKit (`livekit.yaml`, launchd `com.openclaw.livekit`) and
+Happy's voice-agent worker (`agent/`, launchd `com.happy.voice-agent`); see "LiveKit and the voice
+agent" below and `../VOICE_SERVICES.md`.
 
 ## Setup and start
 
@@ -42,27 +42,24 @@ Kokoro-82M with its voices is 0.34 GB. The `.venv` takes another 1.4 GB.
 
 ## LiveKit and the voice agent
 
-LiveKit comes from Homebrew (`brew install livekit`). `./livekit/install-livekit.sh` installs it as
-the launchd job `com.happy.livekit`, which runs `livekit-server --config <this folder>/livekit.yaml`
-and logs to `logs/livekit.log`. The yaml has no secrets; it names
-`key_file: ~/.config/livekit/keys.yaml` (chmod 600), one `name: secret` line per consumer. Any
-worker on it must register with an explicit `agent_name`: an unnamed worker is sent into every
-room.
+LiveKit comes from Homebrew (`brew install livekit`). Its launchd job keeps OpenClaw's label,
+`com.openclaw.livekit`, and runs `livekit-server --config <this folder>/livekit.yaml`. The yaml
+has no secrets; it names `key_file: ~/.config/livekit/keys.yaml` (chmod 600), one `name: secret`
+line per consumer. Any worker on it must register with an explicit `agent_name`: an unnamed worker
+is sent into every room, Happy's included.
 
-The worker is `packages/happy-voice-agent/agent_el.py` from this checkout. It speaks the
-ElevenLabs SDK protocol; `packages/elevenlabs-server` on prep-ml mints the app's tokens and
-dispatches it by name.
+The worker is `packages/happy-voice-agent` from this checkout:
 
 ```sh
-# ~/.config/happy-voice-agent/agent-el.env, chmod 600:
-#   LIVEKIT_URL=ws://127.0.0.1:7880, LIVEKIT_API_KEY/SECRET (the pair elevenlabs-server signs with),
+# ~/.config/happy-voice-agent/agent.env, chmod 600:
+#   LIVEKIT_URL=ws://127.0.0.1:7880, LIVEKIT_API_KEY/SECRET (Happy's pair),
 #   STT_URL=ws://127.0.0.1:8090/v1/stream, TTS_URL=http://127.0.0.1:8880/v1, TTS_VOICE, TTS_SPEED,
 #   LLM_BASE_URL=http://192.168.2.72:8904/v1, LLM_MODEL=coder-voice, LLM_API_KEY (this Mac's gateway key),
-#   VOICE_AGENT_NAME=happy-voice-el, VOICE_AGENT_HTTP_PORT=8792, VOICE_AGENT_IDLE_PROCESSES=1,
+#   VOICE_AGENT_NAME=happy-voice, VOICE_AGENT_HTTP_PORT=8791, VOICE_AGENT_IDLE_PROCESSES=1,
 #   HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1
-./agent/install-agent-el.sh              # builds packages/happy-voice-agent/.venv if missing, loads com.happy.voice-agent-el
-./agent/install-agent-el.sh --uninstall  # unloads it; the plist goes to ~/trash
-tail -f logs/agent-el.log                # look for: registered worker ... "agent_name": "happy-voice-el"
+./agent/install-agent.sh              # builds packages/happy-voice-agent/.venv if missing, loads com.happy.voice-agent
+./agent/install-agent.sh --uninstall  # unloads it; the plist goes to ~/trash
+tail -f logs/agent.log                # look for: registered worker ... "agent_name": "happy-voice"
 ```
 
 ## Settings (environment)

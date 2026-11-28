@@ -1,0 +1,211 @@
+# Self-hosted voice stack: LiveKit (media/signaling), STT (Nemotron streaming),
+# TTS (Kokoro-FastAPI), LLM (vLLM).  Run via `make voice-up` (see voice.mk):
+#   docker compose -p happy-voice -f compose.voice.yml --env-file .env.voice up -d
+# Contract for consumers: VOICE_SERVICES.md
+name: happy-voice
+
+x-hf-cache: &hf-cache
+  - ${HF_CACHE_DIR:-/mnt/ai-data/huggingface}:/hf-cache
+
+services:
+  # LiveKit and the voice-agent worker now run natively on prep-air (selfhost/mac-voice, launchd
+  # com.openclaw.livekit and com.happy.voice-agent; see VOICE_SERVICES.md). The prep-ml copies are
+  # kept behind the `local-livekit` profile as a fallback:
+  #   docker compose ... --profile local-livekit up -d livekit voice-agent
+  livekit:
+    profiles: ["local-livekit"]
+    image: livekit/livekit-server:v1.13.10
+    container_name: happy-voice-livekit
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml"]
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?set in .env.voice}: ${LIVEKIT_API_SECRET:?set in .env.voice}"
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    # On happy-server's network (the happy-selfhost project must be up first), reachable there
+    # as ws://livekit:7880. The address is assigned by Docker: this network has no user
+    # configured subnet, so Docker refuses a fixed ipv4_address. LiveKit advertises whatever
+    # address it gets (rtc.ips.includes in livekit.yaml covers the whole subnet).
+    networks:
+      happy:
+        aliases: [livekit]
+    # Signaling for the voice agent on the host network only. RTC ports (7881/tcp, 7882/udp)
+    # stay inside the docker network: the agent reaches them at the container IP.
+    ports:
+      - "127.0.0.1:7880:7880"
+
+  stt:
+    build:
+      context: ./stt
+    image: happy-voice-stt:local
+    container_name: happy-voice-stt
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${STT_PORT:-8090}:8090"
+    environment:
+      STT_MODEL: ${STT_MODEL:-nvidia/nemotron-speech-streaming-en-0.6b}
+      # 1 = 160 ms look-ahead. A 90-clip benchmark (3 voices, 3 SNRs) put 1/6/13 within noise of
+      # each other (WER 5.39 / 5.23 / 5.10 %, median 0.00 % at all three, 6 worse than 1 at 10 dB),
+      # and 6 adds ~400 ms to every emission, so take the latency.
+      STT_RIGHT_CONTEXT: ${STT_RIGHT_CONTEXT:-1}
+      HF_HOME: /hf-cache
+      HF_HUB_CACHE: /hf-cache
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes: *hf-cache
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${STT_GPU:-0}"]
+              capabilities: [gpu]
+
+  tts:
+    image: ghcr.io/remsky/kokoro-fastapi-gpu:v0.9.0
+    container_name: happy-voice-tts
+    restart: unless-stopped
+    # Run as the host user (prep), not the image's uid 1001, which is another account on this host.
+    user: "${VOICE_UID:-1000}:${VOICE_GID:-1000}"
+    ports:
+      - "127.0.0.1:${TTS_PORT:-8880}:8880"
+    environment:
+      USE_GPU: "true"
+      HOME: /tmp/home
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./tts-voices/am_morgan.pt:/app/api/src/voices/v1_0/am_morgan.pt:ro
+      # Fine-tuned Morgan model (CUDA key format, see mf-morgan scripts/cuda_model_export.py).
+      # Without this mount the image's stock Kokoro v1.0 model is used.
+      - ./tts-models/kokoro-v1_0.pth:/app/api/src/models/v1_0/kokoro-v1_0.pth:ro
+    tmpfs:
+      - /tmp:uid=${VOICE_UID:-1000},gid=${VOICE_GID:-1000},mode=1777,exec
+      - /app/api/temp_files:uid=${VOICE_UID:-1000},gid=${VOICE_GID:-1000}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8880/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 120s
+      retries: 5
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${TTS_GPU:-1}"]
+              capabilities: [gpu]
+
+  # Optional: the voice agent uses the host's coder vLLM by default (VOICE_LLM_BASE_URL).
+  # Start this one only with --profile local-llm.
+  llm:
+    profiles: ["local-llm"]
+    image: vllm/vllm-openai:v0.32.0
+    container_name: happy-voice-llm
+    restart: unless-stopped
+    ipc: host
+    # GPU 0 holds STT and GPU 1 holds TTS: start after both so vLLM sizes its KV
+    # cache around the memory they already hold.
+    depends_on:
+      stt:
+        condition: service_healthy
+      tts:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${LLM_PORT:-8000}:8000"
+    environment:
+      HF_HOME: /hf-cache
+      HF_HUB_CACHE: /hf-cache
+      HF_TOKEN: ${HF_TOKEN:-}
+      VLLM_NO_USAGE_STATS: "1"
+      CUDA_DEVICE_ORDER: PCI_BUS_ID
+    volumes:
+      - ${HF_CACHE_DIR:-/mnt/ai-data/huggingface}:/hf-cache
+      - vllm-cache:/root/.cache/vllm
+    command:
+      - ${LLM_MODEL:-QuantTrio/Qwen3.6-35B-A3B-AWQ}
+      - --served-model-name
+      - ${LLM_SERVED_NAME:-voice-llm}
+      - ${LLM_MODEL:-QuantTrio/Qwen3.6-35B-A3B-AWQ}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --tensor-parallel-size
+      - "2"
+      - --max-model-len
+      - "${LLM_MAX_MODEL_LEN:-32768}"
+      - --gpu-memory-utilization
+      - "${LLM_GPU_MEM_UTIL:-0.68}"
+      - --language-model-only
+      - --enable-prefix-caching
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - qwen3_coder
+      - --reasoning-parser
+      - qwen3
+      - --default-chat-template-kwargs
+      - '{"enable_thinking": false}'
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      start_period: 900s
+      retries: 5
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${LLM_GPU_A:-0}", "${LLM_GPU_B:-1}"]
+              capabilities: [gpu]
+
+  # LiveKit Agents worker (packages/happy-voice-agent). CPU only; host network so it reaches
+  # livekit signaling, stt, tts and llm on 127.0.0.1 (LiveKit media goes to the container IP
+  # on the happy-selfhost bridge). Dispatched explicitly as "happy-voice".
+  voice-agent:
+    profiles: ["local-livekit"]
+    build:
+      context: ../packages/happy-voice-agent
+    image: happy-voice-agent:local
+    container_name: happy-voice-agent
+    restart: unless-stopped
+    network_mode: host
+    env_file: .env.voice
+    environment:
+      LIVEKIT_URL: ws://127.0.0.1:7880
+      # Full URL overrides (e.g. the prep-air Mac services in .env.voice); the loopback
+      # defaults apply when unset.
+      STT_URL: ${STT_URL:-ws://127.0.0.1:${STT_PORT:-8090}/v1/stream}
+      TTS_URL: ${TTS_URL:-http://127.0.0.1:${TTS_PORT:-8880}/v1}
+      # default: the host coder stack's virtual `coder` model on agentgateway (systemd), leaving
+      # the choice of backend to the gateway. Voice does not name a tier -- naming the MoE one
+      # cost it tool calling on 2026-10-29, and the tier layout is the gateway's to settle. See
+      # happy_voice/config.py.
+      # .env.voice's LLM_MODEL is the local-llm profile's HF weights id, so the agent reads
+      # VOICE_LLM_* instead.
+      LLM_BASE_URL: ${VOICE_LLM_BASE_URL:-http://127.0.0.1:8903/v1}
+      LLM_MODEL: ${VOICE_LLM_MODEL:-coder}
+      # default Kokoro voice/speed when the app does not pick one for the chat; a blend such
+      # as "am_michael(2)+am_onyx(1)" mixes voices by weight
+      TTS_VOICE: ${TTS_VOICE:-af_heart}
+      TTS_SPEED: ${TTS_SPEED:-1.0}
+      # 0 disables the Kokoro lead trim (happy_voice/tts_trim.py)
+      TTS_TRIM_LEAD: ${TTS_TRIM_LEAD:-1}
+      # 1 makes livekit-agents write every TTS segment to selfhost/lk_dump/ as a WAV. Diagnostic
+      # only, and it writes one file per sentence, so leave it unset outside a capture.
+      LK_DUMP_TTS: ${LK_DUMP_TTS:-}
+      VOICE_AGENT_NAME: happy-voice
+      # the worker's health/debug HTTP server; 8081 is commonly taken on shared hosts
+      VOICE_AGENT_HTTP_PORT: ${VOICE_AGENT_HTTP_PORT:-8791}
+    volumes:
+      # where LK_DUMP_TTS writes: the plugin opens lk_dump/<label>_... relative to /app and does
+      # not create the directory, so it has to exist on both sides
+      - ./lk_dump:/app/lk_dump
+
+networks:
+  # happy-server's compose network (selfhost/docker-compose.yml, project happy-selfhost).
+  happy:
+    external: true
+    name: happy-selfhost_default
+
+volumes:
+  vllm-cache:

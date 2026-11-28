@@ -1,6 +1,6 @@
-"""Local streaming STT for Apple Silicon (MLX).
+"""Local streaming STT for Apple Silicon (MLX), API-compatible with selfhost/stt/server.py.
 
-Endpoints (see selfhost/VOICE_SERVICES.md):
+Endpoints (same shapes as the GPU server, see selfhost/VOICE_SERVICES.md):
   GET  /health                     -> {"status":"ok", ...}
   WS   /v1/stream                  -> binary PCM16LE mono 16 kHz in, JSON partial/final out
   POST /v1/audio/transcriptions    -> OpenAI-style file transcription (multipart "file")
