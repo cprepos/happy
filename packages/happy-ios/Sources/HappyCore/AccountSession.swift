@@ -67,6 +67,8 @@ public final class AccountSession: Sendable {
     public let machineDetails: MachineDetailFeed
     /// This account's traffic, counted in memory while it is signed in.
     public let metrics = ConnectionMetrics()
+    /// Opens a voice call's socket, counted on its own channel.
+    public let voiceConnector: WebSocketConnector
     /// This account's device settings; the same object as the controller's
     /// while this account is the active one.
     public let localSettings: LocalSettings
@@ -163,6 +165,7 @@ public final class AccountSession: Sendable {
             throw ServerURLError.invalid
         }
         self.socketURL = socketURL
+        self.voiceConnector = MeteredWebSocketConnector(base: dependencies.connector, metrics: metrics, channel: .voice)
         let token = credentials.token
         let clientID = dependencies.clientID
         let appState = dependencies.appState
