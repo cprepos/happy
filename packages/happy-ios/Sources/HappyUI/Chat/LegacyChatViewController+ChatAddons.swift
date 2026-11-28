@@ -28,6 +28,22 @@ final class LegacyChatAddons {
 
     /// The list's pull, which Command-R and the header's tap run too.
     weak var pull: PullToRefresh?
+
+    // Questions
+
+    /// The question tools still waiting for their data, and the one pull of
+    /// the sessions that goes after it if they go on waiting.
+    var questionsAwaiting: Set<String> = []
+    let questionRefetch = LegacyChatTaskHolder()
+}
+
+/// A task cancelled when its holder goes, with the screen.
+final class LegacyChatTaskHolder {
+    var task: Task<Void, Never>?
+
+    deinit {
+        task?.cancel()
+    }
 }
 
 extension LegacyChatViewController {
@@ -143,6 +159,131 @@ extension LegacyChatViewController {
             guard let self else { return }
             if link != .online { refresh() } else { open?() }
         }
+    }
+
+    // MARK: Questions
+
+    /// A question form's written answer and its X (`ChatRowAction`).
+    func questionTapped(_ action: ChatRowAction) {
+        switch action {
+        case .questionCustom(let toolId, let questionId, let text):
+            guard let form = questionForms[toolId]?.form else { return }
+            var state = questionDrafts[toolId] ?? ChatQuestionState(form: form)
+            state.form = form
+            guard state.canInteract, !state.submitting else { return }
+            state.selections.custom[questionId] = text
+            questionDrafts[toolId] = state
+            scheduleMeasure()
+        case .questionDismiss(let toolId):
+            dismissQuestion(toolId)
+        default:
+            break
+        }
+    }
+
+    /// Sends a question form's answers. The summary shows at once; if the
+    /// answer fails, the form comes back as it was and an alert says why.
+    /// In place of upstream's `submitQuestion`, which sends no written
+    /// answers and shows no alert: check that one on each upstream merge.
+    func submitQuestionAnswers(_ toolId: String) {
+        guard let entry = questionForms[toolId], let reply = entry.form.reply else { return }
+        let (tool, form) = (entry.tool, entry.form)
+        var state = questionDrafts[toolId] ?? ChatQuestionState(form: form)
+        state.form = form
+        guard state.canInteract, !state.submitting, state.selections.allAnswered(form.questions) else { return }
+        let answers = state.selections.answers(form.questions)
+        let written = state.selections.written(form.questions)
+        state.sent = state.selections.shown(form.questions)
+        state.submitting = true
+        questionDrafts[toolId] = state
+        scheduleMeasure()
+        let controls = services.controls
+        let sessionId = self.chatId
+        Task { [weak self] in
+            var failure: (any Error)?
+            do {
+                switch reply {
+                case .permission(let id):
+                    let input = InlineQuestionForm.askUserQuestionInput(tool, answers: answers)
+                    try await controls.allow(sessionId: sessionId, permissionId: id, mode: nil, allowedTools: nil, decision: .approved, updatedInput: input)
+                case .communication(let id, let kind):
+                    try await controls.answerQuestion(sessionId: sessionId, id: id, answers: InlineQuestionForm.communicationAnswers(form.questions, answers: answers, written: written), kind: kind)
+                }
+            } catch {
+                failure = error
+            }
+            guard let self, var state = self.questionDrafts[toolId] else { return }
+            state.submitting = false
+            if failure != nil { state.sent = nil }
+            self.questionDrafts[toolId] = state
+            self.scheduleMeasure()
+            if let failure {
+                var front: UIViewController = self
+                while let presented = front.presentedViewController { front = presented }
+                Alerts.show(Strings.AgentQuestion.submitFailed, QuestionAnswerFailure.reason(failure), on: front)
+            }
+        }
+    }
+
+    /// The X on a question form: closes it without an answer, telling the
+    /// agent to carry on rather than the default refusal's stop. If that
+    /// fails, the form stays as it was, and can still be answered.
+    func dismissQuestion(_ toolId: String) {
+        guard let entry = questionForms[toolId], let reply = entry.form.reply else { return }
+        var state = questionDrafts[toolId] ?? ChatQuestionState(form: entry.form)
+        state.form = entry.form
+        guard state.canInteract, !state.submitting else { return }
+        state.submitting = true
+        questionDrafts[toolId] = state
+        scheduleMeasure()
+        let controls = services.controls
+        let sessionId = self.chatId
+        Task { [weak self] in
+            var failed = false
+            do {
+                switch reply {
+                case .permission(let id):
+                    try await controls.deny(sessionId: sessionId, permissionId: id, mode: nil, allowedTools: nil, decision: nil, reason: InlineQuestionForm.dismissReason)
+                case .communication(let id, let kind):
+                    try await controls.cancelQuestion(sessionId: sessionId, id: id, kind: kind)
+                }
+            } catch {
+                failed = true
+            }
+            guard let self, var state = self.questionDrafts[toolId] else { return }
+            state.submitting = false
+            if !failed { state.dismissedHere = true }
+            self.questionDrafts[toolId] = state
+            self.scheduleMeasure()
+        }
+    }
+
+    /// Two seconds after a question starts waiting for its data, pulls the
+    /// sessions once: on a live socket nothing else brings back an agent state
+    /// update that went missing. Only a newly waiting question asks again, so
+    /// this can't loop.
+    func scheduleQuestionRefetch(_ awaiting: Set<String>) {
+        let state = chatAddons
+        let added = !awaiting.subtracting(state.questionsAwaiting).isEmpty
+        state.questionsAwaiting = awaiting
+        if awaiting.isEmpty {
+            state.questionRefetch.task?.cancel()
+            return
+        }
+        guard added else { return }
+        state.questionRefetch.task?.cancel()
+        let refresh = services.refreshSessions
+        state.questionRefetch.task = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            await refresh()
+        }
+    }
+
+    /// The chat switched: no question of the one left waits any more.
+    func resetQuestionRefetch() {
+        chatAddons.questionsAwaiting = []
+        chatAddons.questionRefetch.task?.cancel()
     }
 }
 #endif

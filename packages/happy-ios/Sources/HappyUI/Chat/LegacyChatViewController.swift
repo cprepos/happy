@@ -217,12 +217,8 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
     private var diffExpanded: [String: [Int: Set<Int>]] = [:]
     /// Question forms in the chat, by tool message id: the form as the
     /// latest snapshot has it, and what the reader has done to it.
-    private(set) var questionForms: [String: ChatQuestionForm] = [:]
-    private(set) var questionDrafts: [String: ChatQuestionState] = [:]
-    /// The question tools still waiting for their data, and the one pull of
-    /// the sessions that goes after it if they go on waiting.
-    private var questionsAwaiting: Set<String> = []
-    private let questionRefetch = TaskHolder()
+    private(set) var questionForms: [String: ChatQuestionForm] = [:] // addons: read by +Addons
+    var questionDrafts: [String: ChatQuestionState] = [:] // addons: written by +Addons
     /// How tall each diagram's page said it is: by row id, then by its
     /// place in the row. For as long as the screen lives.
     private var mermaidHeights: [String: [Int: CGFloat]] = [:]
@@ -790,8 +786,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         graceTick = 0
         questionForms = [:]
         questionDrafts = [:]
-        questionsAwaiting = []
-        questionRefetch.task?.cancel()
+        resetQuestionRefetch() // addons
         questionsToDismiss = [:]
         mermaidHeights = [:]
     }
@@ -2066,7 +2061,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
                 if rigActivity.show(RigActivityIndicator.indicators(session.metadata), running: facts.runningSubagents) { updateDockBars() }
             }
             if let forms = update.questionForms { questionForms = forms }
-            if let awaiting = update.questionsAwaiting { scheduleQuestionRefetch(awaiting) }
+            if let awaiting = update.questionsAwaiting { scheduleQuestionRefetch(awaiting) } // addons
             scheduleGraceEnd(update.graceEnd, now: update.now)
             // Before the list, which reports its scroll position as it
             // applies, and may ask for the next page.
@@ -2114,7 +2109,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
 
     /// Hands what the main thread decides to the rows' derivation, if it
     /// changed: the list's width and layout, and what the reader did.
-    private func scheduleMeasure() {
+    func scheduleMeasure() { // addons: called by +Addons
         guard let rows else { return }
         let view = ChatRowsView(
             width: list.contentWidth,
@@ -2226,17 +2221,8 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
             questionDrafts[toolId] = state
             scheduleMeasure()
         case .questionSubmit(let toolId):
-            submitQuestion(toolId)
-        case .questionCustom(let toolId, let questionId, let text):
-            guard let form = questionForms[toolId]?.form else { return }
-            var state = questionDrafts[toolId] ?? ChatQuestionState(form: form)
-            state.form = form
-            guard state.canInteract, !state.submitting else { return }
-            state.selections.custom[questionId] = text
-            questionDrafts[toolId] = state
-            scheduleMeasure()
-        case .questionDismiss(let toolId):
-            dismissQuestion(toolId)
+            submitQuestionAnswers(toolId) // addons
+        case .questionCustom, .questionDismiss: questionTapped(action) // addons
         case .mermaidHeight(let row, let index, let height):
             // Planned again off the main thread, only if the box grows.
             guard let kept = MarkdownLayout.mermaidHeightToKeep(
@@ -2348,7 +2334,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
     }
 
     /// Sends a question form's answers. The summary shows at once; if the
-    /// answer fails, the form comes back as it was and an alert says why.
+    /// answer fails, the form comes back as it was.
     private func submitQuestion(_ toolId: String) {
         guard let entry = questionForms[toolId], let reply = entry.form.reply else { return }
         let (tool, form) = (entry.tool, entry.form)
@@ -2356,47 +2342,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         state.form = form
         guard state.canInteract, !state.submitting, state.selections.allAnswered(form.questions) else { return }
         let answers = state.selections.answers(form.questions)
-        let written = state.selections.written(form.questions)
-        state.sent = state.selections.shown(form.questions)
-        state.submitting = true
-        questionDrafts[toolId] = state
-        scheduleMeasure()
-        let controls = services.controls
-        let sessionId = self.chatId
-        Task { [weak self] in
-            var failure: (any Error)?
-            do {
-                switch reply {
-                case .permission(let id):
-                    let input = InlineQuestionForm.askUserQuestionInput(tool, answers: answers)
-                    try await controls.allow(sessionId: sessionId, permissionId: id, mode: nil, allowedTools: nil, decision: .approved, updatedInput: input)
-                case .communication(let id, let kind):
-                    try await controls.answerQuestion(sessionId: sessionId, id: id, answers: InlineQuestionForm.communicationAnswers(form.questions, answers: answers, written: written), kind: kind)
-                }
-            } catch {
-                failure = error
-            }
-            guard let self, var state = self.questionDrafts[toolId] else { return }
-            state.submitting = false
-            if failure != nil { state.sent = nil }
-            self.questionDrafts[toolId] = state
-            self.scheduleMeasure()
-            if let failure {
-                var front: UIViewController = self
-                while let presented = front.presentedViewController { front = presented }
-                Alerts.show(Strings.AgentQuestion.submitFailed, QuestionAnswerFailure.reason(failure), on: front)
-            }
-        }
-    }
-
-    /// The X on a question form: closes it without an answer, telling the
-    /// agent to carry on rather than the default refusal's stop. If that
-    /// fails, the form stays as it was, and can still be answered.
-    private func dismissQuestion(_ toolId: String) {
-        guard let entry = questionForms[toolId], let reply = entry.form.reply else { return }
-        var state = questionDrafts[toolId] ?? ChatQuestionState(form: entry.form)
-        state.form = entry.form
-        guard state.canInteract, !state.submitting else { return }
+        state.sent = answers
         state.submitting = true
         questionDrafts[toolId] = state
         scheduleMeasure()
@@ -2407,39 +2353,19 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
             do {
                 switch reply {
                 case .permission(let id):
-                    try await controls.deny(sessionId: sessionId, permissionId: id, mode: nil, allowedTools: nil, decision: nil, reason: InlineQuestionForm.dismissReason)
+                    let input = InlineQuestionForm.askUserQuestionInput(tool, answers: answers)
+                    try await controls.allow(sessionId: sessionId, permissionId: id, mode: nil, allowedTools: nil, decision: .approved, updatedInput: input)
                 case .communication(let id, let kind):
-                    try await controls.cancelQuestion(sessionId: sessionId, id: id, kind: kind)
+                    try await controls.answerQuestion(sessionId: sessionId, id: id, answers: InlineQuestionForm.communicationAnswers(form.questions, answers: answers), kind: kind)
                 }
             } catch {
                 failed = true
             }
             guard let self, var state = self.questionDrafts[toolId] else { return }
             state.submitting = false
-            if !failed { state.dismissedHere = true }
+            if failed { state.sent = nil }
             self.questionDrafts[toolId] = state
             self.scheduleMeasure()
-        }
-    }
-
-    /// Two seconds after a question starts waiting for its data, pulls the
-    /// sessions once: on a live socket nothing else brings back an agent state
-    /// update that went missing. Only a newly waiting question asks again, so
-    /// this can't loop.
-    private func scheduleQuestionRefetch(_ awaiting: Set<String>) {
-        let added = !awaiting.subtracting(questionsAwaiting).isEmpty
-        questionsAwaiting = awaiting
-        if awaiting.isEmpty {
-            questionRefetch.task?.cancel()
-            return
-        }
-        guard added else { return }
-        questionRefetch.task?.cancel()
-        let refresh = services.refreshSessions
-        questionRefetch.task = Task {
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            await refresh()
         }
     }
 
