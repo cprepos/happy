@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
     VoiceConfigResponseSchema,
     VoiceConversationElevenLabsGrantSchema,
-    VoiceConversationAnyGrantedSchema,
+    VoiceConversationGrantedSchema,
     VoiceConversationLiveKitGrantSchema,
     VoiceConversationRequestSchema,
-    VoiceConversationAnyResponseSchema,
-} from './voice.addons';
+    VoiceConversationResponseSchema,
+} from './voice';
 
 const liveKitGrant = {
     allowed: true,
@@ -60,24 +60,24 @@ describe('VoiceConversationRequestSchema', () => {
     });
 });
 
-describe('VoiceConversationAnyResponseSchema', () => {
+describe('VoiceConversationResponseSchema', () => {
     it.each([
         ['LiveKit grant', liveKitGrant],
         ['ElevenLabs grant', elevenLabsGrant],
         ['denial', denied],
     ])('keeps every field of a %s', (_name, response) => {
-        expect(VoiceConversationAnyResponseSchema.parse(response)).toEqual(response);
+        expect(VoiceConversationResponseSchema.parse(response)).toEqual(response);
     });
 
     it('rejects a grant of neither shape', () => {
-        expect(VoiceConversationAnyResponseSchema.safeParse({ allowed: true, conversationId: 'conversation-1' }).success).toBe(false);
+        expect(VoiceConversationResponseSchema.safeParse({ allowed: true, conversationId: 'conversation-1' }).success).toBe(false);
     });
 
     it('tells the two grants apart', () => {
         expect(VoiceConversationLiveKitGrantSchema.safeParse(elevenLabsGrant).success).toBe(false);
         expect(VoiceConversationElevenLabsGrantSchema.safeParse(liveKitGrant).success).toBe(false);
-        expect(VoiceConversationAnyGrantedSchema.parse(liveKitGrant)).toEqual(liveKitGrant);
-        expect(VoiceConversationAnyGrantedSchema.parse(elevenLabsGrant)).toEqual(elevenLabsGrant);
-        expect(VoiceConversationAnyGrantedSchema.safeParse(denied).success).toBe(false);
+        expect(VoiceConversationGrantedSchema.parse(liveKitGrant)).toEqual(liveKitGrant);
+        expect(VoiceConversationGrantedSchema.parse(elevenLabsGrant)).toEqual(elevenLabsGrant);
+        expect(VoiceConversationGrantedSchema.safeParse(denied).success).toBe(false);
     });
 });

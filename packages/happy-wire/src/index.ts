@@ -3,5 +3,5 @@ export * from './legacyProtocol';
 export * from './sessionProtocol';
 export * from './controlMessages';
 export * from './voice';
-export * from './voice.addons'; // addons
+export * from './voiceStream'; // addons
 export * from './rigMetadata';

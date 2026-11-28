@@ -7,7 +7,7 @@ import {
     VoiceConfigResponseSchema,
     VoiceConversationElevenLabsGrantSchema,
     VoiceConversationLiveKitGrantSchema,
-    VoiceConversationAnyResponseSchema,
+    VoiceConversationResponseSchema,
     VoiceUsageResponseSchema,
 } from "@slopus/happy-wire";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -89,7 +89,7 @@ describe("voiceRoutes", () => {
 
         expect(response.statusCode).toBe(200);
         const body = VoiceConversationLiveKitGrantSchema.parse(response.json());
-        expect(VoiceConversationAnyResponseSchema.parse(response.json())).toEqual(body);
+        expect(VoiceConversationResponseSchema.parse(response.json())).toEqual(body);
         expect(Object.keys(response.json()).sort()).toEqual(["allowed", "conversationId", "roomName", "token", "url"]);
         expect(body.roomName).toBe(`happy-voice-${body.conversationId}`);
         expect(body.url).toBe("wss://livekit.girthbass.duckdns.org");
@@ -329,7 +329,7 @@ describe("voiceRoutes", () => {
             const response = await requestConversation();
 
             expect(response.statusCode).toBe(200);
-            expect(VoiceConversationAnyResponseSchema.parse(response.json())).toEqual({
+            expect(VoiceConversationResponseSchema.parse(response.json())).toEqual({
                 allowed: true,
                 conversationToken,
                 conversationId: "conv_test123",
@@ -378,7 +378,7 @@ describe("voiceRoutes", () => {
             const response = await requestConversation();
 
             expect(response.statusCode).toBe(200);
-            expect(VoiceConversationAnyResponseSchema.parse(response.json())).toEqual({
+            expect(VoiceConversationResponseSchema.parse(response.json())).toEqual({
                 allowed: false,
                 reason: "voice_hard_limit_reached",
                 usedSeconds: 18000,
@@ -395,7 +395,7 @@ describe("voiceRoutes", () => {
             const response = await requestConversation();
 
             expect(response.statusCode).toBe(200);
-            expect(VoiceConversationAnyResponseSchema.parse(response.json())).toEqual({
+            expect(VoiceConversationResponseSchema.parse(response.json())).toEqual({
                 allowed: true,
                 conversationToken,
                 conversationId: "conv_test123",
@@ -464,7 +464,7 @@ describe("voiceRoutes", () => {
 
                 const response = await requestConversation();
                 expect(response.statusCode).toBe(200);
-                expect(VoiceConversationAnyResponseSchema.parse(response.json())).toMatchObject({
+                expect(VoiceConversationResponseSchema.parse(response.json())).toMatchObject({
                     allowed: true,
                     usedSeconds: 60,
                     conversationToken,
@@ -482,7 +482,7 @@ describe("voiceRoutes", () => {
             const response = await requestConversation();
 
             expect(response.statusCode).toBe(200);
-            expect(VoiceConversationAnyResponseSchema.parse(response.json())).toMatchObject({
+            expect(VoiceConversationResponseSchema.parse(response.json())).toMatchObject({
                 allowed: true,
                 usedSeconds: 8802,
                 limitSeconds: 18000,
@@ -527,7 +527,7 @@ describe("voiceRoutes", () => {
             const response = await requestConversation();
 
             expect(response.statusCode).toBe(200);
-            expect(VoiceConversationAnyResponseSchema.parse(response.json())).toMatchObject({
+            expect(VoiceConversationResponseSchema.parse(response.json())).toMatchObject({
                 allowed: false,
                 reason: "voice_hard_limit_reached",
                 usedSeconds: 18000,

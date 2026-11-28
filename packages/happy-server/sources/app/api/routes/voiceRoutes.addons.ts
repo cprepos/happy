@@ -7,7 +7,7 @@ import {
     VOICE_UNLIMITED,
     VoiceConfigResponseSchema,
     VoiceConversationRequestSchema,
-    VoiceConversationAnyResponseSchema,
+    VoiceConversationResponseSchema,
     VoiceUsageResponseSchema,
 } from "@slopus/happy-wire";
 import { type Fastify } from "../types";
@@ -61,7 +61,7 @@ export function voiceRoutes(app: Fastify) {
         schema: {
             body: VoiceConversationRequestSchema.nullish(),
             response: {
-                200: VoiceConversationAnyResponseSchema,
+                200: VoiceConversationResponseSchema,
                 500: z.object({ error: z.string() }),
                 503: z.object({ error: z.string() }),
             },
