@@ -153,6 +153,7 @@ final class CallBarView: UIView {
         muteGlyph.frame = layout.muteGlyph
         endGlyph.frame = layout.endGlyph
         summary.accessibilityFrameInContainerSpace = layout.bar
+        layoutAddons(layout, title: titleLabel, subtitle: subtitleLabel, summary: summary) // addons: CallBarView+Addons.swift
     }
 
     /// What VoiceOver hears of the bar, for its echo in a presented screen (`CallBarEcho`).

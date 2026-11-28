@@ -3,9 +3,12 @@ import HappyCore
 import UIKit
 
 /// The call bar across the window's top (upstream's `CallBarView`) while
-/// the relay voice is connecting or live. A tap on it opens the voice
-/// sheet, as the blue line over the composer does; its mute and end
-/// buttons are the sheet's. It draws only: `CallController` and its
+/// the relay voice is connecting or live. Its options button (after mute,
+/// `CallBarView+Addons.swift`) opens the voice sheet, as the blue line
+/// over the composer does; its mute and end buttons are the sheet's.
+/// Elsewhere a tap scrolls to the top, as the status bar over most of it
+/// does: that part's taps go to the system, never to the bar. It draws
+/// only: `CallController` and its
 /// engine stay idle, and while one of its calls shows the bar this leaves
 /// the bar alone.
 @MainActor
@@ -18,6 +21,7 @@ final class RelayCallBar {
     private var since: Double?
     private var clock: Timer?
     private var observer: NSObjectProtocol?
+    private var callObserver: NSObjectProtocol?
 
     private init() {}
 
@@ -26,6 +30,11 @@ final class RelayCallBar {
         guard observer == nil else { return }
         observer = NotificationCenter.default.addObserver(forName: .voiceStateChanged, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { RelayCallBar.shared.update() }
+        }
+        // An upstream call starting or ending: give the bar up or take it
+        // back, once its own change is done.
+        callObserver = NotificationCenter.default.addObserver(forName: CallController.stateDidChange, object: nil, queue: .main) { _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { RelayCallBar.shared.update() } }
         }
     }
 
@@ -46,7 +55,8 @@ final class RelayCallBar {
         guard let shell = shell ?? Self.findShell() else { return }
         self.shell = shell
         let bar = shell.callBar
-        bar.onTap = { RelayCallBar.shared.tapped() }
+        bar.onTap = { RelayCallBar.shared.scrollToTop() }
+        bar.onOptions = { RelayCallBar.shared.openOptions() }
         bar.onMute = { VoiceCoordinator.shared.toggleMute() }
         bar.onEnd = { VoiceCoordinator.shared.stop() }
         bar.apply(state, clock: clockText, animated: shell.callBarShown)
@@ -60,12 +70,34 @@ final class RelayCallBar {
     }
 
     /// The voice sheet, as the blue line opens it, up from its strip.
-    private func tapped() {
+    private func openOptions() {
         guard let shell else { return }
         var top: UIViewController = shell
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         VoiceCoordinator.shared.show(from: top)
         VoiceCoordinator.shared.expandSheet()
+    }
+
+    /// What a status bar tap does, for the bar's strip below the status
+    /// bar: the largest scroll view showing on the top screen that scrolls
+    /// to the top goes there.
+    private func scrollToTop() {
+        guard let shell, let window = shell.view.window else { return }
+        var top: UIViewController = shell
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        var best: (view: UIScrollView, area: CGFloat)?
+        func visit(_ view: UIView) {
+            guard !view.isHidden, view.alpha > 0.01 else { return }
+            if let scroll = view as? UIScrollView, scroll.scrollsToTop {
+                let shown = window.bounds.intersection(scroll.convert(scroll.bounds, to: window))
+                let area = shown.isNull ? 0 : shown.width * shown.height
+                if area > 0, area > (best?.area ?? 0) { best = (scroll, area) }
+            }
+            view.subviews.forEach(visit)
+        }
+        visit(top.view)
+        guard let scroll = best?.view, scroll.delegate?.scrollViewShouldScrollToTop?(scroll) ?? true else { return }
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: -scroll.adjustedContentInset.top), animated: true)
     }
 
     private func hide() {
@@ -77,6 +109,7 @@ final class RelayCallBar {
     /// Lets go of the bar without touching how it shows; an upstream
     /// call's own handlers stay.
     private func release() {
+        shell?.callBar.onOptions = nil
         if let bar = shell?.callBar, !CallController.shared.state.isShown {
             bar.onTap = nil
             bar.onMute = nil
