@@ -3,7 +3,8 @@
 # reads an Info.plist on stdin and writes it to stdout with HappyCallTokenURL
 # and HappyCallLiveKitURL added (CallServer+Addons.swift hands them to the
 # SDK), HappyCallAgentID set to that server's agent, and HappyCallMinutes
-# added (the call time CallServer.allowance gives). Used on copies only,
+# added (the call time CallServer.allowance gives a build without our
+# server; with it, calls are unlimited). Used on copies only,
 # by scripts/selfhost-project.sh and the device build's staged tree
 # (scripts/prep-pro/remote.sh); App/Info-*.plist are never changed.
 #
@@ -15,8 +16,9 @@
 #       (default wss://happy.girthbass.duckdns.org/elevenlabs)
 #   SELFHOST_CALL_AGENT_ID     agent_… ID the server knows (default agent_happy_voice_el)
 #   SELFHOST_CALL_MINUTES      call minutes per rolling 30 days, in place of
-#       upstream's free 20 min and paid 5 h; a positive integer (default 999).
-#       Empty leaves the key out, so upstream's limits apply.
+#       upstream's free 20 min and paid 5 h, for a build without both URLs
+#       (with them the app gives a million minutes); a positive integer
+#       (default 999). Empty leaves the key out, so upstream's limits apply.
 #
 # Options:
 #   --check   Validate the environment only; read and write nothing.

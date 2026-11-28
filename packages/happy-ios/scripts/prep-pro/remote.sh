@@ -62,8 +62,8 @@ open(os.path.join(p, "App/Happy.entitlements"), "w").write(
 PY
     # The call goes to our own ElevenLabs-compatible server, with its agent
     # (SELFHOST_CALL_* in scripts/call-server-plist.sh), so Preview's
-    # "Require the voice agent" check passes on the agent ID itself, and with
-    # the call time SELFHOST_CALL_MINUTES gives.
+    # "Require the voice agent" check passes on the agent ID itself; with
+    # the server named, the app's call time is unlimited (CallServer.allowance).
     local variant info
     for variant in Development Preview Production; do
       info="$stage/packages/happy-ios/App/Info-$variant.plist"

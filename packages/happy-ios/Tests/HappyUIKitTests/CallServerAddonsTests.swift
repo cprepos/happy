@@ -78,6 +78,40 @@ final class CallServerAddonsTests: XCTestCase {
         XCTAssertEqual(CallServer.allowance(seconds: nil, store: UsageStore(), period: { nil }).total, CallAllowance.freeSeconds)
         XCTAssertEqual(CallServer.allowance(seconds: nil, store: UsageStore(), period: { month }).total, CallAllowance.paidSeconds)
     }
+
+    // MARK: Our server's calls are unlimited
+
+    func testOurServerMeansUnlimitedWhateverTheBuildsMinutes() throws {
+        let server = try XCTUnwrap(CallServer.endpoints(tokenURL: token, liveKitURL: liveKit))
+        XCTAssertEqual(CallServer.unlimitedSeconds, 1_000_000 * 60)
+        XCTAssertEqual(CallServer.seconds(server: server, minutes: nil), CallServer.unlimitedSeconds)
+        XCTAssertEqual(CallServer.seconds(server: server, minutes: 999 * 60), CallServer.unlimitedSeconds)
+        // Without our server: the build's minutes, else upstream's limits.
+        XCTAssertEqual(CallServer.seconds(server: nil, minutes: 999 * 60), 999 * 60)
+        XCTAssertNil(CallServer.seconds(server: nil, minutes: nil))
+    }
+
+    @MainActor
+    func testUnlimitedTimeNeverRunsOutNorCuesTheEnd() {
+        let now: Double = 1_800_000_000
+        let month = ProMonth(start: now - 86_400, end: now + 86_400)
+        for period: ProMonth? in [nil, month] {
+            let allowance = CallServer.allowance(seconds: CallServer.unlimitedSeconds, store: UsageStore(), period: { period })
+            XCTAssertEqual(allowance.total, CallServer.unlimitedSeconds, String(describing: period))
+            // A month of calls around the clock still leaves almost all of it.
+            allowance.record(call: "long", from: now - 29 * 86_400, to: now)
+            XCTAssertGreaterThan(allowance.remaining(at: now), CallServer.unlimitedSeconds - 30 * 86_400, String(describing: period))
+            XCTAssertEqual(allowance.freeAgain(after: now), now, String(describing: period))
+            // The agent never warns that the time is running out...
+            var cues = CallCues(since: now)
+            let left = allowance.remaining(at: now)
+            XCTAssertNil(cues.next(CallCues.Moment(now: now + 60, allowanceLeft: left, allowanceTotal: allowance.total)))
+            // ...and upstream's one-hour call still offers a fresh call, never time used up.
+            cues.heard(at: now + 3_299)
+            XCTAssertEqual(cues.next(CallCues.Moment(now: now + 3_300, allowanceLeft: left, allowanceTotal: allowance.total)),
+                           .cue(.callEnding(reason: .callLimit, in: 290, restart: true)))
+        }
+    }
 }
 
 /// A call ledger of the test's own, never the device's defaults.

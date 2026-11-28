@@ -16,7 +16,8 @@ public enum CallServer {
     public static let tokenURLInfoKey = "HappyCallTokenURL"
     /// Info.plist key of the LiveKit address the call's media goes to.
     public static let liveKitURLInfoKey = "HappyCallLiveKitURL"
-    /// Info.plist key of the build's call minutes (`SELFHOST_CALL_MINUTES`).
+    /// Info.plist key of the build's call minutes (`SELFHOST_CALL_MINUTES`),
+    /// used only by a build without our server (`allowance(period:)`).
     public static let minutesInfoKey = "HappyCallMinutes"
 
     /// The build's call time, in seconds, or nil when the build names none
@@ -34,13 +35,27 @@ public enum CallServer {
         return TimeInterval(minutes) * 60
     }
 
-    /// The call's allowance: upstream's (`period` decides free or paid), or,
-    /// when the build names its minutes, those minutes in upstream's rolling
-    /// 30 days whatever `period` says, in place of both the free 20 minutes
-    /// and the paid month's hours.
+    /// Call time on our own server: a million minutes in upstream's rolling
+    /// 30 days, which hold only 43,200, so it never runs out.
+    /// Upstream's mid-call warning, cutoff and paywall all follow the
+    /// allowance, so none of them come up.
+    public static let unlimitedSeconds: TimeInterval = 1_000_000 * 60
+
+    /// The call's allowance: unlimited (`unlimitedSeconds`) when the build
+    /// sends its calls to our server (`endpoints`, as `start()` reads
+    /// them); otherwise upstream's (`period` decides free or paid), or,
+    /// when the build names its minutes, those minutes in upstream's
+    /// rolling 30 days whatever `period` says, in place of both the free
+    /// 20 minutes and the paid month's hours.
     @MainActor
     public static func allowance(period: @escaping @MainActor () -> ProMonth?) -> CallAllowance {
-        allowance(seconds: allowanceSeconds, period: period)
+        allowance(seconds: seconds(server: configuredEndpoints, minutes: allowanceSeconds), period: period)
+    }
+
+    /// The seconds `allowance(period:)` gives: unlimited with our server,
+    /// else the build's minutes (nil: upstream's limits).
+    static func seconds(server: Endpoints?, minutes: TimeInterval?) -> TimeInterval? {
+        server != nil ? unlimitedSeconds : minutes
     }
 
     @MainActor
@@ -61,11 +76,16 @@ public enum CallServer {
     @MainActor
     public static func start() {
         #if canImport(ElevenLabs)
-        let info = Bundle.main
-        guard let endpoints = endpoints(tokenURL: info.object(forInfoDictionaryKey: tokenURLInfoKey),
-                                        liveKitURL: info.object(forInfoDictionaryKey: liveKitURLInfoKey)) else { return }
+        guard let endpoints = configuredEndpoints else { return }
         ElevenLabs.configure(ElevenLabs.Configuration(apiEndpoint: endpoints.tokenURL, websocketUrl: endpoints.liveKitURL))
         #endif
+    }
+
+    /// The build's server, from its Info.plist, or nil when it names none.
+    static var configuredEndpoints: Endpoints? {
+        let info = Bundle.main
+        return endpoints(tokenURL: info.object(forInfoDictionaryKey: tokenURLInfoKey),
+                         liveKitURL: info.object(forInfoDictionaryKey: liveKitURLInfoKey))
     }
 
     /// Both addresses, or nil unless both are usable: an http(s) token URL
