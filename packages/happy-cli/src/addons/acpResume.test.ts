@@ -1,5 +1,5 @@
 /**
- * AcpBackend resume tests.
+ * AcpBackend resume tests (src/addons/acpResume.ts).
  *
  * Each test runs a real ACP agent (`__fixtures__/resumableAgent.mjs`) as a
  * child process: a first backend starts a session and sends a prompt, then a
@@ -10,7 +10,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AcpBackend, selectAcpResumeMethod, type AcpStartSessionResult } from './AcpBackend';
+import { AcpBackend } from '@/agent/acp/AcpBackend';
+import { selectAcpResumeMethod, type AcpStartSessionResult } from './acpResume';
 import type { AgentMessage } from '@/agent/core';
 
 const FIXTURE = join(__dirname, '__fixtures__', 'resumableAgent.mjs');

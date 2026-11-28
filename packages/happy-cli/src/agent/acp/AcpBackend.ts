@@ -6,7 +6,7 @@
  * error handling) is delegated to TransportHandler implementations.
  */
 
-import { sanitizeSessionEnvironment } from '@/daemon/sessionEnvironment';
+import { sanitizeSessionEnvironment } from '@/daemon/sessionEnvironment'; // addons
 import { spawn, type ChildProcess } from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
 import {
@@ -20,7 +20,6 @@ import {
   type InitializeRequest,
   type NewSessionRequest,
   type NewSessionResponse,
-  type InitializeResponse,
   type PromptRequest,
   type ContentBlock,
 } from '@agentclientprotocol/sdk';
@@ -109,7 +108,8 @@ import {
   handlePlanUpdate,
   handleThinkingUpdate,
 } from './sessionUpdateHandlers';
-import { buildPermissionInputFromRawInput, selectAcpPermissionOptionId } from './permissionOptions';
+import { buildPermissionInputFromRawInput, selectAcpPermissionOptionId } from '@/addons/acpPermissionOptions'; // addons
+import { droppingReplayedUpdate, resumeAcpSession, type AcpStartSessionResult } from '@/addons/acpResume'; // addons
 
 /**
  * Extended RequestPermissionRequest with additional fields that may be present
@@ -122,8 +122,6 @@ type ExtendedRequestPermissionRequest = RequestPermissionRequest & {
     input?: Record<string, unknown>;
     arguments?: Record<string, unknown>;
     content?: Record<string, unknown>;
-    rawInput?: Record<string, unknown>;
-    title?: string;
   };
   kind?: string;
   input?: Record<string, unknown>;
@@ -211,52 +209,7 @@ export interface AcpBackendOptions {
 
   /** Log raw session updates to console */
   verbose?: boolean;
-
-  /**
-   * ACP session id to continue instead of starting a new session. Opened with
-   * `session/resume` when the agent advertises `sessionCapabilities.resume`,
-   * otherwise with `session/load` when it advertises `loadSession`; when it
-   * advertises neither, or the agent refuses, a new session is started and
-   * the result says why.
-   */
-  resumeSessionId?: string;
-}
-
-/**
- * How `startSession` opened the agent's session.
- *
- * - `new`: a fresh `session/new` (no resume was asked for).
- * - `resumed`: the requested session continues, via `method`.
- * - `resume-failed`: a resume was asked for but could not be honoured, so a
- *   fresh session was started instead; `reason` says why.
- */
-export type AcpSessionOpening =
-  | { kind: 'new' }
-  | { kind: 'resumed'; method: 'session/resume' | 'session/load' }
-  | { kind: 'resume-failed'; reason: string };
-
-/** `startSession` result with the agent's own ACP session id. */
-export interface AcpStartSessionResult extends StartSessionResult {
-  /** The agent's ACP session id (the one to pass back as `resumeSessionId`). */
-  acpSessionId: string;
-  opening: AcpSessionOpening;
-}
-
-/**
- * Pick the ACP method that continues an existing session, or null when the
- * agent advertises none. `session/resume` wins because it does not stream the
- * old conversation back; `session/load` does, and that replay must be dropped.
- */
-export function selectAcpResumeMethod(
-  capabilities: InitializeResponse['agentCapabilities'],
-): 'session/resume' | 'session/load' | null {
-  if (capabilities?.sessionCapabilities?.resume) {
-    return 'session/resume';
-  }
-  if (capabilities?.loadSession) {
-    return 'session/load';
-  }
-  return null;
+  resumeSessionId?: string; // addons: ACP session to continue (src/addons/acpResume.ts)
 }
 
 /**
@@ -393,12 +346,6 @@ export class AcpBackend implements AgentBackend {
   /** Timeout for emitting 'idle' status after last message chunk */
   private idleTimeout: NodeJS.Timeout | null = null;
 
-  /**
-   * True while `session/load` streams the old conversation back. Those
-   * updates are already in the Happy session, so they are dropped.
-   */
-  private replayingHistory = false;
-
   /** Transport handler for agent-specific behavior */
   private readonly transport: TransportHandler;
 
@@ -428,7 +375,7 @@ export class AcpBackend implements AgentBackend {
     }
   }
 
-  async startSession(initialPrompt?: string): Promise<AcpStartSessionResult> {
+  async startSession(initialPrompt?: string): Promise<AcpStartSessionResult> { // addons
     if (this.disposed) {
       throw new Error('Backend has been disposed');
     }
@@ -448,14 +395,14 @@ export class AcpBackend implements AgentBackend {
         const fullCommand = [this.options.command, ...args].join(' ');
         this.process = spawn('cmd.exe', ['/c', fullCommand], {
           cwd: this.options.cwd,
-          env: { ...sanitizeSessionEnvironment(process.env), ...this.options.env },
+          env: { ...sanitizeSessionEnvironment(process.env), ...this.options.env }, // addons
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true,
         });
       } else {
         this.process = spawn(this.options.command, args, {
           cwd: this.options.cwd,
-          env: { ...sanitizeSessionEnvironment(process.env), ...this.options.env },
+          env: { ...sanitizeSessionEnvironment(process.env), ...this.options.env }, // addons
           // Use 'pipe' for all stdio to capture output without printing to console
           // stdout and stderr will be handled by our event listeners
           stdio: ['pipe', 'pipe', 'pipe'],
@@ -634,7 +581,7 @@ export class AcpBackend implements AgentBackend {
           // Extract input/arguments from various possible locations FIRST (before checking toolName)
           let input: Record<string, unknown> = {};
           if (toolCall) {
-            input = toolCall.input || toolCall.arguments || buildPermissionInputFromRawInput(toolCall) || toolCall.content || {};
+            input = toolCall.input || toolCall.arguments || buildPermissionInputFromRawInput(toolCall) || toolCall.content || {}; // addons
           } else {
             // If no toolCall, try to extract from params directly
             input = extendedParams.input || extendedParams.arguments || extendedParams.content || {};
@@ -694,30 +641,72 @@ export class AcpBackend implements AgentBackend {
                 input
               );
               
-              // Map permission decision to one of the options the agent offered
-              const optionId = selectAcpPermissionOptionId(options, result.decision);
-              const approved = result.decision === 'approved' || result.decision === 'approved_for_session';
-
-              // Emit tool-result with permissionId so UI can close the timer
-              // This is needed because tool_call_update comes with a different ID
-              this.emit({
-                type: 'tool-result',
-                toolName,
-                result: { status: approved ? 'approved' : 'denied', decision: result.decision },
-                callId: permissionId,
-              });
-
+              // Map permission decision to ACP response
+              // ACP uses optionId from the request options
+              let optionId = 'cancel'; // Default to cancel/deny
+              
+              if (result.decision === 'approved' || result.decision === 'approved_for_session') {
+                // Find the appropriate optionId from the request options
+                // Look for 'proceed_once' or 'proceed_always' in options
+                const proceedOnceOption = options.find((opt: any) => 
+                  opt.optionId === 'proceed_once' || opt.name?.toLowerCase().includes('once')
+                );
+                const proceedAlwaysOption = options.find((opt: any) => 
+                  opt.optionId === 'proceed_always' || opt.name?.toLowerCase().includes('always')
+                );
+                
+                if (result.decision === 'approved_for_session' && proceedAlwaysOption) {
+                  optionId = proceedAlwaysOption.optionId || 'proceed_always';
+                } else if (proceedOnceOption) {
+                  optionId = proceedOnceOption.optionId || 'proceed_once';
+                } else if (options.length > 0) {
+                  // Fallback to first option if no specific match
+                  optionId = options[0].optionId || 'proceed_once';
+                }
+                
+                // Emit tool-result with permissionId so UI can close the timer
+                // This is needed because tool_call_update comes with a different ID
+                this.emit({
+                  type: 'tool-result',
+                  toolName,
+                  result: { status: 'approved', decision: result.decision },
+                  callId: permissionId,
+                });
+              } else {
+                // Denied or aborted - find cancel option
+                const cancelOption = options.find((opt: any) => 
+                  opt.optionId === 'cancel' || opt.name?.toLowerCase().includes('cancel')
+                );
+                if (cancelOption) {
+                  optionId = cancelOption.optionId || 'cancel';
+                }
+                
+                // Emit tool-result for denied/aborted
+                this.emit({
+                  type: 'tool-result',
+                  toolName,
+                  result: { status: 'denied', decision: result.decision },
+                  callId: permissionId,
+                });
+              }
+              optionId = selectAcpPermissionOptionId(options, result.decision); // addons
+              
               return { outcome: { outcome: 'selected', optionId } };
             } catch (error) {
               // Log to file only, not console
               logger.debug('[AcpBackend] Error in permission handler:', error);
               // Fallback to deny on error
-              return { outcome: { outcome: 'selected', optionId: selectAcpPermissionOptionId(options, 'denied') } };
+              return { outcome: { outcome: 'selected', optionId: selectAcpPermissionOptionId(options, 'denied') } }; // addons
             }
           }
           
-          // Auto-approve once if no permission handler
-          return { outcome: { outcome: 'selected', optionId: selectAcpPermissionOptionId(options, 'approved') } };
+          // Auto-approve with 'proceed_once' if no permission handler
+          // optionId must match one from the request options (e.g., 'proceed_once', 'proceed_always', 'cancel')
+          const proceedOnceOption = options.find((opt) => 
+            opt.optionId === 'proceed_once' || (typeof opt.name === 'string' && opt.name.toLowerCase().includes('once'))
+          );
+          const defaultOptionId = proceedOnceOption?.optionId || (options.length > 0 && options[0].optionId ? options[0].optionId : 'proceed_once');
+          return { outcome: { outcome: 'selected', optionId: selectAcpPermissionOptionId(options, 'approved') } }; // addons
         },
       };
 
@@ -810,76 +799,10 @@ export class AcpBackend implements AgentBackend {
         mcpServers: mcpServers as unknown as NewSessionRequest['mcpServers'],
       };
 
-      // Continue the requested session when the agent can; otherwise fall
-      // through to a new one and report why.
-      let opening: AcpSessionOpening = { kind: 'new' };
-      let openedSession: Pick<NewSessionResponse, 'configOptions' | 'modes' | 'models'> | null = null;
-      const resumeSessionId = this.options.resumeSessionId;
-      if (resumeSessionId) {
-        const method = selectAcpResumeMethod(initializeResponse.agentCapabilities);
-        if (!method) {
-          opening = {
-            kind: 'resume-failed',
-            reason: `${this.options.agentName} does not support resuming ACP sessions (no loadSession or session.resume capability)`,
-          };
-        } else {
-          let timeoutHandle: NodeJS.Timeout | null = null;
-          try {
-            logger.debug(`[AcpBackend] Resuming session ${resumeSessionId} via ${method}`);
-            this.replayingHistory = method === 'session/load';
-            const request = method === 'session/resume'
-              ? this.connection!.resumeSession({ sessionId: resumeSessionId, cwd: this.options.cwd, mcpServers: mcpServers as unknown as NewSessionRequest['mcpServers'] })
-              : this.connection!.loadSession({ sessionId: resumeSessionId, cwd: this.options.cwd, mcpServers: mcpServers as unknown as NewSessionRequest['mcpServers'] });
-            openedSession = await Promise.race([
-              startupFailurePromise,
-              request,
-              new Promise<never>((_, reject) => {
-                timeoutHandle = setTimeout(() => {
-                  reject(new Error(`${method} timeout after ${initTimeout}ms - ${this.transport.agentName} did not respond`));
-                }, initTimeout);
-              }),
-            ]);
-            this.acpSessionId = resumeSessionId;
-            opening = { kind: 'resumed', method };
-            logger.debug(`[AcpBackend] Session resumed: ${resumeSessionId} (${method})`);
-          } catch (error) {
-            if (startupFailure && error === startupFailure) {
-              throw error;
-            }
-            const detail = error instanceof Error ? error.message : JSON.stringify(error);
-            opening = { kind: 'resume-failed', reason: `${method} for ${resumeSessionId} failed: ${detail}` };
-          } finally {
-            this.replayingHistory = false;
-            if (timeoutHandle) {
-              clearTimeout(timeoutHandle);
-            }
-          }
-        }
-        if (opening.kind === 'resume-failed') {
-          logger.debug(`[AcpBackend] ${opening.reason}; starting a new session`);
-        }
-      }
-
-      if (openedSession) {
-        if (this.options.verbose) {
-          logAcpBackendMuted(
-            `Incoming ${opening.kind === 'resumed' ? opening.method : 'resume'} response from ${this.options.agentName}: ${summarizeSessionMetadataPayload(openedSession)}`,
-          );
-        }
-        this.emitInitialSessionMetadata(openedSession);
-        this.emitIdleStatus();
-        if (initialPrompt) {
-          this.sendPrompt(sessionId, initialPrompt).catch((error) => {
-            logger.debug('[AcpBackend] Error sending initial prompt:', error);
-            this.emit({ type: 'status', status: 'error', detail: String(error) });
-          });
-        }
-        return { sessionId, acpSessionId: this.acpSessionId!, opening };
-      }
-
+      const resumed = await resumeAcpSession({ backend: this, connection: this.connection!, resumeSessionId: this.options.resumeSessionId, agentName: this.options.agentName, transportName: this.transport.agentName, capabilities: initializeResponse.agentCapabilities, cwd: this.options.cwd, mcpServers: newSessionRequest.mcpServers, startupFailurePromise, isStartupFailure: (error) => !!startupFailure && error === startupFailure, timeoutMs: initTimeout }); // addons
       logger.debug(`[AcpBackend] Creating new session...`);
 
-      const sessionResponse = await withRetry(
+      const sessionResponse = resumed.response ?? await withRetry( // addons
         async () => {
           let timeoutHandle: NodeJS.Timeout | null = null;
           try {
@@ -933,7 +856,7 @@ export class AcpBackend implements AgentBackend {
         });
       }
 
-      return { sessionId, acpSessionId: sessionResponse.sessionId, opening };
+      return { sessionId, acpSessionId: sessionResponse.sessionId, opening: resumed.opening }; // addons
 
     } catch (error) {
       // Log to file only, not console
@@ -978,7 +901,7 @@ export class AcpBackend implements AgentBackend {
     };
   }
 
-  private emitInitialSessionMetadata(sessionResponse: Pick<NewSessionResponse, 'configOptions' | 'modes' | 'models'>): void {
+  private emitInitialSessionMetadata(sessionResponse: NewSessionResponse): void {
     if (Array.isArray(sessionResponse.configOptions)) {
       this.emit({
         type: 'event',
@@ -1020,18 +943,7 @@ export class AcpBackend implements AgentBackend {
 
     const sessionUpdateType = update.sessionUpdate;
     const updateType = sessionUpdateType as string | undefined;
-
-    // session/load streams the whole conversation back before it answers.
-    // Keep what describes the session (commands, config, mode) and drop the
-    // transcript, which the Happy session already holds.
-    if (this.replayingHistory
-      && updateType !== 'available_commands_update'
-      && updateType !== 'config_option_update'
-      && updateType !== 'config_options_update'
-      && updateType !== 'current_mode_update') {
-      logger.debug(`[AcpBackend] Dropping replayed ${updateType ?? 'unknown'} update from session/load`);
-      return;
-    }
+    if (droppingReplayedUpdate(this, updateType)) return; // addons
 
     logger.debug(`[AcpBackend] sessionUpdate: ${sessionUpdateType}`, JSON.stringify(update));
     if (this.options.verbose) {
