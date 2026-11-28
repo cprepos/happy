@@ -65,16 +65,11 @@ public struct ComposerModes: Equatable, Sendable {
     /// back to the defaults.
     public init(metadata: JSONValue?, picks: ComposerPicks, agentDefaultOverrides: [String: JSONValue]) {
         typealias Options = ModelModeOptions
-        // Claude Desktop's flavor is `claude`, but the desktop app owns its
-        // modes: nothing is offered, so nothing is sent.
-        if ClaudeDesktopHarness.isSession(metadata) {
-            self.init(availableModes: [], permissionMode: nil, availableModels: [], modelMode: nil, availableEffortLevels: [], effortLevel: nil)
-            return
-        }
+        if Self.addonsOffersNoModes(metadata) { self.init(availableModes: [], permissionMode: nil, availableModels: [], modelMode: nil, availableEffortLevels: [], effortLevel: nil); return } // addons
         let flavor = metadata?["flavor"]?.stringValue
         let cliVersion = metadata?["version"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         let isRig = RigCatalog.isRig(metadata)
-        let defaults = AgentDefaults.resolve(agentDefaultOverrides, sessionFlavor: flavor, cliVersion: cliVersion)
+        let defaults = AgentDefaults.resolve(agentDefaultOverrides, sessionFlavor: flavor, cliVersion: cliVersion) // addons
 
         // A pick on a since-retired row shows the row that runs the same
         // model; the key itself is left alone.
@@ -99,9 +94,7 @@ public struct ComposerModes: Equatable, Sendable {
 
         let permissionMode = Options.resolveCurrentOption(
             availableModes,
-            preferredKeys: flavor == OpencodeHarness.key
-                ? OpencodeModes.preferredPermissionKeys(pick: picks.permissionMode, overrides: agentDefaultOverrides, metadata: metadata)
-                : [picks.permissionMode] + (isRig
+            preferredKeys: Self.addonsPreferredPermissionKeys(flavor, picks, agentDefaultOverrides, metadata) ?? [picks.permissionMode] + (isRig // addons
                 ? [
                     metadata?["currentOperatingModeCode"]?.stringValue,
                     metadata?["permissionMode"]?.stringValue,
@@ -163,7 +156,7 @@ public struct ComposerModes: Equatable, Sendable {
             configured: defaults.modelMode
         )
         let permission = Options.resolveCurrentOption(permissionOptions, preferredKeys: [
-            agent == .opencode ? OpencodeModes.normalize(picks.permissionMode) : picks.permissionMode,
+            Self.addonsNewSessionPermissionPick(agent, picks.permissionMode), // addons
             defaults.permissionMode,
             AgentDefaults.codeDefaults(agent, cliVersion: cliVersion).permissionMode,
         ])

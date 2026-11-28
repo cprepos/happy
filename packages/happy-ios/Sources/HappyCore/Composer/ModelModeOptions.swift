@@ -81,7 +81,7 @@ extension AgentDefaults {
     /// list (`claude-opus-5[1m]`) onto the row that runs the same model.
     /// Other harnesses, Happy Agent's included, own their keys.
     public static func retireModelMode(_ mode: String?, flavor: String?) -> String? {
-        guard let mode, !mode.isEmpty, flavor != "rig", Agent(sessionFlavor: flavor) == .claude else {
+        guard let mode, !mode.isEmpty, flavor != "rig", Agent(sessionFlavor: flavor) == .claude else { // addons
             return mode
         }
         return retiredClaudeModelModes[mode] ?? mode
@@ -153,7 +153,7 @@ public enum ModelModeOptions {
     /// `getHardcodedPermissionModes`. `auto` is tagged with the CLI that
     /// first parses it.
     public static func hardcodedPermissionModes(flavor: String?) -> [ModeOption] {
-        guard let agent = hardcodedAgent(flavor) else { return [] }
+        guard let agent = addonsHardcodedAgent(flavor) else { return [] } // addons
         return AgentDefaults.permissionModes(agent).map { option in
             ModeOption(
                 key: option.key,
@@ -167,7 +167,7 @@ public enum ModelModeOptions {
     /// `getHardcodedModelModes`, with each row's provider. A Claude model
     /// is tagged with the CLI that first runs it.
     public static func hardcodedModelModes(flavor: String?) -> [ModeOption] {
-        guard let agent = hardcodedAgent(flavor) else { return [] }
+        guard let agent = addonsHardcodedAgent(flavor) else { return [] } // addons
         return AgentDefaults.hardcodedModels(agent).map { option in
             let provider = provider(agent, model: option.key)
             return ModeOption(
@@ -185,7 +185,7 @@ public enum ModelModeOptions {
     /// stays as its own row, so the picker shows it rather than the head of
     /// the list. Claude, Codex and agy only.
     public static func includeConfiguredModel(flavor: String?, models: [ModeOption], configured: String?) -> [ModeOption] {
-        let isClaude = flavor != "rig" && AgentDefaults.Agent(sessionFlavor: flavor) == .claude
+        let isClaude = flavor != "rig" && AgentDefaults.Agent(sessionFlavor: flavor) == .claude // addons
         guard
             flavor == "codex" || flavor == "agy" || isClaude,
             let key = AgentDefaults.retireModelMode(configured, flavor: flavor),
@@ -334,7 +334,7 @@ public enum ModelModeOptions {
             }
             return modes
         }
-        if flavor == OpencodeHarness.key { return OpencodeModes.sessionPermissionModes(metadata: metadata) }
+        if flavor == OpencodeHarness.key { return OpencodeModes.sessionPermissionModes(metadata: metadata) } // addons
         if flavor == "claude" || flavor == "codex" || flavor == "openclaw" || flavor == "agy" {
             return ModeHacks.hack(filterPermissionModesForCli(
                 hardcodedPermissionModes(flavor: flavor),
@@ -368,20 +368,17 @@ public enum ModelModeOptions {
 
     /// `getDefaultModelKey`.
     public static func defaultModelKey(flavor: String?, cliVersion: String? = nil) -> String {
-        guard let agent = AgentDefaults.Agent(sessionFlavor: flavor) else { return AgentDefaults.unknownFlavorDefaults.modelMode }
-        return AgentDefaults.codeDefaults(agent, cliVersion: nonEmpty(cliVersion)).modelMode
+        AgentDefaults.addonsCodeDefaults(sessionFlavor: flavor, cliVersion: nonEmpty(cliVersion)).modelMode // addons
     }
 
     /// `getDefaultPermissionModeKey`.
     public static func defaultPermissionModeKey(flavor: String?) -> String {
-        guard let agent = AgentDefaults.Agent(sessionFlavor: flavor) else { return AgentDefaults.unknownFlavorDefaults.permissionMode }
-        return AgentDefaults.codeDefaults(agent, cliVersion: nil).permissionMode
+        AgentDefaults.addonsCodeDefaults(sessionFlavor: flavor, cliVersion: nil).permissionMode // addons
     }
 
     /// `getDefaultEffortKey`.
     public static func defaultEffortKey(flavor: String?) -> String? {
-        guard let agent = AgentDefaults.Agent(sessionFlavor: flavor) else { return AgentDefaults.unknownFlavorDefaults.effortLevel }
-        return AgentDefaults.codeDefaults(agent, cliVersion: nil).effortLevel
+        AgentDefaults.addonsCodeDefaults(sessionFlavor: flavor, cliVersion: nil).effortLevel // addons
     }
 
     // MARK: Effort
@@ -499,17 +496,21 @@ public enum ModelModeOptions {
     /// Names for Claude models that left the list but can still be saved.
     static let unlistedClaudeModelNames = ["claude-sonnet-5": "Sonnet 5"]
 
-    /// Whose hardcoded catalogs a flavor reads. A flavor this app doesn't
-    /// know has none: it shows what its session reports, or nothing.
-    static func hardcodedAgent(_ flavor: String?) -> AgentDefaults.Agent? {
-        AgentDefaults.Agent(sessionFlavor: flavor)
+    /// The hardcoded catalogs fall back to Claude's for any other flavor.
+    static func hardcodedAgent(_ flavor: String?) -> AgentDefaults.Agent {
+        switch flavor {
+        case "codex": .codex
+        case "gemini": .gemini
+        case "openclaw": .openclaw
+        case "agy": .agy
+        default: .claude
+        }
     }
 
     static func provider(_ agent: AgentDefaults.Agent, model: String) -> (id: String, name: String)? {
         switch agent {
         case .claude: ("anthropic", "Anthropic")
-        // The Default row names no model, so it has no provider either.
-        case .codex: model == "default" ? nil : ("openai", "OpenAI")
+        case .codex: model == AgentDefaults.addonsCodexDefaultModel.key ? nil : ("openai", "OpenAI") // addons
         case .agy:
             if model.hasPrefix("Gemini") || model.hasPrefix("Orchestrator") {
                 ("google", "Google")
@@ -518,7 +519,8 @@ public enum ModelModeOptions {
             } else {
                 ("openai", "OpenAI")
             }
-        case .gemini, .openclaw, .opencode, .claudeDesktop: nil
+        case .gemini, .openclaw: nil
+        case .claudeDesktop, .opencode: nil // addons
         }
     }
 

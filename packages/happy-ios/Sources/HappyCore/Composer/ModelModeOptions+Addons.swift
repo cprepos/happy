@@ -1,7 +1,7 @@
 import Foundation
 import HappyWire
 
-/// Our plugins' additions to the composer's agent defaults: a session's
+/// Our addons' additions to the composer's agent defaults: a session's
 /// flavor, where an unknown one reads no one's catalogs, kept out of
 /// ModelModeOptions.swift so upstream merges do not conflict there.
 extension AgentDefaults.Agent {
@@ -28,4 +28,21 @@ extension AgentDefaults {
     }
 
     static let unknownFlavorDefaults = Config(permissionMode: "default", modelMode: "default", effortLevel: nil)
+}
+
+extension AgentDefaults {
+    /// The code defaults for a session's flavor. A flavor this app doesn't
+    /// know asks for nothing of its own.
+    static func addonsCodeDefaults(sessionFlavor flavor: String?, cliVersion: String?) -> Config {
+        guard let agent = Agent(sessionFlavor: flavor) else { return unknownFlavorDefaults }
+        return codeDefaults(agent, cliVersion: cliVersion)
+    }
+}
+
+extension ModelModeOptions {
+    /// Whose hardcoded catalogs a flavor reads. A flavor this app doesn't
+    /// know has none: it shows what its session reports, or nothing.
+    static func addonsHardcodedAgent(_ flavor: String?) -> AgentDefaults.Agent? {
+        AgentDefaults.Agent(sessionFlavor: flavor)
+    }
 }
