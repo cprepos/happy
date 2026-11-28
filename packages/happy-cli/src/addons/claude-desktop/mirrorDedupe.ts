@@ -19,8 +19,8 @@
  * carry the same turn whichever of them reached the server first.
  *
  * Hooks, one line each, marked `// addons`:
- *   claude/runClaudeDesktopAttach.ts  dedupe.forward(entry, () => session.sendClaudeSessionMessageFromLocalTranscript(entry))
- *   api/apiSession.ts                 enqueueMessage: desktopMirrorMessage(content) ?? randomUUID()
+ *   addons/claude-desktop/attach.ts  dedupe.forward(entry, () => session.sendClaudeSessionMessageFromLocalTranscript(entry))
+ *   api/apiSession.ts         enqueueMessage: desktopMirrorMessage(content) ?? randomUUID()
  *
  * The entry being forwarded is carried in AsyncLocalStorage, so only messages
  * enqueued by that forward (including after its image uploads) are touched;

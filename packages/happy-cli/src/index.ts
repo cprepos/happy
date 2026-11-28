@@ -35,7 +35,7 @@ import { extractNoSandboxFlag } from './utils/sandboxFlags'
 import { handleResumeCommand } from '@/resume/handleResumeCommand'
 import { ensureDaemonRunning } from './daemon/ensureDaemonRunning'
 import { handleCodexCommand } from './commands/codexCommand'
-import { runAddonCommand } from '@/addons/desktopCommands' // addons
+import { runAddonCommand } from '@/addons/harnesses/commands' // addons
 import { agyResumeConversationId, harnessUsage } from '@/addons/harnesses/registry' // addons
 import { sanitizeSessionEnvironment } from './daemon/sessionEnvironment'
 import { isVersionRequest } from './utils/versionRequest'

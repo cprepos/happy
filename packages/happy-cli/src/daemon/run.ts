@@ -37,7 +37,7 @@ import {
 import { startHappyTerminalDaemon } from './happyTerminalBoot';
 import { appendDaemonSpawnModeArgs, shouldForwardDaemonPermissionMode } from './spawnModeArgs';
 import { hasPersistedProcessConflict, isPidAlive, machineBootTimeMs } from './sessionLiveness';
-import { createDesktopDaemon } from '@/addons/desktopDaemon'; // addons
+import { createDesktopDaemon } from '@/addons/claude-desktop/daemon'; // addons
 import { logsPrune } from '@/utils/logsPrune';
 import { restartRunningDaemonThroughItsSupervisor, exitForSupervisor } from '@/addons/daemonSupervisor'; // addons
 import { detectDaemonSupervisor } from '@/addons/supervisor'; // addons

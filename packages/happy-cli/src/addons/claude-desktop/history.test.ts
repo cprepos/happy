@@ -13,9 +13,9 @@ import {
     planHistoryChunk,
     readDesktopTranscript,
     stampEnvelopeTimes,
-} from './desktopHistory';
-import { getProjectPath } from './path';
-import { readSessionEntries } from './sessionScanner';
+} from './history';
+import { getProjectPath } from '@/claude/utils/path';
+import { readSessionEntries } from '@/claude/utils/sessionScanner';
 
 const textEnvelope = (text: string): SessionEnvelope => createEnvelope('user', { t: 'text', text });
 

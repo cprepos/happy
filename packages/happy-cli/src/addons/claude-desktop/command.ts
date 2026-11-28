@@ -18,7 +18,7 @@ import {
     findClaudeDesktopApp,
     isClaudeDesktopRunning,
     isClaudePluginInstalled,
-} from '@/addons/desktopDetect';
+} from './detect';
 
 /** Marketplace name declared in claude-desktop-plugin/.claude-plugin/marketplace.json. */
 const MARKETPLACE_NAME = 'happy';

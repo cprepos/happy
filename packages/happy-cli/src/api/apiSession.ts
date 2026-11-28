@@ -25,7 +25,7 @@ import {
 } from '@/claude/utils/sessionProtocolMapper';
 import { InvalidateSync } from '@/utils/sync';
 import { readDeliveredSeq, writeDeliveredSeq } from './deliveredMessageCursor';
-import { desktopMirrorMessage } from '@/addons/desktop/mirrorDedupe'; // addons
+import { desktopMirrorMessage } from '@/addons/claude-desktop/mirrorDedupe'; // addons
 import axios from 'axios';
 
 /**

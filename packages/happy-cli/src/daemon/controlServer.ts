@@ -12,7 +12,7 @@ import { Metadata } from '@/api/types';
 import { decodeBase64 } from '@/api/encryption';
 import { TrackedSession, SessionEncryptionData } from './types';
 import { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/registerCommonHandlers';
-import { registerDesktopRoutes } from '@/addons/desktopRoutes'; // addons
+import { registerDesktopRoutes } from '@/addons/claude-desktop/routes'; // addons
 
 export function createDaemonControlServer({
   getChildren,

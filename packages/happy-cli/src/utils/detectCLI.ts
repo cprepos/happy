@@ -4,7 +4,6 @@ import { existsSync } from 'fs';
 import { join } from 'path';
 import { findAgyBin } from '@/agy/constants';
 import { harnessAvailability } from '@/addons/harnesses/registry'; // addons
-import { detectClaudeDesktop } from '@/addons/desktopDetect'; // addons
 
 export interface CLIAvailability {
   claude: boolean;
@@ -51,7 +50,7 @@ function detectPosix(): CLIAvailability {
   const openclawEnv = !!process.env.OPENCLAW_GATEWAY_URL;
   const openclaw = openclawCommand || openclawConfig || openclawEnv;
 
-  return { claude, codex, gemini, openclaw, agy, ...harnessAvailability(), 'claude-desktop': detectClaudeDesktop(), detectedAt: Date.now() }; // addons
+  return { claude, codex, gemini, openclaw, agy, ...harnessAvailability(), detectedAt: Date.now() }; // addons
 }
 
 function detectWindows(): CLIAvailability {
@@ -75,5 +74,5 @@ function detectWindows(): CLIAvailability {
   const openclawEnv = !!process.env.OPENCLAW_GATEWAY_URL;
   const openclaw = openclawCommand || openclawConfig || openclawEnv;
 
-  return { claude, codex, gemini, openclaw, agy, ...harnessAvailability(), 'claude-desktop': detectClaudeDesktop(), detectedAt: Date.now() }; // addons
+  return { claude, codex, gemini, openclaw, agy, ...harnessAvailability(), detectedAt: Date.now() }; // addons
 }

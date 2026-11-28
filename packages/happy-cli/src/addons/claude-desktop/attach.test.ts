@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { desktopSessionTag, reduceDesktopEvents, type DesktopStatus } from './runClaudeDesktopAttach';
+import { desktopSessionTag, reduceDesktopEvents, type DesktopStatus } from './attach';
 
 const idle: DesktopStatus = { thinking: false, ended: false };
 

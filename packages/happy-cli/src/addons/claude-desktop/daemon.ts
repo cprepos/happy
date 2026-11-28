@@ -10,13 +10,13 @@
  *   desktop.attachExited(pid); // addons
  *
  * Creating it also hands its hub to the control server's desktop routes
- * (src/addons/desktopRoutes.ts), which register when the server is built.
+ * (./routes.ts), which register when the server is built.
  */
 
 import type { Metadata } from '@/api/types';
 import { claudeCliPath } from '@/claude/claudeLocal';
-import { createDesktopHub, openDesktopSession, runDesktopCommand, startDesktopSessionFromPhone } from '@/daemon/desktopHub';
-import { desktopRoutesHub } from '@/addons/desktopRoutes';
+import { createDesktopHub, openDesktopSession, runDesktopCommand, startDesktopSessionFromPhone } from './hub';
+import { desktopRoutesHub } from './routes';
 import { buildSessionChildEnvironment } from '@/daemon/sessionEnvironment';
 import type { SpawnSessionResult } from '@/modules/common/registerCommonHandlers';
 import { logger } from '@/ui/logger';

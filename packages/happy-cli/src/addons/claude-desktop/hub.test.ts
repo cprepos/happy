@@ -10,8 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startDaemonControlServer } from './controlServer';
-import { desktopRoutesHub } from '@/addons/desktopRoutes';
+import { startDaemonControlServer } from '@/daemon/controlServer';
+import { desktopRoutesHub } from './routes';
 import {
     createDesktopHub,
     DesktopAdoptRequest,
@@ -20,7 +20,7 @@ import {
     openDesktopSession,
     runDesktopCommand,
     startDesktopSessionFromPhone,
-} from './desktopHub';
+} from './hub';
 
 type Harness = {
     hub: DesktopHub;

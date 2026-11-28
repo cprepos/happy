@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HAPPY_DESKTOP_PLUGIN_ID, isClaudePluginInstalled } from './desktopDetect';
+import { HAPPY_DESKTOP_PLUGIN_ID, isClaudePluginInstalled } from './detect';
 
 describe('isClaudePluginInstalled', () => {
     let configDir: string;

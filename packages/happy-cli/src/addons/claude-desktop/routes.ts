@@ -10,7 +10,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { logger } from '@/ui/logger';
-import { DesktopHub, DESKTOP_MAX_WAIT_MS } from '@/daemon/desktopHub';
+import { DesktopHub, DESKTOP_MAX_WAIT_MS } from './hub';
 
 /** Aborts when the client goes away before the reply is written (long-polls). */
 function abortOnClientClose(raw: { on: (event: 'close', listener: () => void) => void; writableEnded: boolean }): AbortSignal {
@@ -23,7 +23,7 @@ function abortOnClientClose(raw: { on: (event: 'close', listener: () => void) =>
 
 /**
  * The hub the desktop routes serve. The daemon's desktop addon
- * (src/addons/desktopDaemon.ts) sets it before the control server is built;
+ * (./daemon.ts) sets it before the control server is built;
  * a control server built while it is unset has no desktop routes.
  */
 export const desktopRoutesHub: { hub?: DesktopHub } = {};

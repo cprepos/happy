@@ -29,8 +29,8 @@ describe('harness registry', () => {
     expect(harnessUsage).toContain('happy opencode --acp');
   });
 
-  it('registers the opencode subcommand', () => {
-    expect(harnessCommands.map(([name]) => name)).toEqual(['opencode']);
+  it('registers the opencode and desktop app subcommands', () => {
+    expect(harnessCommands.map(([name]) => name)).toEqual(['opencode', 'attach', 'desktop']);
   });
 
   it('resolves only our known ACP agents', () => {

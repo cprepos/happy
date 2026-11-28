@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RawJSONLinesSchema, type RawJSONLines } from '@/claude/types';
-import { createDesktopEchoMatcher, parseDesktopDelivery } from './desktopEcho';
+import { createDesktopEchoMatcher, parseDesktopDelivery } from './echo';
 
 /**
  * Real transcript lines from the happyify Phase 0 spikes (Claude Code 2.1.290

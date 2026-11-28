@@ -7,9 +7,9 @@
  * - creates a Happy session (flavor 'claude', harness 'claude-desktop') and
  *   reports it to the daemon like any other session;
  * - mirrors the desktop's transcript to it with the session scanner, dropping
- *   the rewake echoes of phone messages (see desktopEcho.ts). Only what is
+ *   the rewake echoes of phone messages (see echo.ts). Only what is
  *   written after attach starts is mirrored live; the earlier transcript is
- *   loaded on demand by the phone (`desktop-load-history`, desktopHistory.ts);
+ *   loaded on demand by the phone (`desktop-load-history`, history.ts);
  * - hands phone messages to the daemon (`POST /desktop/enqueue`), whose inbox
  *   the plugin's Stop / SessionStart hook delivers into the desktop session;
  * - follows busy / idle from `GET /desktop/events/:claudeSessionId` for the
@@ -32,8 +32,8 @@ import { z } from 'zod';
 import { ApiClient } from '@/api/api';
 import type { Metadata } from '@/api/types';
 import { encodeBase64 } from '@/api/encryption';
-import { createDesktopTitleReader } from '@/claude/utils/desktopTitle';
-import { createDesktopMirrorDedupe } from '@/addons/desktop/mirrorDedupe';
+import { createDesktopTitleReader } from './title';
+import { createDesktopMirrorDedupe } from './mirrorDedupe';
 import { configuration } from '@/configuration';
 import { notifyDaemonSessionStarted } from '@/daemon/controlClient';
 import { initialMachineMetadata } from '@/daemon/run';
@@ -48,12 +48,12 @@ import {
     readDesktopTranscript,
     type DesktopLoadHistoryParams,
     type DesktopLoadHistoryResult,
-} from '@/claude/utils/desktopHistory';
-import { createDesktopEchoMatcher } from '@/claude/utils/desktopEcho';
+} from './history';
+import { createDesktopEchoMatcher } from './echo';
 import { getProjectPath } from '@/claude/utils/path';
-import { registerKillSessionHandler } from './registerKillSessionHandler';
-import { projectPath } from '../projectPath';
-import packageJson from '../../package.json';
+import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler';
+import { projectPath } from '@/projectPath';
+import packageJson from '../../../package.json';
 
 export interface DesktopAttachOptions {
     claudeSessionId: string;

@@ -150,7 +150,7 @@ export const MachineMetadataSchema = z.object({
     agy: z.boolean().optional(),
     // Optional for the same reason as agy.
     opencode: z.boolean().optional(),
-    'claude-desktop': z.boolean().optional(), // addons: src/addons/desktopDetect.ts
+    'claude-desktop': z.boolean().optional(), // addons: src/addons/claude-desktop/detect.ts
     detectedAt: z.number(),
   }).optional(),
   resumeSupport: z.object({

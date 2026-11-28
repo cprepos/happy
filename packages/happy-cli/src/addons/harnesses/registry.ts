@@ -6,25 +6,35 @@
  * - index.ts help text: `harnessUsage`;
  * - detectCLI.ts: `...harnessAvailability()`;
  * - acpAgentConfig.ts: `resolveKnownAcpCommand(agentName, known.command)`;
- * - the addons command map: `harnessCommands` (`happy opencode`).
+ * - index.ts command line: `runAddonCommand` (./commands.ts), over
+ *   `harnessCommands` (`happy opencode`, `happy attach`, `happy desktop`).
  *
  * The runners' own hooks (runAcp, AcpBackend, runAgy, AgyBackend) go through
  * src/addons/acp/ and src/addons/agy/.
  */
 
 import { agyHarness } from '@/addons/agy/harness';
+import { desktopHarness } from '@/addons/claude-desktop/harness';
 import { opencodeHarness } from '@/addons/opencode/harness';
 import type { HarnessAddon } from './types';
 
-const HARNESSES: readonly HarnessAddon[] = [agyHarness, opencodeHarness];
+const HARNESSES: readonly HarnessAddon[] = [agyHarness, opencodeHarness, desktopHarness];
 
-/** `happy <name>` subcommands of ours, for the addons command map. */
-export const harnessCommands: Array<[string, (args: string[]) => Promise<void>]> = HARNESSES
-  .flatMap((harness) => (harness.command ? [[harness.name, harness.command] as [string, (args: string[]) => Promise<void>]] : []));
+type HarnessCommand = [string, (args: string[]) => Promise<void>];
+
+/** `happy <name>` subcommands of ours, for the addons command map (./commands.ts). */
+export const harnessCommands: HarnessCommand[] = HARNESSES
+  .flatMap((harness): HarnessCommand[] => [
+    ...(harness.command ? [[harness.name, harness.command] as HarnessCommand] : []),
+    ...(harness.commands ?? []),
+  ]);
 
 /** Which of our harnesses are installed; spread into detectCLI's answer. */
-export function harnessAvailability(): { opencode: boolean } {
-  return { opencode: opencodeHarness.detect?.() ?? false };
+export function harnessAvailability(): { opencode: boolean; 'claude-desktop': boolean } {
+  return {
+    opencode: opencodeHarness.detect?.() ?? false,
+    'claude-desktop': desktopHarness.detect?.() ?? false,
+  };
 }
 
 /** The command to start a known ACP agent with: ours resolve an absolute path. */

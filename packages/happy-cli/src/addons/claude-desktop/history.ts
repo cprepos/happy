@@ -18,9 +18,9 @@ import { join } from 'node:path';
 import type { SessionEnvelope } from '@slopus/happy-wire';
 
 import type { RawJSONLines } from '@/claude/types';
-import { createDesktopEchoMatcher } from './desktopEcho';
-import { closeClaudeTurnWithStatus, mapClaudeLogMessageToSessionEnvelopes, type ClaudeSessionProtocolState } from './sessionProtocolMapper';
-import { readSessionEntries, type SessionLogEntry } from './sessionScanner';
+import { createDesktopEchoMatcher } from './echo';
+import { closeClaudeTurnWithStatus, mapClaudeLogMessageToSessionEnvelopes, type ClaudeSessionProtocolState } from '@/claude/utils/sessionProtocolMapper';
+import { readSessionEntries, type SessionLogEntry } from '@/claude/utils/sessionScanner';
 
 export const DEFAULT_HISTORY_LIMIT = 100;
 export const MAX_HISTORY_LIMIT = 500;

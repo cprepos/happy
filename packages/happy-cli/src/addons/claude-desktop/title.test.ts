@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createDesktopTitleReader } from './desktopTitle';
+import { createDesktopTitleReader } from './title';
 
 const SID = '22a6dd8a-32ec-4081-ab2f-63a5b6c2eff5';
 

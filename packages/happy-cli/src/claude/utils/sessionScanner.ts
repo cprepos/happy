@@ -242,7 +242,7 @@ function transcriptEventKey(event: ScannerTranscriptEvent): string {
  * Returns only valid conversation messages and recognized side-channel events,
  * silently skipping internal events.
  */
-export async function readSessionEntries(projectDir: string, sessionId: string): Promise<SessionLogEntry[]> { // addons: exported for desktop history (src/claude/utils/desktopHistory.ts)
+export async function readSessionEntries(projectDir: string, sessionId: string): Promise<SessionLogEntry[]> { // addons: exported for desktop history (src/addons/claude-desktop/history.ts)
     const expectedSessionFile = join(projectDir, `${sessionId}.jsonl`);
     logger.debug(`[SESSION_SCANNER] Reading session file: ${expectedSessionFile}`);
     let file: string;

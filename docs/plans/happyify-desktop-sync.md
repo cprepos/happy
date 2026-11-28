@@ -105,7 +105,7 @@ The daemon port is `httpPort` and its token `controlToken` in
 `$HAPPY_HOME_DIR/daemon.control.json`, where `HAPPY_HOME_DIR` defaults to
 `~/.happy`. Every request goes to `127.0.0.1` with
 `Authorization: Bearer <controlToken>`; the routes live in
-`src/addons/desktopRoutes.ts`, inside the control server's authenticated scope.
+`src/addons/claude-desktop/routes.ts`, inside the control server's authenticated scope.
 
 ### Daemon routes (existing control server; JSON bodies)
 
