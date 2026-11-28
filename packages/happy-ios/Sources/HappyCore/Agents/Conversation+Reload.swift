@@ -3,7 +3,7 @@ import Foundation
 import OSLog
 #endif
 
-// Our plugins' retry and refresh handling for `Conversation`, kept
+// Our addons' retry and refresh handling for `Conversation`, kept
 // out of Conversation.swift so upstream merges do not conflict there.
 extension Conversation {
     // Stored in Conversation.swift, beside `reading` (an extension cannot

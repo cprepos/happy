@@ -1,6 +1,6 @@
 import Foundation
 
-/// Our plugins' lease deadline for `AgentHTTPTransport`, kept out of
+/// Our addons' lease deadline for `AgentHTTPTransport`, kept out of
 /// HTTP1.swift so upstream merges do not conflict there. `lease(_:until:)`
 /// in HTTP1.swift hands its deadline to `TailcatClients.lease(_:until:)`.
 extension AgentHTTPTransport {

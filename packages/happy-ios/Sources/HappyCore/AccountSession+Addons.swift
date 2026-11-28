@@ -2,7 +2,7 @@ import Foundation
 import HappyStore
 import HappyWire
 
-/// Our plugins' additions to `AccountSession`, kept out of
+/// Our addons' additions to `AccountSession`, kept out of
 /// AccountSession.swift so merges from upstream do not conflict there.
 extension AccountSession {
     /// Away this long, and coming back to the foreground starts over: iOS

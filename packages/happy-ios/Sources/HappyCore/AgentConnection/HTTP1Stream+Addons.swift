@@ -2,7 +2,7 @@ import Foundation
 import HappyWire
 import Tailcat
 
-/// Our plugins' head deadline for `stream`, kept out of HTTP1Stream.swift
+/// Our addons' head deadline for `stream`, kept out of HTTP1Stream.swift
 /// so upstream merges do not conflict there.
 ///
 /// `stream(path:credential:headers:)`'s first line in HTTP1Stream.swift

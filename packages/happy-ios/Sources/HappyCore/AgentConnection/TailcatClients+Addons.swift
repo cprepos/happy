@@ -2,7 +2,7 @@ import Foundation
 import HappyWire
 import Tailcat
 
-/// Our plugins' lease deadline for `TailcatClients`, kept out of
+/// Our addons' lease deadline for `TailcatClients`, kept out of
 /// TailcatClients.swift so upstream merges do not conflict there.
 ///
 /// In TailcatClients.swift, `lease(_:until:)` and `client(_:until:)` carry
