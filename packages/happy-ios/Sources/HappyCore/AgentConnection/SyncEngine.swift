@@ -616,7 +616,7 @@ public actor SyncEngine {
                         // read beside the stream, and its owner checked before
                         // anything is delivered.
                         if resuming && !continued { await readAgain(generation) }
-                        snapshot.live = true; snapshot.error = nil; snapshot.reconnecting = false; attempt = 0
+                        snapshot.live = true; snapshot.error = nil; snapshot.reconnecting = false
                         snapshot.draining = hello["draining"] == .bool(true)
                         snapshot.syncing = !verified
                         streamDaemon = daemon

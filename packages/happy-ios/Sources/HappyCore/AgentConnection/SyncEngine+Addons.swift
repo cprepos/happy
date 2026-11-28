@@ -1,6 +1,6 @@
 import Foundation
 
-/// Our plugins' additions to `SyncEngine`, kept out of SyncEngine.swift so
+/// Our addons to `SyncEngine`, kept out of SyncEngine.swift so
 /// merges from upstream do not conflict there.
 extension SyncEngine {
     /// How long the run's setup, and taking in one hello, may take before
