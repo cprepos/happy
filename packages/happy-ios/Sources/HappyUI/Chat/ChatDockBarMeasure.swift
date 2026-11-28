@@ -68,18 +68,14 @@ struct ChatQuestionBannerPlan: Sendable {
     var dismiss: ChatTextLayout?
 }
 
-/// RigActivityBar's counts, in order, which of them have a chevron, and the
-/// rows of its panel when it is open.
+/// RigActivityBar's counts, in order.
 struct ChatRigActivityModel: Equatable, Sendable {
     var labels: [String]
-    var chevrons: Set<Int> = []
-    var rows: [ChatRigAgentRowModel] = []
 }
 
 struct ChatRigActivityPlan: Sendable {
     var layout: RigActivityLayout
     var labels: [ChatTextLayout]
-    var rows: [ChatRigAgentRowPlan] = []
 }
 
 /// Lays each bar out with its HappyLayout layout, its text measured at the
@@ -169,16 +165,8 @@ enum ChatDockBarMeasure {
         let labels = input.model.labels.map {
             MeasuredText(ChatTextStyles.rigActivity.string($0, color: Palette.textSecondary, in: input.text), maxLines: 1)
         }
-        let rows = input.model.rows.map { ChatRigAgentRowTexts($0, in: input.text) }
-        let items = labels.enumerated().map { index, label in
-            RigActivityLayout.Item(label: label.measurable, hasChevron: input.model.chevrons.contains(index))
-        }
-        let layout = RigActivityLayout(width: input.width, items: items, rows: rows.map(\.input))
-        return ChatRigActivityPlan(
-            layout: layout,
-            labels: zip(labels, layout.labels).map { $0.layout(for: $1) },
-            rows: zip(rows, layout.rows).map { $0.plan($1) }
-        )
+        let layout = RigActivityLayout(width: input.width, labels: labels.map(\.measurable))
+        return ChatRigActivityPlan(layout: layout, labels: zip(labels, layout.labels).map { $0.layout(for: $1) })
     }
 }
 #endif
