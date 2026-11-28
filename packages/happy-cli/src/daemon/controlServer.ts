@@ -12,8 +12,7 @@ import { Metadata } from '@/api/types';
 import { decodeBase64 } from '@/api/encryption';
 import { TrackedSession, SessionEncryptionData } from './types';
 import { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/registerCommonHandlers';
-import type { DesktopHub } from './desktopHub';
-import { registerDesktopRoutes } from '@/addons/desktopRoutes';
+import { registerDesktopRoutes } from '@/addons/desktopRoutes'; // addons
 
 export function createDaemonControlServer({
   getChildren,
@@ -22,7 +21,6 @@ export function createDaemonControlServer({
   requestShutdown,
   onHappySessionWebhook,
   getConnectionStatus,
-  desktopHub,
 }: {
   getChildren: () => TrackedSession[];
   stopSession: (sessionId: string) => boolean;
@@ -30,8 +28,6 @@ export function createDaemonControlServer({
   requestShutdown: () => void;
   onHappySessionWebhook: (sessionId: string, metadata: Metadata, encryption?: SessionEncryptionData) => void;
   getConnectionStatus?: () => { machineId: string; cliVersion: string; serverUrl: string; connected: boolean };
-  /** Desktop app sessions (src/addons/desktopRoutes.ts). */
-  desktopHub?: DesktopHub;
 }) {
   const controlToken = randomBytes(32).toString('hex');
   const expected = Buffer.from(`Bearer ${controlToken}`);
@@ -145,7 +141,11 @@ export function createDaemonControlServer({
         body: z.object({
           directory: z.string(),
           sessionId: z.string().optional(),
-          agent: z.enum(['claude', 'codex', 'gemini', 'openclaw', 'agy', 'opencode', 'claude-desktop']).optional(),
+          agent: z.enum([
+            'claude', 'codex', 'gemini', 'openclaw', 'agy',
+            'opencode', // addons
+            'claude-desktop', // addons
+          ]).optional(),
           permissionMode: z.string().optional(),
           modelMode: z.string().optional(),
           effortLevel: z.string().optional(),
@@ -208,8 +208,7 @@ export function createDaemonControlServer({
           };
       }
     });
-
-    registerDesktopRoutes(app, desktopHub); // addons
+    registerDesktopRoutes(app); // addons
 
     // Stop daemon
     typed.post('/stop', {

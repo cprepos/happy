@@ -39,8 +39,7 @@ import { startHappyTerminalDaemon } from './happyTerminalBoot';
 import { appendDaemonSpawnModeArgs, shouldForwardDaemonPermissionMode } from './spawnModeArgs';
 import { hasPersistedProcessConflict, isPidAlive, machineBootTimeMs } from './sessionLiveness';
 import { isProcessIdentityAlive, readLiveSessionOwner, type SessionOwnerRecord } from './sessionOwnerLock';
-import { createDesktopHub, openDesktopSession, runDesktopCommand, startDesktopSessionFromPhone } from './desktopHub';
-import { claudeCliPath } from '@/claude/claudeLocal';
+import { createDesktopDaemon } from '@/addons/desktopDaemon'; // addons
 import { logsPrune } from '@/utils/logsPrune';
 import { decideHandoff, detectDaemonSupervisor } from './supervisor';
 import { restartDaemonThroughSupervisor } from './ensureDaemonRunning';
@@ -267,35 +266,7 @@ export async function startDaemon(): Promise<void> {
 
     // Helper functions
     const getCurrentChildren = () => Array.from(pidToTrackedSession.values());
-
-    // Claude Desktop sessions: each adopted desktop session gets a tracked
-    // `happy attach` child, which reports itself through /session-started like
-    // any other spawn (its metadata.hostPid is its own pid).
-    const desktopHub = createDesktopHub({
-      spawnAttach: async (request) => {
-        let attachPid = 0;
-        const result = await spawnTrackedHappyProcess({
-          args: [
-            'attach',
-            '--claude-session', request.claudeSessionId,
-            '--transcript', request.transcriptPath,
-            '--cwd', request.cwd,
-            '--host-pid', String(request.pid),
-          ],
-          cwd: request.cwd,
-          env: buildSessionChildEnvironment(ambientEnvironment),
-          onSpawned: (pid) => { attachPid = pid; },
-        });
-        switch (result.type) {
-          case 'success':
-            return { type: 'success', happySessionId: result.sessionId, attachPid };
-          case 'error':
-            return { type: 'error', errorMessage: result.errorMessage };
-          case 'requestToApproveDirectoryCreation':
-            return { type: 'error', errorMessage: `Desktop session folder ${result.directory} does not exist` };
-        }
-      },
-    });
+    const desktop = createDesktopDaemon({ ambientEnvironment, spawnTrackedHappyProcess: (o) => spawnTrackedHappyProcess(o) }); // addons
 
     // Handle webhook from happy session reporting itself
     const onHappySessionWebhook = (sessionId: string, sessionMetadata: Metadata, encryption?: SessionEncryptionData) => {
@@ -526,23 +497,7 @@ export async function startDaemon(): Promise<void> {
             errorMessage
           };
         }
-
-        // Claude Desktop runs the agent itself, so neither tmux nor a Happy
-        // child applies: open the session in the desktop and wait for its
-        // SessionStart to adopt it (contract "Phone-started session").
-        if (options.agent === 'claude-desktop') {
-          const result = await startDesktopSessionFromPhone({
-            hub: desktopHub,
-            directory,
-            claudeCommand: [process.execPath, claudeCliPath],
-            ttyWrapper: ['script', '-q', '/dev/null'],
-            env: buildSessionChildEnvironment(ambientEnvironment, extraEnv),
-            runCommand: runDesktopCommand,
-          });
-          return result.type === 'success'
-            ? { type: 'success', sessionId: result.happySessionId }
-            : { type: 'error', errorMessage: result.errorMessage };
-        }
+        if (options.agent === 'claude-desktop') return desktop.spawnFromPhone(directory, extraEnv); // addons
 
         // Check if tmux is available and should be used
         const tmuxAvailable = await isTmuxAvailable();
@@ -743,7 +698,7 @@ export async function startDaemon(): Promise<void> {
       directoryCreated = false,
       message,
       reconnect,
-      onSpawned,
+      onSpawned, // addons
     }: {
       args: string[];
       cwd: string;
@@ -751,8 +706,7 @@ export async function startDaemon(): Promise<void> {
       directoryCreated?: boolean;
       message?: string;
       reconnect?: Pick<TrackedSession, 'happySessionId' | 'happySessionMetadataFromLocalWebhook' | 'encryption'>;
-      /** Called with the child's pid as soon as it exists. */
-      onSpawned?: (pid: number) => void;
+      onSpawned?: (pid: number) => void; // addons: the desktop attach's pid
     }): Promise<SpawnSessionResult> => {
       const happyProcess = spawnHappyCLI(args, {
         cwd,
@@ -776,7 +730,7 @@ export async function startDaemon(): Promise<void> {
       }
 
       logger.debug(`[DAEMON RUN] Spawned process with PID ${happyProcess.pid}`);
-      onSpawned?.(happyProcess.pid);
+      onSpawned?.(happyProcess.pid); // addons
 
       const trackedSession: TrackedSession = {
         startedBy: 'daemon',
@@ -1007,29 +961,7 @@ export async function startDaemon(): Promise<void> {
             }
           }
         }
-
-        // A Claude Desktop chat is run by the desktop app, not by Happy:
-        // resuming it means asking the desktop to reopen that Claude session.
-        // Its SessionStart re-adopts it, and the mirror's stable tag brings
-        // back this same Happy session, unarchived.
-        if (metadata.harness === 'claude-desktop') {
-          if (!metadata.claudeSessionId || !metadata.path) {
-            return { type: 'error', errorMessage: `Claude Desktop session ${happySessionId} has no Claude session id or folder to reopen.` };
-          }
-          logger.debug(`[DAEMON RUN] Reopening Claude Desktop session ${metadata.claudeSessionId} for ${happySessionId}`);
-          const reopened = await openDesktopSession({
-            hub: desktopHub,
-            claudeSessionId: metadata.claudeSessionId,
-            directory: metadata.path,
-            claudeCommand: [process.execPath, claudeCliPath],
-            ttyWrapper: ['script', '-q', '/dev/null'],
-            env: buildSessionChildEnvironment(ambientEnvironment),
-            runCommand: runDesktopCommand,
-          });
-          return reopened.type === 'success'
-            ? { type: 'success', sessionId: reopened.happySessionId }
-            : { type: 'error', errorMessage: reopened.errorMessage };
-        }
+        if (metadata.harness === 'claude-desktop') return desktop.reopen(happySessionId, metadata); // addons
 
         const launch = buildResumeLaunch(
           { id: happySessionId, active: true, metadata },
@@ -1183,7 +1115,7 @@ export async function startDaemon(): Promise<void> {
         logger.debug(`[DAEMON RUN] Removing exited process PID ${pid} from tracking`);
       }
       pidToTrackedSession.delete(pid);
-      desktopHub.attachExited(pid);
+      desktop.attachExited(pid); // addons
     };
 
     let connectionReady = () => false;
@@ -1194,7 +1126,6 @@ export async function startDaemon(): Promise<void> {
       spawnSession,
       requestShutdown: () => requestShutdown('happy-cli'),
       onHappySessionWebhook,
-      desktopHub,
       getConnectionStatus: () => ({
         machineId,
         cliVersion: configuration.currentCliVersion,

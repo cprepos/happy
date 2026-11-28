@@ -2,7 +2,8 @@
  * Our daemon routes for desktop app sessions (docs/plans/happyify-desktop-sync.md,
  * "Daemon routes"), kept out of upstream's controlServer.ts so merges do not
  * conflict there. Registered inside upstream's authenticated scope, so every
- * route needs the control token like the rest.
+ * route needs the control token like the rest. controlServer.ts calls it in
+ * one line: `registerDesktopRoutes(app); // addons`.
  */
 
 import { FastifyInstance } from 'fastify';
@@ -20,7 +21,14 @@ function abortOnClientClose(raw: { on: (event: 'close', listener: () => void) =>
   return controller.signal;
 }
 
-export function registerDesktopRoutes(app: FastifyInstance, hub: DesktopHub | undefined): void {
+/**
+ * The hub the desktop routes serve. The daemon's desktop addon
+ * (src/addons/desktopDaemon.ts) sets it before the control server is built;
+ * a control server built while it is unset has no desktop routes.
+ */
+export const desktopRoutesHub: { hub?: DesktopHub } = {};
+
+export function registerDesktopRoutes(app: FastifyInstance, hub: DesktopHub | undefined = desktopRoutesHub.hub): void {
   if (!hub) return;
   const typed = app.withTypeProvider<ZodTypeProvider>();
   const claudeSessionBody = z.object({ claudeSessionId: z.string().min(1) });

@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startDaemonControlServer } from './controlServer';
+import { desktopRoutesHub } from '@/addons/desktopRoutes';
 import {
     createDesktopHub,
     DesktopAdoptRequest,
@@ -45,13 +46,13 @@ async function startHarness(): Promise<Harness> {
             return harness.nextAttach(request);
         },
     });
+    desktopRoutesHub.hub = harness.hub;
     const server = await startDaemonControlServer({
         getChildren: () => [],
         stopSession: () => false,
         spawnSession: async () => ({ type: 'error', errorMessage: 'not used' }),
         requestShutdown: () => {},
         onHappySessionWebhook: () => {},
-        desktopHub: harness.hub,
     });
     harness.port = server.port;
     controlTokens.set(server.port, server.controlToken);
