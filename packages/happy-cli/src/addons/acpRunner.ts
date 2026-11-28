@@ -5,7 +5,7 @@
  * call site, each marked `// addons`:
  *
  * - OpenCode's auto/ask permission policy, folded into its mode list as
- *   `<agent>:auto` / `<agent>:ask` (src/opencode/acpPermissionModes.ts), with
+ *   `<agent>:auto` / `<agent>:ask` (src/addons/opencode/acpPermissionModes.ts), with
  *   auto approving each permission request once without asking;
  * - resuming the agent's ACP session (`happy opencode --resume <id>`): the
  *   OpenCode session id recorded in metadata, and a notice when the resume
@@ -22,8 +22,8 @@ import type { ApiSessionClient } from '@/api/apiSession';
 import type { Metadata } from '@/api/types';
 import type { StartSessionResult } from '@/agent/core';
 import { mergeAcpSessionConfigIntoMetadata } from '@/agent/acp/sessionConfigMetadata';
-import { opencodeModeAgent, opencodeModePolicy, withOpencodePermissionModes, type OpencodePermissionPolicy } from '@/opencode/acpPermissionModes';
-import { parseOpencodeMode } from '@/opencode/tui/opencodeSessionConfig';
+import { opencodeModeAgent, opencodeModePolicy, withOpencodePermissionModes, type OpencodePermissionPolicy } from '@/addons/opencode/acpPermissionModes';
+import { parseOpencodeMode } from '@/addons/opencode/tui/opencodeSessionConfig';
 import type { AcpSessionOpening } from '@/addons/acpResume';
 import type { PermissionResult } from '@/utils/BasePermissionHandler';
 import { happySessionEnv } from '@/utils/happySessionEnv';

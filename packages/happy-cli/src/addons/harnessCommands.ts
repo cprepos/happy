@@ -10,8 +10,8 @@
 
 import { authAndSetupMachineIfNeeded } from '@/ui/auth';
 import { ensureDaemonRunning } from '@/daemon/ensureDaemonRunning';
-import { opencodeModePolicy } from '@/opencode/acpPermissionModes';
-import { selectOpencodeRoute } from '@/opencode/opencodeRoute';
+import { opencodeModePolicy } from '@/addons/opencode/acpPermissionModes';
+import { selectOpencodeRoute } from '@/addons/opencode/opencodeRoute';
 
 // In a terminal, `happy opencode` runs the real OpenCode TUI against a
 // local `opencode serve` and mirrors that session to the app. Without a
@@ -21,7 +21,7 @@ import { selectOpencodeRoute } from '@/opencode/opencodeRoute';
 // See selectOpencodeRoute for why app sessions do not use ACP.
 export async function runOpencodeCommand(args: string[]): Promise<void> {
   const { runAcp } = await import('@/agent/acp');
-  const { resolveOpencodeBin, OPENCODE_ACP_ARGS } = await import('@/opencode/constants');
+  const { resolveOpencodeBin, OPENCODE_ACP_ARGS } = await import('@/addons/opencode/constants');
 
   let startedBy: 'daemon' | 'terminal' | undefined = undefined;
   let verbose = false;
@@ -115,7 +115,7 @@ export async function runOpencodeCommand(args: string[]): Promise<void> {
   await ensureDaemonRunning()
 
   if (restart) {
-    const { restartOpencodeSession } = await import('@/opencode/tui/runOpencodeTui');
+    const { restartOpencodeSession } = await import('@/addons/opencode/tui/runOpencodeTui');
     await restartOpencodeSession({
       bin: resolveOpencodeBin(),
       opencodeSessionId: resumeSessionId!,
@@ -134,7 +134,7 @@ export async function runOpencodeCommand(args: string[]): Promise<void> {
     hasPassthroughArgs: passthroughArgs.length > 0,
   });
   if (route !== 'acp') {
-    const { runOpencodeTui } = await import('@/opencode/tui/runOpencodeTui');
+    const { runOpencodeTui } = await import('@/addons/opencode/tui/runOpencodeTui');
     await runOpencodeTui({
       credentials,
       startedBy,

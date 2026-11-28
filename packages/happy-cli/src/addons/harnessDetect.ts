@@ -9,7 +9,7 @@
  * the installer's location off PATH (~/.opencode/bin).
  */
 
-import { findOpencodeBin } from '@/opencode/constants';
+import { findOpencodeBin } from '@/addons/opencode/constants';
 
 export function harnessAvailability(): { opencode: boolean } {
   return { opencode: findOpencodeBin() !== undefined };

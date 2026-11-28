@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { KNOWN_ACP_AGENTS, resolveAcpAgentConfig } from './acpAgentConfig';
-import { resolveOpencodeBin } from '@/opencode/constants'; // addons
+import { resolveOpencodeBin } from '@/addons/opencode/constants'; // addons
 
 describe('KNOWN_ACP_AGENTS', () => {
   it('defines built-in Gemini and OpenCode command mappings', () => {

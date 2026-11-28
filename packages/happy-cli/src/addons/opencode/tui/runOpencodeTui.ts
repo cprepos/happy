@@ -71,7 +71,7 @@ import {
     linkedHappySessionId,
     rememberHappySession,
 } from './opencodeHappySession';
-import { opencodeModePolicy } from '@/opencode/acpPermissionModes';
+import { opencodeModePolicy } from '@/addons/opencode/acpPermissionModes';
 import {
     buildOpencodePickers,
     opencodeModeCode,

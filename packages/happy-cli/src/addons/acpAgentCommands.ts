@@ -8,7 +8,7 @@
  *   command: resolveKnownAcpCommand(agentName, known.command), // addons
  */
 
-import { resolveOpencodeBin } from '@/opencode/constants';
+import { resolveOpencodeBin } from '@/addons/opencode/constants';
 
 const KNOWN_ACP_COMMAND_RESOLVERS: Partial<Record<string, () => string>> = {
   opencode: resolveOpencodeBin,

@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { findOpencodeBin } from '@/opencode/constants';
+import { findOpencodeBin } from '@/addons/opencode/constants';
 import { harnessAvailability } from './harnessDetect';
 
-vi.mock('@/opencode/constants', () => ({ findOpencodeBin: vi.fn() }));
+vi.mock('@/addons/opencode/constants', () => ({ findOpencodeBin: vi.fn() }));
 
 const mockedFindOpencodeBin = vi.mocked(findOpencodeBin);
 
