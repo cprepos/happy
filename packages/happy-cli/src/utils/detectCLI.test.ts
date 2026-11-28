@@ -4,7 +4,6 @@ import os from 'os';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { findAgyBin } from '@/agy/constants';
-import { findOpencodeBin } from '@/opencode/constants';
 import { detectCLIAvailability } from './detectCLI';
 
 vi.mock('child_process', () => ({ execSync: vi.fn() }));
@@ -16,12 +15,10 @@ vi.mock('os', () => ({
   },
 }));
 vi.mock('@/agy/constants', () => ({ findAgyBin: vi.fn() }));
-vi.mock('@/opencode/constants', () => ({ findOpencodeBin: vi.fn() }));
 
 const mockedExecSync = vi.mocked(execSync);
 const mockedExistsSync = vi.mocked(existsSync);
 const mockedFindAgyBin = vi.mocked(findAgyBin);
-const mockedFindOpencodeBin = vi.mocked(findOpencodeBin);
 const mockedPlatform = vi.mocked(os.platform);
 
 describe('CLI availability detection', () => {
@@ -34,8 +31,6 @@ describe('CLI availability detection', () => {
     mockedExistsSync.mockReturnValue(false);
     mockedFindAgyBin.mockReset();
     mockedFindAgyBin.mockReturnValue(undefined);
-    mockedFindOpencodeBin.mockReset();
-    mockedFindOpencodeBin.mockReturnValue(undefined);
     mockedPlatform.mockReturnValue('darwin');
   });
 
@@ -45,13 +40,5 @@ describe('CLI availability detection', () => {
     mockedFindAgyBin.mockReturnValue('/home/person/.local/bin/agy');
 
     expect(detectCLIAvailability().agy).toBe(true);
-  });
-
-  it('reports OpenCode when its resolver finds the installer location off PATH', () => {
-    expect(detectCLIAvailability().opencode).toBe(false);
-
-    mockedFindOpencodeBin.mockReturnValue('/home/person/.opencode/bin/opencode');
-
-    expect(detectCLIAvailability().opencode).toBe(true);
   });
 });
