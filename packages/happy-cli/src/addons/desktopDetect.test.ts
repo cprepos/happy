@@ -1,6 +1,6 @@
 /**
  * Claude desktop detection: installed_plugins.json parsing, read from a
- * throwaway CLAUDE_CONFIG_DIR on disk. Kept apart from detectCLI.test.ts,
+ * throwaway CLAUDE_CONFIG_DIR on disk. Kept apart from utils/detectCLI.test.ts,
  * which mocks fs and child_process.
  */
 
@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HAPPY_DESKTOP_PLUGIN_ID, isClaudePluginInstalled } from './detectCLI';
+import { HAPPY_DESKTOP_PLUGIN_ID, isClaudePluginInstalled } from './desktopDetect';
 
 describe('isClaudePluginInstalled', () => {
     let configDir: string;
