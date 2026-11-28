@@ -7,23 +7,22 @@ import HappyWire
 public enum AgentDefaults {
     public enum Agent: String, CaseIterable, Sendable {
         case claude
-        case claudeDesktop = "claude-desktop"
         case codex
         case gemini
         case openclaw
         case agy
-        case opencode
+        case claudeDesktop = "claude-desktop" // addons
+        case opencode // addons
 
         /// utils/harnessCatalog.ts `HARNESS_NAMES`.
         public var name: String {
             switch self {
             case .claude: "Claude Code"
-            case .claudeDesktop: ClaudeDesktopHarness.name
             case .codex: "Codex"
             case .gemini: "Gemini"
             case .openclaw: "OpenClaw"
             case .agy: "Antigravity"
-            case .opencode: OpencodeHarness.name
+            case .claudeDesktop, .opencode: addonsName // addons
             }
         }
 
@@ -32,9 +31,8 @@ public enum AgentDefaults {
             self == .gemini || self == .openclaw
         }
 
-        /// Claude Desktop has nothing to configure: the desktop app owns it.
         public static var configurable: [Agent] {
-            allCases.filter { !$0.isRetired && $0 != .claudeDesktop }
+            allCases.filter { !$0.isRetired && !$0.isAddonsUnconfigurable } // addons
         }
     }
 
@@ -84,14 +82,11 @@ public enum AgentDefaults {
     static func codeDefaults(_ agent: Agent) -> Config {
         switch agent {
         case .claude: Config(permissionMode: "auto", modelMode: "claude-opus-5-5", effortLevel: "medium")
-        // `default` sends no model, so Codex runs its own default for the
-        // account. A named model fails on every account that does not offer it.
-        case .codex: Config(permissionMode: "auto", modelMode: "default", effortLevel: "medium")
+        case .codex: Config(permissionMode: "auto", modelMode: "gpt-6.1-sol", effortLevel: "medium")
         case .gemini: Config(permissionMode: "default", modelMode: "gemini-2.5-pro", effortLevel: nil)
         case .openclaw: Config(permissionMode: "default", modelMode: "default", effortLevel: nil)
         case .agy: Config(permissionMode: "default", modelMode: "Gemini 4 Hydrogen", effortLevel: "medium")
-        case .opencode: OpencodeHarness.defaults
-        case .claudeDesktop: ClaudeDesktopHarness.defaults
+        case .claudeDesktop, .opencode: addonsCodeDefaults(agent) // addons
         }
     }
 
@@ -99,6 +94,7 @@ public enum AgentDefaults {
     /// `default` instead of `auto`, and an unknown one keeps the old Opus / Agy Flash.
     public static func codeDefaults(_ agent: Agent, cliVersion: String?) -> Config {
         var config = codeDefaults(agent)
+        addonsAdjustCodeDefaults(&config, agent) // addons
         if config.permissionMode == "auto", let cliVersion {
             if !SemanticVersion.isWellFormed(cliVersion) || SemanticVersion.compare(cliVersion, cliVersionWithAuto) < 0 {
                 config.permissionMode = "default"
@@ -149,8 +145,9 @@ public enum AgentDefaults {
     /// row that stands for them now.
     public static func override(_ overrides: [String: JSONValue], _ agent: Agent, _ field: Field) -> String? {
         guard let value = overrides[agent.rawValue]?[field.rawValue]?.stringValue else { return nil }
+        if field == .permissionMode, let mode = addonsOverridePermissionMode(agent, value) { return mode } // addons
         switch field {
-        case .permissionMode: return agent == .opencode ? OpencodeModes.normalize(value) : retirePermissionMode(value)
+        case .permissionMode: return retirePermissionMode(value)
         case .modelMode: return agent == .claude ? retiredClaudeModelModes[value] ?? value : value
         case .effortLevel: return value
         }
@@ -198,12 +195,7 @@ public enum AgentDefaults {
                 Option("acceptEdits", "Edits", "edits, no asking"),
                 Option("plan", "Plan", "plan first"),
                 Option("bypassPermissions", "Yolo", "never asks"),
-                // "Manual", as Claude's own UI calls it. It read "Default"
-                // before, which made it unfindable -- someone after the mode
-                // that asks about every tool call does not read "Default" as
-                // that mode. The other agents keep it, where it really is
-                // their own launch preset (agy especially).
-                Option("default", "Manual", "harness setting"),
+                Option("default", addonsClaudeManualName, "harness setting"), // addons
             ]
         case .codex:
             [
@@ -228,10 +220,7 @@ public enum AgentDefaults {
                 Option("default", "Default", "agy sandbox"),
                 Option("bypassPermissions", "Yolo", "never asks"),
             ]
-        case .opencode:
-            OpencodeModes.hardcodedOptions()
-        case .claudeDesktop:
-            []
+        case .claudeDesktop, .opencode: addonsPermissionModes(agent) // addons
         }
     }
 
@@ -249,9 +238,7 @@ public enum AgentDefaults {
             ]
         case .codex:
             [
-                // Default first: Happy sends no model and Codex picks the
-                // account's own (modelModeOptions.ts getCodexModelModes).
-                Option("default", "Default model"),
+                addonsCodexDefaultModel, // addons
                 Option("gpt-6.2-astra", "GPT-6.2 Astra", "most capable"),
                 Option("gpt-6.2-sol", "GPT-6.2 Sol"),
                 Option("gpt-6-astra", "GPT-6 Astra"),
@@ -272,10 +259,8 @@ public enum AgentDefaults {
                 Option("gemini-2.5-flash", "Gemini 2.5 Flash", "fast & efficient"),
                 Option("gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite", "fastest"),
             ]
-        case .openclaw, .opencode:
+        case .openclaw:
             [Option("default", "Default model")]
-        case .claudeDesktop:
-            []
         case .agy:
             [
                 Option("Gemini 4 Neon", "Gemini 4 Neon"),
@@ -290,12 +275,12 @@ public enum AgentDefaults {
                 Option("Claude Sonnet 5.5", "Claude Sonnet 5.5"),
                 Option("GPT-OSS 120B (Medium)", "GPT-OSS 120B (Medium)"),
             ]
+        case .claudeDesktop, .opencode: addonsHardcodedModels(agent) // addons
         }
     }
 
     /// The model rows Settings › Agents lists: the catalog plus a saved model
-    /// that left it (`includeConfiguredModel`). A lone `default` row is
-    /// dropped (no choice to make); beside real models (Codex) it stays.
+    /// that left it (`includeConfiguredModel`), without the `default` row.
     public static func modelModes(_ agent: Agent, configured: String?) -> [Option] {
         var models = hardcodedModels(agent)
         let key = agent == .claude ? configured.map { retiredClaudeModelModes[$0] ?? $0 } : configured
@@ -304,7 +289,7 @@ public enum AgentDefaults {
             let name = agent == .claude && key == "claude-sonnet-5" ? "Sonnet 5" : key
             models.append(Option(key, name, agent == .codex ? "custom model" : "saved model"))
         }
-        return models.count > 1 ? models : models.filter { $0.key != "default" }
+        return addonsDroppingLoneDefault(models) // addons
     }
 
     /// Effort levels per model: one scale for Claude, Codex per model.
@@ -338,8 +323,9 @@ public enum AgentDefaults {
                 "Claude Sonnet 5.5": ["low", "medium", "high"],
             ]
             keys = byModel[model] ?? []
-        case .gemini, .openclaw, .opencode, .claudeDesktop:
+        case .gemini, .openclaw:
             keys = []
+        case .claudeDesktop, .opencode: keys = [] // addons
         }
         return keys.map { Option($0, $0 == "xhigh" ? "xHigh" : $0.prefix(1).uppercased() + $0.dropFirst()) }
     }
