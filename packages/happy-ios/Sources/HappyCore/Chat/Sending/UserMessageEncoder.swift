@@ -64,11 +64,8 @@ public enum UserMessageEncoder {
             let busy = requests || (!questions && session.thinking)
             let queued = try message.source != .newSession && (busy || hasPendingUserMessage())
             meta["queuedWhileBusy"] = .bool(queued)
-        } else if ClaudeDesktopHarness.isSession(metadata) {
-            // The desktop's Claude takes a message only between turns: one
-            // sent mid-turn waits for the Stop hook, and says so.
-            meta["queuedWhileBusy"] = .bool(message.source != .newSession && session.thinking)
         }
+        addonsMarkQueuedWhileBusy(&meta, metadata: metadata, message: message, session: session) // addons
         meta["appendSystemPrompt"] = .string(systemPrompt)
         meta.merge(try modeMeta(metadata: metadata, composer: composer, settings: settings)) { _, value in value }
         if let display = message.displayText, !display.isEmpty {
@@ -145,19 +142,18 @@ public enum UserMessageEncoder {
             return result
         }
         let flavor = m["flavor"]?.stringValue ?? "claude"
-        // A flavor this app doesn't know reads no one's saved defaults.
-        let agent = AgentDefaults.Agent(sessionFlavor: flavor)
-        let overrides = settings?["agentDefaultOverrides"]?.objectValue ?? [:]
+        let agent = AgentDefaults.Agent(rawValue: flavor) ?? .claude
+        let overrides = addonsKnowsFlavor(flavor) ? settings?["agentDefaultOverrides"]?.objectValue ?? [:] : [:] // addons
         let version = m["version"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         let concrete = flavor == "codex" || flavor == "agy"
         var permission = c["permissionMode"]?.stringValue
-            ?? agent.flatMap { AgentDefaults.override(overrides, $0, .permissionMode) }
+            ?? AgentDefaults.override(overrides, agent, .permissionMode)
         var model = c["modelMode"]?.stringValue
-            ?? agent.flatMap { AgentDefaults.override(overrides, $0, .modelMode) }
+            ?? AgentDefaults.override(overrides, agent, .modelMode)
         var picked = true
         var effort = c["effortLevel"]?.stringValue
-            ?? agent.flatMap { AgentDefaults.override(overrides, $0, .effortLevel) }
-        if concrete, let agent {
+            ?? AgentDefaults.override(overrides, agent, .effortLevel)
+        if concrete {
             let defaults = AgentDefaults.resolve(overrides, agent, cliVersion: version)
             permission = permission ?? defaults.permissionMode
             model = model ?? defaults.modelMode
