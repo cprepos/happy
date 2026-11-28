@@ -104,28 +104,29 @@ final class LiveBrowserWorkspaceTests: XCTestCase {
     }
 
     func testLinksAndTheLiveViewShareTheRoute() async throws {
-        let settings = LocalSettings(storage: InMemoryKeyValueStore())
-        let computers = [LegacyLinkComputer(id: "air", name: "Prep Air"), LegacyLinkComputer(id: "pro", name: "Prep Pro")]
+        let airID = "airairairairairairairair", proID = "proproproproproproproprp"
+        let computers = [LegacyLinkComputer(id: "air", name: "Prep Air", instanceId: airID), LegacyLinkComputer(id: "pro", name: "Prep Pro", instanceId: proID)]
         let client = AgentClient(transport: PrepPro(), token: "t")
         for (path, expected) in [("/Users/cprepos/happy/.dev/worktree/x", "happy"), ("/Users/cprepos/Downloads", "Home")] {
             let record = session("s-\(expected)", path: path)
-            let route = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: computers, settings: settings)
+            let route = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: computers, box: nil)
             guard case .computer(let id, let workspace) = route else { return XCTFail("\(route)") }
             XCTAssertEqual(id, "pro")
             XCTAssertEqual(workspace, LegacyBrowserWorkspace(sessionID: record.id, path: path))
             let found = try await workspace.find(client)
             XCTAssertEqual(found, expected)
         }
-        // Not certain which computer: asked, and the folder still picks the
-        // workspace on the one picked.
-        let unnamed = session("s-ask", path: "/Users/cprepos/happy")
-        var record = unnamed
+        // The session names no host: the box the request names decides, and
+        // the folder still picks the workspace on it. Nothing is asked.
+        var record = session("s-box", path: "/Users/cprepos/happy")
         record.metadata = .object(["path": .string("/Users/cprepos/happy")])
-        guard case .ask(let choices, let workspace) = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: computers, settings: settings) else { return XCTFail() }
-        XCTAssertEqual(choices, computers)
+        let box = LiveBrowserBox(instanceId: proID, host: "prep-pro")
+        guard case .computer(let id, let workspace) = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: computers, box: box) else { return XCTFail() }
+        XCTAssertEqual(id, "pro")
         let found = try await workspace.find(client)
         XCTAssertEqual(found, "happy")
-        guard case .unavailable = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: [], settings: settings) else { return XCTFail() }
+        guard case .unavailable(.noneNamed(nil)) = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: computers, box: nil) else { return XCTFail() }
+        guard case .unavailable(.noComputers) = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: [], box: box) else { return XCTFail() }
     }
 
     // MARK: The chat's live link
@@ -156,5 +157,19 @@ final class LiveBrowserWorkspaceTests: XCTestCase {
         XCTAssertEqual(ChatSnapshotFacts(LegacyChatSnapshot(sessionId: "s", messages: older, isLoaded: true)).liveBrowser?.id, b)
         let newer = [ChatMessage.toolCall(call), text("1", 9, "Watch: http://localhost:6090/live/\(a)")]
         XCTAssertEqual(ChatSnapshotFacts(LegacyChatSnapshot(sessionId: "s", messages: newer, isLoaded: true)).liveBrowser?.id, a)
+    }
+
+    func testTheLiveBrowserCarriesTheBoxTheNewestResultNames() {
+        let a = String(repeating: "a", count: 32)
+        let id = "xu3gmj87p4goav2ubm6sw1m2"
+        let result: JSONValue = .array([.object(["type": .string("text"), "text": .string("Live view of browser session s1: http://localhost:6090/live/\(a)\nBrowser box: instance_id=\(id) host=prep-ml\nThe user's app offers it.")])])
+        let call = ToolCallMessage(id: "t", createdAt: 6, tool: ToolCall(name: "mcp__happy-browser-bridge__browser_observe", state: .completed, input: .object([:]), createdAt: 6, completedAt: 7, result: result))
+        // The agent's own words link it later: still the box the result named.
+        let messages = [ChatMessage.toolCall(call), text("1", 9, "Watch: http://localhost:6090/live/\(a)")]
+        let live = ChatSnapshotFacts(LegacyChatSnapshot(sessionId: "s", messages: messages, isLoaded: true)).liveBrowser
+        XCTAssertEqual(live?.id, a)
+        XCTAssertEqual(live?.box, LiveBrowserBox(instanceId: id, host: "prep-ml"))
+        // Only a link the agent wrote: no box.
+        XCTAssertNil(ChatSnapshotFacts(LegacyChatSnapshot(sessionId: "s", messages: [text("1", 9, "Watch: http://localhost:6090/live/\(a)")], isLoaded: true)).liveBrowser?.box)
     }
 }

@@ -65,10 +65,6 @@ final class LiveBrowserDock: NSObject {
     /// Made to decide its own computer (`route(_:through:)`): no link is
     /// shown before it has.
     private(set) var routesItself = false
-    /// The machine's computer isn't certain: the host asks the person, as
-    /// a link does (`LegacyLinkOpening`), and answers with the computer
-    /// picked, or nil. Unset, such a chat says unavailable.
-    var askComputer: ((_ choices: [LegacyLinkComputer], _ record: SessionRecord, _ picked: @escaping @MainActor (String?) -> Void) -> Void)?
     /// The line came, went or changed its words: the host lays out again
     /// (and measures the composer again).
     var onLayoutChange: (() -> Void)?

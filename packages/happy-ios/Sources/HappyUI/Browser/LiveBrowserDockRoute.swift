@@ -13,9 +13,11 @@ enum LiveBrowserComputer {
     /// is the signed-in Happy account, whose sessions an agent's mirror is
     /// looked for in.
     case client(AgentClient, happy: AccountSession?)
-    /// The paired computer a Happy session's machine is
-    /// (`LegacyBrowserRoute`), among this app's.
-    case machine(AccountSession, context: AppContext)
+    /// The paired computer a Happy session's browser runs on
+    /// (`LegacyBrowserRoute`), among this app's: the one `box` names (the
+    /// chat's newest browser result), else the one named like the
+    /// machine's host. Never one the person is asked for.
+    case machine(AccountSession, context: AppContext, box: LiveBrowserBox?)
 }
 
 extension LiveBrowserDock {
@@ -37,7 +39,7 @@ extension LiveBrowserDock {
             lookUp(keys: [])
             return
         }
-        let routeKey = Self.routeKey(identity)
+        let routeKey = Self.routeKey(identity, through: computer)
         if routeKey == routedFor, routing == nil, routedEmpty || noLinkSince.map({ ContinuousClock.now - $0 >= Self.routeAgainAfterNoLink }) == true {
             // Came up empty: the computer and keys are worked out again.
             routedFor = nil
@@ -50,7 +52,7 @@ extension LiveBrowserDock {
         routedFor = routeKey
         routing?.cancel()
         routing = Task { @MainActor [weak self] in
-            let client = await Self.client(for: identity, through: computer, ask: self?.askComputer)
+            let client = await Self.client(for: identity, through: computer)
             guard let self, !Task.isCancelled, self.routedFor == routeKey else { return }
             // A chat whose computer isn't certain reads nothing: it says
             // unavailable rather than look through another computer.
@@ -97,52 +99,51 @@ extension LiveBrowserDock {
         }
     }
 
-    private static func routeKey(_ identity: LiveBrowserChatIdentity) -> String {
-        switch identity {
+    private static func routeKey(_ identity: LiveBrowserChatIdentity, through computer: LiveBrowserComputer) -> String {
+        let chat = switch identity {
         case .cliSession(let record): "cli|\(record.id)|\(record.metadata?["machineId"]?.stringValue ?? "")"
         case .botSession(let record): "bot|\(record.id)|\(record.metadata?["machineId"]?.stringValue ?? "")"
         case .agent(let id, let happySession): "agent|\(id)|\(happySession ?? "")"
         }
+        // A box named later (the chat's first browser result) routes again.
+        guard case .machine(_, _, let box?) = computer else { return chat }
+        return "\(chat)|\(box.instanceId ?? "")|\(box.host ?? "")"
     }
 
     /// The chat's computer: its own for an agent chat; for a Happy session,
-    /// the paired computer its machine is, or the one the person picks.
-    private static func client(for identity: LiveBrowserChatIdentity, through computer: LiveBrowserComputer, ask: ((_ choices: [LegacyLinkComputer], _ record: SessionRecord, _ picked: @escaping @MainActor (String?) -> Void) -> Void)?) async -> AgentClient? {
+    /// the paired computer its box is. Nil, and nothing asked, when no
+    /// paired computer is.
+    private static func client(for identity: LiveBrowserChatIdentity, through computer: LiveBrowserComputer) async -> AgentClient? {
         switch computer {
         case .client(let client, _):
             return client
-        case .machine(let account, let context):
+        case .machine(let account, let context, let box):
             guard let record = identity.record else { return nil }
             let machineId = LegacyBrowserRoute.machineId(record)
             let store = account.store
             let machine = await Task.detached(priority: .userInitiated) {
                 machineId.flatMap { try? store.machine(id: $0) }
             }.value
+            // An agent's own chat (a bot's mirror) goes through that agent's
+            // connection, whatever the box or the names say.
+            let owner = await UIViewController.legacyLinkOwner(record, context: context)
             let route = LegacyBrowserRoute.resolve(
                 session: record, machine: machine,
-                computers: UIViewController.legacyLinkComputers(context.account), settings: account.localSettings
+                computers: UIViewController.legacyLinkComputers(context.account), box: box, owner: owner
             )
-            let id: String?
             switch route {
-            case .computer(let computer, _): id = computer
-            case .unavailable:
-                // No paired computer: nothing is asked until one is paired
-                // (the chat routes again when the paired computers change).
-                LiveBrowserLog.info("live browser: no paired computer for the chat's machine; not asking")
-                return nil
-            case .ask(let choices, _):
-                guard let ask else { return nil }
-                id = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
-                    ask(choices, record) { done.resume(returning: $0) }
+            case .computer(let id, _):
+                guard let client = Session.session(for: id, context: context)?.client else {
+                    LiveBrowserLog.info("live browser: the chat's computer has no connection yet; not asking")
+                    return nil
                 }
-                if id == nil { LiveBrowserLog.info("live browser: no computer picked for the chat's machine; not asking") }
-            }
-            guard let id else { return nil }
-            guard let client = Session.session(for: id, context: context)?.client else {
-                LiveBrowserLog.info("live browser: the chat's computer has no connection yet; not asking")
+                return client
+            case .unavailable(let why):
+                // No paired computer is the box: nothing is asked until one
+                // is (the chat routes again when the paired computers change).
+                LiveBrowserLog.info("live browser: \(Strings.Browser.unavailable(why)); not asking")
                 return nil
             }
-            return client
         }
     }
 

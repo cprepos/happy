@@ -6,57 +6,52 @@ import UIKit
 extension UIViewController {
     /// A link from a Happy CLI chat, opened through the paired computer
     /// and host workspace `LegacyBrowserRoute` picks for the session, as
-    /// its live view is: the computer kept for the machine, else the only
-    /// one named like it, else the one the person picks now (kept for the machine's later links); on
-    /// it, the workspace the session's folder is in. Without a paired
-    /// computer the browser shows its unavailable state; nothing opens on
-    /// the phone's own network.
-    func openLegacyLink(_ url: URL, session record: SessionRecord?, machine: MachineRecord?, settings: LocalSettings, context: AppContext) {
+    /// its live view is: the computer the chat belongs to (`owner`, an
+    /// agent's own chat, `legacyLinkOwner`), else the computer the request names (`box`, the chat's
+    /// newest browser result), else the one named like the machine's host;
+    /// on it, the workspace the session's folder is in. The person is never
+    /// asked which. Without a paired computer the browser shows its
+    /// unavailable state; with none that is the box, an alert names the box.
+    /// Nothing opens on the phone's own network.
+    func openLegacyLink(_ url: URL, session record: SessionRecord?, machine: MachineRecord?, box: LiveBrowserBox?, owner: String?, context: AppContext) {
         guard BrowserPolicy.route(url) != .system else { UIApplication.shared.open(url); return }
         let computers = Self.legacyLinkComputers(context.account)
-        func browser(_ id: String, _ workspace: LegacyBrowserWorkspace) -> BrowserViewController {
+        switch LegacyBrowserRoute.resolve(session: record, machine: machine, computers: computers, box: box, owner: owner) {
+        case .computer(let id, let workspace):
             let session = Session.session(for: id, context: context)
             let client = session?.client
-            return BrowserViewController(url: url, session: session, workspace: client.map { client in { try await workspace.find(client) } })
-        }
-        switch LegacyBrowserRoute.resolve(session: record, machine: machine, computers: computers, settings: settings) {
-        case .computer(let id, let workspace):
-            presentBrowser(browser(id, workspace))
-        case .unavailable:
+            presentBrowser(BrowserViewController(url: url, session: session, workspace: client.map { client in { try await workspace.find(client) } }))
+        case .unavailable(.noComputers):
             // No paired computer: the browser says so, and asks nothing.
-            LiveBrowserLog.info("link: no paired computer for the chat's machine; showing unavailable")
+            LiveBrowserLog.info("link: no paired computer; showing unavailable")
             presentBrowser(BrowserViewController(url: url, session: nil))
-        case .ask(let choices, let workspace):
-            askLegacyComputer(choices, session: record, machine: machine, settings: settings) { [weak self] id in
-                if let id { self?.presentBrowser(browser(id, workspace)) }
-            }
+        case .unavailable(let why):
+            LiveBrowserLog.info("link: no paired computer is the chat's box; not opening")
+            let alert = UIAlertController(title: Strings.Browser.noBoxTitle, message: Strings.Browser.unavailable(why), preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: Strings.Common.ok, style: .default))
+            alert.view.accessibilityIdentifier = "relay-link-unavailable"
+            present(alert, animated: true)
         }
     }
 
-    /// Asks which paired computer a Happy session's machine is, keeping the
-    /// answer for the machine (`LegacyLinkRoute.remember`): its links and
-    /// its live browser ask the same. `picked` gets the computer, or nil
-    /// for Cancel.
-    func askLegacyComputer(_ choices: [LegacyLinkComputer], session record: SessionRecord?, machine: MachineRecord?, settings: LocalSettings, picked: @escaping @MainActor (String?) -> Void) {
-        let machineId = record.flatMap(LegacyBrowserRoute.machineId)
-        let machineName = record.flatMap { LegacyLinkRoute.machineName(session: $0, machine: machine) }
-        let alert = UIAlertController(title: Strings.Browser.relayPickerTitle(machineName), message: machineId == nil ? nil : Strings.Browser.relayPickerMessage, preferredStyle: .alert)
-        for computer in choices {
-            alert.addAction(UIAlertAction(title: computer.name, style: .default) { _ in
-                if let machineId { LegacyLinkRoute.remember(computer.id, for: machineId, settings: settings) }
-                picked(computer.id)
-            })
+    /// The paired computer `record` belongs to outright: for a Happy Agent
+    /// bot's mirrored session, the one connection that has the bot
+    /// (`LegacyBrowserOwner`). Nil for any other session.
+    static func legacyLinkOwner(_ record: SessionRecord?, context: AppContext) async -> String? {
+        guard let record, let bot = LiveBrowserChatIdentity.session(record).botID else { return nil }
+        let clients = legacyLinkComputers(context.account).compactMap { computer in
+            Session.session(for: computer.id, context: context).map { (id: computer.id, client: $0.client) }
         }
-        alert.addAction(UIAlertAction(title: Strings.Common.cancel, style: .cancel) { _ in picked(nil) })
-        alert.view.accessibilityIdentifier = "relay-link-picker"
-        present(alert, animated: true)
+        let owner = await LegacyBrowserOwner.find(bot: bot, among: clients)
+        if owner == nil { LiveBrowserLog.info("link: no one paired computer has the chat's bot; routing by its box") }
+        return owner
     }
 
     /// The paired computers a Happy CLI chat's links can go through: every
     /// agent connection still paired and shown.
     static func legacyLinkComputers(_ account: AccountController) -> [LegacyLinkComputer] {
         guard account.showsAgentConnections else { return [] }
-        return account.agentConnections.accounts.filter { !$0.revoked }.map { LegacyLinkComputer(id: $0.id, name: $0.name) }
+        return account.agentConnections.accounts.filter { !$0.revoked }.map { LegacyLinkComputer(id: $0.id, name: $0.name, instanceId: $0.instanceId) }
     }
 }
 #endif

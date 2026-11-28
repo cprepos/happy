@@ -25,6 +25,10 @@ public struct LiveBrowserLink: Equatable, Sendable {
     public var origin: String
     /// The live page, `/live/<id>`.
     public var url: URL
+    /// The computer the browser runs on, as the bridge names it beside the
+    /// link (`LiveBrowserBox`): nil for a link the agent wrote itself or
+    /// from a bridge before the box. Not part of the link's identity (`==`).
+    public var box: LiveBrowserBox?
 
     public init?(id: String, origin: String = LiveBrowserLink.localOrigin) {
         guard Self.validID(id), Self.origins.contains(origin), let url = URL(string: "\(origin)/live/\(id)") else { return nil }
@@ -42,7 +46,16 @@ public struct LiveBrowserLink: Equatable, Sendable {
     }
 
     /// The same browser at another bridge origin.
-    public func at(origin: String) -> LiveBrowserLink? { LiveBrowserLink(id: id, origin: origin) }
+    public func at(origin: String) -> LiveBrowserLink? {
+        var link = LiveBrowserLink(id: id, origin: origin)
+        link?.box = box
+        return link
+    }
+
+    /// The same browser at the same bridge: the box it names is no part of it.
+    public static func == (lhs: LiveBrowserLink, rhs: LiveBrowserLink) -> Bool {
+        lhs.id == rhs.id && lhs.origin == rhs.origin && lhs.url == rhs.url
+    }
 
     /// Whether `text` may hold a live link: a quick check before `split`.
     public static func mayContainLink(_ text: String) -> Bool {
@@ -117,6 +130,7 @@ public struct LiveBrowserLink: Equatable, Sendable {
             }
         }
         visit(result)
+        found?.box = LiveBrowserBox.latest(inResult: result)
         return found
     }
 

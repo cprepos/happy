@@ -2,32 +2,28 @@ import Foundation
 import HappyStore
 
 /// Where a Happy CLI chat's browser goes: its links, its live view and
-/// Take control, all one way. The paired computer is `LegacyLinkRoute`'s
-/// pick for the session's machine; on that computer, the host workspace is
-/// the one the folder the chat runs in is in (`BrowserHostWorkspaces.pick(path:)`).
+/// Take control, all one way. The paired computer is the box the request
+/// names (`LegacyLinkRoute`); on that computer, the host workspace is the
+/// one the folder the chat runs in is in (`BrowserHostWorkspaces.pick(path:)`).
 public enum LegacyBrowserRoute: Sendable {
     /// Through this agent connection, in the workspace `workspace` finds.
     case computer(String, workspace: LegacyBrowserWorkspace)
-    /// Ask which of these computers; the answer is kept for the machine
-    /// (`LegacyLinkRoute.remember`), and `workspace` then finds the
-    /// workspace on the one picked.
-    case ask([LegacyLinkComputer], workspace: LegacyBrowserWorkspace)
-    /// No paired computer: the browser's unavailable state.
-    case unavailable
+    /// No paired computer is the box: the browser's unavailable state.
+    case unavailable(LegacyLinkRoute.Unavailable)
 
     /// The route for `session` on `machine` (nil when the store has none),
-    /// among `computers`.
-    /// A session not yet read names no machine or folder: the person is
-    /// asked, and the first host workspace is used.
-    public static func resolve(session: SessionRecord?, machine: MachineRecord?, computers: [LegacyLinkComputer], settings: LocalSettings) -> LegacyBrowserRoute {
+    /// among `computers`, to the box the request names (`box`, nil when it
+    /// names none), or to `owner`, the computer the chat belongs to
+    /// (`LegacyBrowserOwner`), first. A session not yet read names no
+    /// folder: the first host workspace is used.
+    public static func resolve(session: SessionRecord?, machine: MachineRecord?, computers: [LegacyLinkComputer], box: LiveBrowserBox?, owner: String? = nil) -> LegacyBrowserRoute {
         let workspace = session.map(LegacyBrowserWorkspace.init(session:)) ?? LegacyBrowserWorkspace(sessionID: "", path: nil)
         switch LegacyLinkRoute.resolve(
-            machineId: session.flatMap(machineId), machineName: session.flatMap { LegacyLinkRoute.machineName(session: $0, machine: machine) },
-            computers: computers, settings: settings
+            owner: owner, box: box, host: LegacyLinkRoute.host(session: session, machine: machine),
+            displayName: LegacyLinkRoute.displayName(machine: machine), computers: computers
         ) {
         case .computer(let id): return .computer(id, workspace: workspace)
-        case .ask(let choices): return .ask(choices, workspace: workspace)
-        case .unavailable: return .unavailable
+        case .unavailable(let why): return .unavailable(why)
         }
     }
 

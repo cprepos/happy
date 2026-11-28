@@ -9,17 +9,25 @@ extension ChatSnapshotFacts {
     /// loaded (oldest first): the newest live browser the agent linked
     /// (`LiveBrowserLink.latest`), from a browser tool's result or the
     /// agent's words, and the newest navigate (`LiveBrowserNavigate`), a
-    /// new one bringing the red line up. A later message wins a tie.
+    /// new one bringing the red line up. A later message wins a tie. The
+    /// link carries the computer the newest browser tool result names
+    /// (`LiveBrowserBox`), so it opens through that computer.
     static func liveBrowserFacts(in messages: [ChatMessage]) -> (LiveBrowserLink?, LiveBrowserNavigate?) {
         var live: LiveBrowserLink?
         var newestLive = Int64.min
         var navigate: LiveBrowserNavigate?
         var newestNavigate = Int64.min
+        var box: LiveBrowserBox?
+        var newestBox = Int64.min
         for message in messages {
             switch message {
             case .toolCall(let call):
                 // The bridge puts a session's live link in every browser tool's result.
                 let at = call.tool.completedAt ?? call.tool.createdAt
+                if at >= newestBox, let named = LiveBrowserBox.latest(inResult: call.tool.result) {
+                    newestBox = at
+                    box = named
+                }
                 if at >= newestLive, let link = LiveBrowserLink.latest(inResult: call.tool.result) {
                     newestLive = at
                     live = link
@@ -37,6 +45,7 @@ extension ChatSnapshotFacts {
                 break
             }
         }
+        if live != nil, let box { live?.box = box }
         return (live, navigate)
     }
 }

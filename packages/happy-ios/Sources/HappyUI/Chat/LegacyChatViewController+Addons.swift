@@ -50,11 +50,6 @@ extension LegacyChatViewController {
             self?.measureLiveBrowserLine()
             self?.view.setNeedsLayout()
         }
-        // A machine whose computer isn't certain: asked as its links ask.
-        dock.askComputer = { [weak self] choices, record, picked in
-            guard let self else { return picked(nil) }
-            self.askLegacyComputer(choices, session: record, machine: nil, settings: self.account.localSettings, picked: picked)
-        }
         // The full screen's wait bar shows the chat where it is answered.
         dock.onShowWait = { [weak self] in self?.scrollToNewest() }
         let made = LegacyChatLiveBrowser(dock: dock)
@@ -122,7 +117,8 @@ extension LegacyChatViewController {
     func updateLiveBrowser(_ facts: ChatSnapshotFacts) {
         let state = liveBrowser
         let link = facts.liveBrowser
-        let linkChanged = link != state.transcriptLink
+        // The box the link names counts too: it decides the computer.
+        let linkChanged = link != state.transcriptLink || link?.box != state.transcriptLink?.box
         let navigateChanged = facts.isLoaded && (!state.navigateLoaded || facts.liveNavigate != state.navigate)
         guard linkChanged || navigateChanged else { return }
         state.transcriptLink = link
@@ -138,31 +134,36 @@ extension LegacyChatViewController {
 
     /// Names the chat to its live browser once its record is read: a bot's
     /// mirror goes by its bot's workspace, a CLI session by its folder's,
-    /// both through the paired computer its machine is. Also called when a
+    /// both through the paired computer the chat's newest browser result
+    /// names (`LiveBrowserBox`), else the one named like its machine's
+    /// host. Also called when a
     /// record is read after the screen appeared, or one now names another
     /// machine: the live browser is routed then, not left waiting for the
     /// transcript's next link.
     func routeLiveBrowser() {
         guard !isComposing, let record = session.record else { return }
-        liveDock.route(.session(record), through: .machine(account, context: context))
+        liveDock.route(.session(record), through: .machine(account, context: context, box: liveBrowser.transcriptLink?.box))
     }
 
     // MARK: Links
 
-    /// A link in the transcript, through the paired computer this session's
-    /// machine is, by name or by the person's pick (`LegacyLinkRoute`). The
+    /// A link in the transcript, through the paired computer the chat's
+    /// newest browser result names, else the one named like its machine's
+    /// host (`LegacyLinkRoute`); never one the person is asked for. The
     /// machine is read off the main thread; one the store doesn't have
     /// leaves the session's own recorded host to name it.
     func openChatLink(_ url: URL) {
         let record = session.record
         let machineId = record.flatMap(LegacyBrowserRoute.machineId)
         let store = account.store
+        let box = liveBrowser.transcriptLink?.box
         Task { @MainActor [weak self] in
             let machine = await Task.detached(priority: .userInitiated) {
                 machineId.flatMap { try? store.machine(id: $0) }
             }.value
             guard let self else { return }
-            openLegacyLink(url, session: record, machine: machine, settings: account.localSettings, context: context)
+            let owner = await Self.legacyLinkOwner(record, context: context)
+            openLegacyLink(url, session: record, machine: machine, box: box, owner: owner, context: context)
         }
     }
 }

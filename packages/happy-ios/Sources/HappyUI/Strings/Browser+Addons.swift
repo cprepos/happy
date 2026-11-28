@@ -1,25 +1,25 @@
 import Foundation
 import HappyCore
 
-// Ours: the browser's strings for picking which computer a Happy CLI
-// chat's links open through, and the chat's live browser. Kept out of
-// Browser.swift so upstream merges do not conflict there.
+// Ours: the browser's strings for a Happy CLI chat's link that no paired
+// computer can open (no paired computer is the box the request names), and
+// the chat's live browser. Kept out of Browser.swift so upstream merges do
+// not conflict there.
 
 extension Strings.Browser {
-    /// The question which paired computer a Happy CLI chat's links open
-    /// through (`LegacyLinkRoute`), naming the chat's machine when it has
-    /// a name.
-    static func relayPickerTitle(_ machine: String?) -> String {
-        guard let machine else { return localized("native.browser.relayPickerTitleUnnamed", "Open links from this computer through") }
-        return localized("native.browser.relayPickerTitle", ["machine": .text(machine)], "Open links from \(machine) through")
+    /// The alert's title when a chat's link can't open (`LegacyLinkRoute`).
+    static var noBoxTitle: String { localized("native.browser.cantOpenLink", "Can’t Open Link") }
+    /// Why: the box the link's browser runs on, named when it is.
+    static func unavailable(_ why: LegacyLinkRoute.Unavailable) -> String {
+        switch why {
+        case .noComputers, .noneNamed(nil):
+            localized("native.browser.noComputerForChat", "No paired computer runs this chat’s browser.")
+        case .noneNamed(let machine?):
+            localized("native.browser.noComputerNamed", ["machine": .text(machine)], "No paired computer named \(machine)")
+        case .severalNamed(let machine):
+            localized("native.browser.severalComputersNamed", ["machine": .text(machine)], "More than one paired computer is named \(machine)")
+        }
     }
-    static var relayPickerMessage: String { localized("native.browser.relayPickerMessage", "Your choice is kept for this computer’s chats.") }
-    /// The Machine screen's row for the computer picked.
-    static func linksOpenThrough(_ name: String) -> String {
-        localized("native.browser.linksOpenThrough", ["name": .text(name)], "Links open through \(name)")
-    }
-    /// Forgets the pick, so the next link asks again.
-    static var askNextTime: String { localized("native.browser.askNextTime", "Ask Next Time") }
 }
 
 extension Strings {
