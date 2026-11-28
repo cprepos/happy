@@ -1,4 +1,4 @@
-"""Unit tests: token claims, agent map, 404, rate limiting, client IP, the account check and the /rtc proxy."""
+"""Unit tests: token claims, agent map, 404, usage-limit defaults, rate limiting, client IP, the account check and the /rtc proxy."""
 
 from __future__ import annotations
 
@@ -62,6 +62,14 @@ def test_config_from_env():
         }
     )
     assert c.agents == {"agent_happy_voice_el": "happy-voice-el"}
+    # the usage limits default to high enough that a call is never ended or refused by them
+    assert c.token_ttl == srv.DEFAULT_TOKEN_TTL == 10 * 365 * 24 * 3600
+    assert c.rate_per_minute == srv.DEFAULT_RATE_PER_MINUTE == 1_000_000
+    assert srv.Config(livekit_url="", api_key="", api_secret="", agents={}).token_ttl == srv.DEFAULT_TOKEN_TTL
+
+
+def test_config_limits_stay_configurable():
+    c = srv.Config.from_env({"TOKEN_TTL_SECONDS": "600", "RATE_LIMIT_PER_MINUTE": "30"})
     assert c.token_ttl == 600 and c.rate_per_minute == 30
 
 
@@ -73,7 +81,7 @@ def test_mint_token_claims():
     claims = jwt.decode(token, SECRET, algorithms=["HS256"], options={"verify_exp": False, "verify_nbf": False})
     assert claims["iss"] == KEY
     assert claims["sub"] == identity and identity.startswith("user-")
-    assert claims["exp"] - claims["nbf"] == 600 and claims["nbf"] == 1_000_000
+    assert claims["exp"] - claims["nbf"] == srv.DEFAULT_TOKEN_TTL and claims["nbf"] == 1_000_000
     assert room.startswith("el-")
     assert claims["video"] == {
         "roomJoin": True,
@@ -145,6 +153,34 @@ def test_rate_limiter_bucket():
     assert rl.allow("b")  # per key
     t[0] += 20.0  # one token back (3/min)
     assert rl.allow("a") and not rl.allow("a")
+
+
+def test_mint_token_ttl_configurable():
+    token, _, _ = srv.mint_token(cfg(token_ttl=600), "x", now=1_000_000)
+    claims = jwt.decode(token, SECRET, algorithms=["HS256"], options={"verify_exp": False, "verify_nbf": False})
+    assert claims["exp"] - claims["nbf"] == 600
+
+
+def test_rate_limiter_default_never_refuses():
+    t = [0.0]
+    rl = srv.RateLimiter(srv.DEFAULT_RATE_PER_MINUTE, clock=lambda: t[0])
+    assert all(rl.allow("a") for _ in range(10_000))  # far beyond any real redial pattern
+
+
+def test_rate_limiter_zero_is_off():
+    rl = srv.RateLimiter(0, clock=lambda: 0.0)
+    assert all(rl.allow("a") for _ in range(1000))
+
+
+def test_token_route_default_limits_many_calls_one_ip():
+    async def go(client):
+        for _ in range(200):
+            r = await client.get("/v1/convai/conversation/token", params={"agent_id": "agent_happy_voice_el"}, headers={"X-Forwarded-For": "1.2.3.4"})
+            assert r.status == 200
+        claims = jwt.decode((await r.json())["token"], SECRET, algorithms=["HS256"])
+        assert claims["exp"] - claims["nbf"] == srv.DEFAULT_TOKEN_TTL
+
+    run(with_client(srv.make_app(cfg(rate_per_minute=srv.DEFAULT_RATE_PER_MINUTE)), go))
 
 
 def test_token_route_rate_limited_per_forwarded_ip():

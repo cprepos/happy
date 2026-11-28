@@ -23,8 +23,10 @@ Environment:
     LIVEKIT_API_KEY        key the tokens are signed with
     LIVEKIT_API_SECRET
     ELEVENLABS_AGENTS      agent_id:livekit_agent_name[,agent_id:name...]
-    TOKEN_TTL_SECONDS      default 600
-    RATE_LIMIT_PER_MINUTE  token calls per client IP per minute, default 30 (burst the same)
+    TOKEN_TTL_SECONDS      how long a minted LiveKit token is valid, default 315360000 (ten years,
+                           so no call is ever cut short or refused a reconnect by its token)
+    RATE_LIMIT_PER_MINUTE  token calls per client IP per minute, default 1000000 (burst the same;
+                           0 turns the limiter off)
     TRUSTED_PROXIES        CIDRs whose X-Forwarded-For is believed, default loopback + private
     HAPPY_SERVER_URL       the Happy server the account token is checked against
     REQUIRE_HAPPY_AUTH     1 to refuse token calls without a valid Happy account token, default 0
@@ -65,6 +67,10 @@ HOP_BY_HOP = {
 # The WebSocket handshake is redone on the upstream leg.
 WS_HANDSHAKE = {"sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions", "sec-websocket-accept"}
 
+# Usage limits, set high enough to never end or refuse a call; both stay configurable.
+DEFAULT_TOKEN_TTL = 10 * 365 * 24 * 3600  # seconds
+DEFAULT_RATE_PER_MINUTE = 1_000_000  # token calls per client IP
+
 
 @dataclass
 class Config:
@@ -72,8 +78,8 @@ class Config:
     api_key: str
     api_secret: str
     agents: dict[str, str]
-    token_ttl: int = 600
-    rate_per_minute: int = 30
+    token_ttl: int = DEFAULT_TOKEN_TTL
+    rate_per_minute: int = DEFAULT_RATE_PER_MINUTE
     trusted_proxies: list[ipaddress._BaseNetwork] = field(default_factory=list)
     happy_server_url: str = ""
     require_auth: bool = False
@@ -88,8 +94,8 @@ class Config:
             api_key=env.get("LIVEKIT_API_KEY", ""),
             api_secret=env.get("LIVEKIT_API_SECRET", ""),
             agents=parse_agents(env.get("ELEVENLABS_AGENTS", "")),
-            token_ttl=int(env.get("TOKEN_TTL_SECONDS", "600")),
-            rate_per_minute=int(env.get("RATE_LIMIT_PER_MINUTE", "30")),
+            token_ttl=int(env.get("TOKEN_TTL_SECONDS", str(DEFAULT_TOKEN_TTL))),
+            rate_per_minute=int(env.get("RATE_LIMIT_PER_MINUTE", str(DEFAULT_RATE_PER_MINUTE))),
             trusted_proxies=parse_cidrs(
                 env.get("TRUSTED_PROXIES", "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16")
             ),
