@@ -17,4 +17,13 @@ extension MacWindowController {
         guard agent == ClaudeDesktopHarness.key, !ClaudeDesktopHarness.available(cliAvailability: cliAvailability) else { return nil }
         return "\(ClaudeDesktopHarness.name) is not running with the Happy plugin on that computer."
     }
+
+    /// Conversation > Send (⌘↩) is on while the button's own send could
+    /// run and no sheet is over the window.
+    func addonsCanSend(selected: Bool, busy: Bool) -> Bool {
+        let conversation = root.conversation
+        return selected && !busy && conversation.composer.isEditable && conversation.send.isEnabled
+            && !conversation.composer.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && window?.attachedSheet == nil
+    }
 }
