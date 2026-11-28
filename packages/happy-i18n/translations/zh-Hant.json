@@ -1106,28 +1106,6 @@
     "claude.permissions.yesAskEachTime": "是，但每次變更都詢問我",
     "sessionInfo.harness": "工具",
     "sessionsFilter.groupByMachine": "按裝置分組",
-    "settingsVoice.voice": "聲音",
-    "settingsVoice.voiceDescription": "選擇語音助理的聲音。每個聊天都可以在其資訊頁面中使用自己的聲音。",
-    "settingsVoice.voicePicker.accentUk": "英式",
-    "settingsVoice.voicePicker.accentUs": "美式",
-    "settingsVoice.voicePicker.chatFooter": "只有此聊天使用該聲音，其他聊天保持預設。",
-    "settingsVoice.voicePicker.chatTitle": "此聊天的聲音",
-    "settingsVoice.voicePicker.footer": "聲音適用於英語回覆。變更將在下次開始語音時生效。",
-    "settingsVoice.voicePicker.serverDefault": "伺服器預設",
-    "settingsVoice.voicePicker.serverDefaultSubtitle": "伺服器上設定的聲音",
-    "settingsVoice.voicePicker.title": "聲音",
-    "settingsVoice.voicePicker.toneBright": "明亮",
-    "settingsVoice.voicePicker.toneCalm": "沉穩",
-    "settingsVoice.voicePicker.toneDeep": "低沉",
-    "settingsVoice.voicePicker.toneLively": "活潑",
-    "settingsVoice.voicePicker.toneSoft": "柔和",
-    "settingsVoice.voicePicker.toneWarm": "溫暖",
-    "settingsVoice.voicePicker.useDefault": "使用預設",
-    "settingsVoice.voicePicker.useDefaultSubtitle": {
-      "t": "預設：${name}"
-    },
-    "settingsVoice.voiceSubtitle": "語音回覆使用的聲音",
-    "settingsVoice.voiceTitle": "聲音",
     "tools.requestUserInput.loading": "載入問題中…"
   }
 }

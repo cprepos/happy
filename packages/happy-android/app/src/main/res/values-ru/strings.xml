@@ -1098,26 +1098,5 @@
 
     <string name="sessions_filter_group_by_machine">Группировать по машинам</string>
 
-    <string name="settings_voice_voice">Голос</string>
-    <string name="settings_voice_voice_description">Выберите, как звучит голосовой помощник. Для каждого чата можно выбрать свой голос на экране информации о чате.</string>
-    <string name="settings_voice_voice_picker_accent_uk">Британский</string>
-    <string name="settings_voice_voice_picker_accent_us">Американский</string>
-    <string name="settings_voice_voice_picker_chat_footer">Этот голос используется только в этом чате; остальные чаты используют голос по умолчанию.</string>
-    <string name="settings_voice_voice_picker_chat_title">Голос для этого чата</string>
-    <string name="settings_voice_voice_picker_footer">Голоса используются для ответов на английском. Изменения вступят в силу при следующем запуске голосового режима.</string>
-    <string name="settings_voice_voice_picker_server_default">По умолчанию на сервере</string>
-    <string name="settings_voice_voice_picker_server_default_subtitle">Голос, настроенный на вашем сервере</string>
-    <string name="settings_voice_voice_picker_title">Голоса</string>
-    <string name="settings_voice_voice_picker_tone_bright">Яркий</string>
-    <string name="settings_voice_voice_picker_tone_calm">Спокойный</string>
-    <string name="settings_voice_voice_picker_tone_deep">Низкий</string>
-    <string name="settings_voice_voice_picker_tone_lively">Живой</string>
-    <string name="settings_voice_voice_picker_tone_soft">Мягкий</string>
-    <string name="settings_voice_voice_picker_tone_warm">Тёплый</string>
-    <string name="settings_voice_voice_picker_use_default">По умолчанию</string>
-    <string name="settings_voice_voice_picker_use_default_subtitle">По умолчанию: %1$s</string>
-    <string name="settings_voice_voice_subtitle">Голос для озвучивания ответов</string>
-    <string name="settings_voice_voice_title">Голос</string>
-
     <string name="tools_request_user_input_loading">Загрузка вопроса…</string>
 </resources>

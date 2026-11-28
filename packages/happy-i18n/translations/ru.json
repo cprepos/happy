@@ -1223,28 +1223,6 @@
     "claude.permissions.yesAskEachTime": "Да, но спрашивай о каждом изменении",
     "sessionInfo.harness": "Инструмент",
     "sessionsFilter.groupByMachine": "Группировать по машинам",
-    "settingsVoice.voice": "Голос",
-    "settingsVoice.voiceDescription": "Выберите, как звучит голосовой помощник. Для каждого чата можно выбрать свой голос на экране информации о чате.",
-    "settingsVoice.voicePicker.accentUk": "Британский",
-    "settingsVoice.voicePicker.accentUs": "Американский",
-    "settingsVoice.voicePicker.chatFooter": "Этот голос используется только в этом чате; остальные чаты используют голос по умолчанию.",
-    "settingsVoice.voicePicker.chatTitle": "Голос для этого чата",
-    "settingsVoice.voicePicker.footer": "Голоса используются для ответов на английском. Изменения вступят в силу при следующем запуске голосового режима.",
-    "settingsVoice.voicePicker.serverDefault": "По умолчанию на сервере",
-    "settingsVoice.voicePicker.serverDefaultSubtitle": "Голос, настроенный на вашем сервере",
-    "settingsVoice.voicePicker.title": "Голоса",
-    "settingsVoice.voicePicker.toneBright": "Яркий",
-    "settingsVoice.voicePicker.toneCalm": "Спокойный",
-    "settingsVoice.voicePicker.toneDeep": "Низкий",
-    "settingsVoice.voicePicker.toneLively": "Живой",
-    "settingsVoice.voicePicker.toneSoft": "Мягкий",
-    "settingsVoice.voicePicker.toneWarm": "Тёплый",
-    "settingsVoice.voicePicker.useDefault": "По умолчанию",
-    "settingsVoice.voicePicker.useDefaultSubtitle": {
-      "t": "По умолчанию: ${name}"
-    },
-    "settingsVoice.voiceSubtitle": "Голос для озвучивания ответов",
-    "settingsVoice.voiceTitle": "Голос",
     "tools.requestUserInput.loading": "Загрузка вопроса…"
   }
 }

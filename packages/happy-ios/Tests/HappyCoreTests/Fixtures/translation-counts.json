@@ -1,6 +1,6 @@
 {
-  "vectors": 8610,
-  "keys": 937,
+  "vectors": 8600,
+  "keys": 917,
   "localized": {
     "Strings.swift": {"strings":208,"functions":6},
     "AccountKinds.swift": {"strings":11,"functions":1},

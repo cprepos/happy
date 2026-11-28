@@ -1161,28 +1161,6 @@
     "claude.permissions.yesAskEachTime": "Sí, però pregunta-m’ho per a cada canvi",
     "sessionInfo.harness": "Entorn",
     "sessionsFilter.groupByMachine": "Agrupa per màquina",
-    "settingsVoice.voice": "Veu",
-    "settingsVoice.voiceDescription": "Tria com sona l'assistent de veu. Cada xat pot fer servir la seva pròpia veu des de la pantalla d'informació.",
-    "settingsVoice.voicePicker.accentUk": "Britànica",
-    "settingsVoice.voicePicker.accentUs": "Nord-americana",
-    "settingsVoice.voicePicker.chatFooter": "Només aquest xat fa servir aquesta veu; els altres xats mantenen la predeterminada.",
-    "settingsVoice.voicePicker.chatTitle": "Veu per a aquest xat",
-    "settingsVoice.voicePicker.footer": "Les veus s'apliquen a les respostes en anglès. Els canvis s'apliquen la propera vegada que iniciïs la veu.",
-    "settingsVoice.voicePicker.serverDefault": "Predeterminada del servidor",
-    "settingsVoice.voicePicker.serverDefaultSubtitle": "La veu configurada al teu servidor",
-    "settingsVoice.voicePicker.title": "Veus",
-    "settingsVoice.voicePicker.toneBright": "Brillant",
-    "settingsVoice.voicePicker.toneCalm": "Tranquil·la",
-    "settingsVoice.voicePicker.toneDeep": "Greu",
-    "settingsVoice.voicePicker.toneLively": "Animada",
-    "settingsVoice.voicePicker.toneSoft": "Suau",
-    "settingsVoice.voicePicker.toneWarm": "Càlida",
-    "settingsVoice.voicePicker.useDefault": "Fes servir la predeterminada",
-    "settingsVoice.voicePicker.useDefaultSubtitle": {
-      "t": "Predeterminada: ${name}"
-    },
-    "settingsVoice.voiceSubtitle": "Veu utilitzada per a les respostes parlades",
-    "settingsVoice.voiceTitle": "Veu",
     "tools.requestUserInput.loading": "Carregant pregunta…"
   }
 }

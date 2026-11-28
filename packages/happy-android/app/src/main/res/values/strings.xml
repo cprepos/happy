@@ -1060,26 +1060,5 @@
 
     <string name="sessions_filter_group_by_machine">Group by Host</string>
 
-    <string name="settings_voice_voice">Voice</string>
-    <string name="settings_voice_voice_description">Choose how the voice assistant sounds. Each chat can use its own voice from its info screen.</string>
-    <string name="settings_voice_voice_picker_accent_uk">British</string>
-    <string name="settings_voice_voice_picker_accent_us">American</string>
-    <string name="settings_voice_voice_picker_chat_footer">Only this chat uses this voice; other chats keep the default.</string>
-    <string name="settings_voice_voice_picker_chat_title">Voice for this chat</string>
-    <string name="settings_voice_voice_picker_footer">Voices apply to English replies. Changes take effect the next time you start voice.</string>
-    <string name="settings_voice_voice_picker_server_default">Server default</string>
-    <string name="settings_voice_voice_picker_server_default_subtitle">The voice configured on your server</string>
-    <string name="settings_voice_voice_picker_title">Voices</string>
-    <string name="settings_voice_voice_picker_tone_bright">Bright</string>
-    <string name="settings_voice_voice_picker_tone_calm">Calm</string>
-    <string name="settings_voice_voice_picker_tone_deep">Deep</string>
-    <string name="settings_voice_voice_picker_tone_lively">Lively</string>
-    <string name="settings_voice_voice_picker_tone_soft">Soft</string>
-    <string name="settings_voice_voice_picker_tone_warm">Warm</string>
-    <string name="settings_voice_voice_picker_use_default">Use default</string>
-    <string name="settings_voice_voice_picker_use_default_subtitle">Default: %1$s</string>
-    <string name="settings_voice_voice_subtitle">Voice used for spoken replies</string>
-    <string name="settings_voice_voice_title">Voice</string>
-
     <string name="tools_request_user_input_loading">Loading question…</string>
 </resources>

@@ -1041,26 +1041,5 @@
 
     <string name="sessions_filter_group_by_machine">マシン別にグループ化</string>
 
-    <string name="settings_voice_voice">声</string>
-    <string name="settings_voice_voice_description">音声アシスタントの声を選択します。チャットごとに、チャット情報画面から別の声を選べます。</string>
-    <string name="settings_voice_voice_picker_accent_uk">イギリス英語</string>
-    <string name="settings_voice_voice_picker_accent_us">アメリカ英語</string>
-    <string name="settings_voice_voice_picker_chat_footer">この声はこのチャットでのみ使用されます。他のチャットはデフォルトのままです。</string>
-    <string name="settings_voice_voice_picker_chat_title">このチャットの声</string>
-    <string name="settings_voice_voice_picker_footer">声は英語の応答に適用されます。変更は次に音声を開始したときに反映されます。</string>
-    <string name="settings_voice_voice_picker_server_default">サーバーのデフォルト</string>
-    <string name="settings_voice_voice_picker_server_default_subtitle">サーバーで設定されている声</string>
-    <string name="settings_voice_voice_picker_title">声</string>
-    <string name="settings_voice_voice_picker_tone_bright">明るい</string>
-    <string name="settings_voice_voice_picker_tone_calm">落ち着いた</string>
-    <string name="settings_voice_voice_picker_tone_deep">低い</string>
-    <string name="settings_voice_voice_picker_tone_lively">元気</string>
-    <string name="settings_voice_voice_picker_tone_soft">柔らかい</string>
-    <string name="settings_voice_voice_picker_tone_warm">温かい</string>
-    <string name="settings_voice_voice_picker_use_default">デフォルトを使用</string>
-    <string name="settings_voice_voice_picker_use_default_subtitle">デフォルト: %1$s</string>
-    <string name="settings_voice_voice_subtitle">音声応答に使用する声</string>
-    <string name="settings_voice_voice_title">声</string>
-
     <string name="tools_request_user_input_loading">質問を読み込み中…</string>
 </resources>

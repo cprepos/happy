@@ -1079,26 +1079,5 @@
 
     <string name="sessions_filter_group_by_machine">Raggruppa per macchina</string>
 
-    <string name="settings_voice_voice">Voce</string>
-    <string name="settings_voice_voice_description">Scegli come suona l\'assistente vocale. Ogni chat può usare una propria voce dalla sua schermata informazioni.</string>
-    <string name="settings_voice_voice_picker_accent_uk">Britannica</string>
-    <string name="settings_voice_voice_picker_accent_us">Americana</string>
-    <string name="settings_voice_voice_picker_chat_footer">Solo questa chat usa questa voce; le altre chat mantengono quella predefinita.</string>
-    <string name="settings_voice_voice_picker_chat_title">Voce per questa chat</string>
-    <string name="settings_voice_voice_picker_footer">Le voci si applicano alle risposte in inglese. Le modifiche hanno effetto al prossimo avvio della voce.</string>
-    <string name="settings_voice_voice_picker_server_default">Predefinita del server</string>
-    <string name="settings_voice_voice_picker_server_default_subtitle">La voce configurata sul tuo server</string>
-    <string name="settings_voice_voice_picker_title">Voci</string>
-    <string name="settings_voice_voice_picker_tone_bright">Brillante</string>
-    <string name="settings_voice_voice_picker_tone_calm">Calma</string>
-    <string name="settings_voice_voice_picker_tone_deep">Profonda</string>
-    <string name="settings_voice_voice_picker_tone_lively">Vivace</string>
-    <string name="settings_voice_voice_picker_tone_soft">Morbida</string>
-    <string name="settings_voice_voice_picker_tone_warm">Calda</string>
-    <string name="settings_voice_voice_picker_use_default">Usa predefinita</string>
-    <string name="settings_voice_voice_picker_use_default_subtitle">Predefinita: %1$s</string>
-    <string name="settings_voice_voice_subtitle">Voce usata per le risposte parlate</string>
-    <string name="settings_voice_voice_title">Voce</string>
-
     <string name="tools_request_user_input_loading">Caricamento domanda…</string>
 </resources>

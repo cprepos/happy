@@ -1156,28 +1156,6 @@
     "claude.permissions.yesAskEachTime": "Yes, but ask me about every change",
     "sessionInfo.harness": "Harness",
     "sessionsFilter.groupByMachine": "Group by Host",
-    "settingsVoice.voice": "Voice",
-    "settingsVoice.voiceDescription": "Choose how the voice assistant sounds. Each chat can use its own voice from its info screen.",
-    "settingsVoice.voicePicker.accentUk": "British",
-    "settingsVoice.voicePicker.accentUs": "American",
-    "settingsVoice.voicePicker.chatFooter": "Only this chat uses this voice; other chats keep the default.",
-    "settingsVoice.voicePicker.chatTitle": "Voice for this chat",
-    "settingsVoice.voicePicker.footer": "Voices apply to English replies. Changes take effect the next time you start voice.",
-    "settingsVoice.voicePicker.serverDefault": "Server default",
-    "settingsVoice.voicePicker.serverDefaultSubtitle": "The voice configured on your server",
-    "settingsVoice.voicePicker.title": "Voices",
-    "settingsVoice.voicePicker.toneBright": "Bright",
-    "settingsVoice.voicePicker.toneCalm": "Calm",
-    "settingsVoice.voicePicker.toneDeep": "Deep",
-    "settingsVoice.voicePicker.toneLively": "Lively",
-    "settingsVoice.voicePicker.toneSoft": "Soft",
-    "settingsVoice.voicePicker.toneWarm": "Warm",
-    "settingsVoice.voicePicker.useDefault": "Use default",
-    "settingsVoice.voicePicker.useDefaultSubtitle": {
-      "t": "Default: ${name}"
-    },
-    "settingsVoice.voiceSubtitle": "Voice used for spoken replies",
-    "settingsVoice.voiceTitle": "Voice",
     "tools.requestUserInput.loading": "Loading question…"
   }
 }
