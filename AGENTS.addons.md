@@ -79,6 +79,11 @@ the branch if it is anything other than `fork/main`.
 
 Do not force push for this workflow.
 
+## Keeping Our Changes In Addons
+
+Before merging upstream or adding any change of ours to an upstream file,
+read `.agents/skills/happy-upstream-management/SKILL.md`.
+
 ## Upstream Merges: Generated Translation Files
 
 The translation outputs listed in `.gitattributes` use the `regenerated`
