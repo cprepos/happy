@@ -29,6 +29,13 @@
 //                              (one per chat), saved with it; turning it on also approves the
 //                              approval pending right then. /state carries auto_approve (default
 //                              false) and auto_approved: [{id, summary, at}], the last 5, newest first
+//   POST /live/<id>/taint      the phone typed (or pasted) a secret from the user's own password
+//                              manager into this link's browser: its current session is marked
+//                              tainted for good (a new session is not). No body is read: the value
+//                              never reaches the bridge. The MCP server then refuses read-back
+//                              tools on that session with lib/secrets.mjs's refusal(), as after a
+//                              filler fill. -> {ok, ...state}; 409 no_session without a session.
+//                              Every state answer then carries device_secret_tainted: true (absent: not)
 //   POST /live/<id>/end        the user ends the browser: the session closes, the link is done
 //                              (reason user_ended) and waiters wake. With pods, the login is kept
 //                              and the next browser starts on a new page
@@ -111,7 +118,7 @@ import { connect as netConnect } from 'node:net';
 import { renderPage, renderGone } from './page.mjs';
 import { APPROVAL_ID, approvalSummary, refusesForNoReason, REASON_REFUSED, REASON_MAX_INPUT, CODE_MAX } from './approval.mjs';
 
-const LIVE_ROUTE = /^\/live\/([^/]+)(\/frame\.jpg|\/screen\.png|\/state|\/done|\/take|\/release|\/end|\/sleep|\/nav|\/approve|\/deny|\/auto)?\/?$/;
+const LIVE_ROUTE = /^\/live\/([^/]+)(\/frame\.jpg|\/screen\.png|\/state|\/done|\/take|\/release|\/end|\/sleep|\/nav|\/approve|\/deny|\/auto|\/taint)?\/?$/;
 const CHAT_ROUTE = /^\/live\/chat\/([0-9a-f]{32})\/?$/;
 const CHAT_KEY = /^[0-9a-f]{32}$/;
 // noVNC through the bridge. Matched on the raw request path, before any URL normalising, so
@@ -191,12 +198,17 @@ export function pendingApproval(rec) {
     return { id: a.id, kind: a.kind, summary: a.summary, details: a.details ?? [], asked_at: a.askedAt ?? null, code: a.code ?? null, reason: a.reason ?? null };
 }
 
+// POST /live/<id>/taint: whether a device secret went into the link's current browser session.
+export const deviceSecretTainted = (rec) => !!rec.sessionId && rec.deviceSecret?.sessionId === rec.sessionId;
+
 export function stateOf(rec) {
     return {
         status: rec.status, reason: rec.reason ?? null, url: rec.url ?? null, title: rec.title ?? null, last_action: rec.lastAction ?? null,
         approval: pendingApproval(rec),
         auto_approve: rec.autoApprove === true,
         auto_approved: Array.isArray(rec.autoApproved) ? rec.autoApproved.slice(0, AUTO_APPROVED_KEPT) : [],
+        // Only while true, so the state's shape is unchanged for links with none.
+        ...(deviceSecretTainted(rec) ? { device_secret_tainted: true } : {}),
     };
 }
 
@@ -1043,6 +1055,16 @@ export function createBridge({ client, store, config, now = Date.now, log = () =
         if (sub === '/auto') {
             if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' }, { Allow: 'POST' });
             return setAuto(req, res, rec);
+        }
+        if (sub === '/taint') {
+            if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' }, { Allow: 'POST' });
+            // The body is never read: nothing the phone could send here is a value.
+            if (!rec.sessionId) return send(res, 409, { error: 'no_session', ...stateOf(rec), ...podField(rec) });
+            if (!deviceSecretTainted(rec)) {
+                store.update(rec, { deviceSecret: { sessionId: rec.sessionId, at: now() } });
+                log(`device secret /live/${rec.id.slice(0, 6)}… session tainted`);
+            }
+            return send(res, 200, { ok: true, ...stateOf(rec), ...podField(rec) });
         }
         if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET' });
 

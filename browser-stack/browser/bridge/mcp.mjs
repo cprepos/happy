@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
 import { loadConfig, readSecret } from './lib/config.mjs';
 import { createUpstreamMcp, localToolName } from './lib/upstream.mjs';
-import { createSecretGate, SECRET_TOOL_NAMES } from './lib/secrets.mjs';
+import { createSecretGate, SECRET_TOOL_NAMES, refusal } from './lib/secrets.mjs';
 import { REASON_TOOLS, REASON_MAX_INPUT, CODE_MAX, REASON_REFUSED } from './lib/approval.mjs';
 import { readStageFiles, StageRefused, FILE_MAX, CALL_MAX, PATHS_MAX } from './lib/stage.mjs';
 import { createAgentChatLookup } from '../../identity/agentchat.mjs';
@@ -771,6 +771,10 @@ export function createMcpServer({ bridgeUrl, bridgeToken, write, fetchImpl = fet
         if (signal.aborted) return;
         if (isUserEnded(state)) return result(id, toolResult(USER_ENDED, true));
         if (MUTATING_TOOLS.has(name) && HELD.has(state?.status)) return result(id, toolResult(USER_HAS_CONTROL, true));
+        // A secret from the user's own password manager went into this session from the phone
+        // (POST /live/<id>/taint): the filler's read-back refusals apply, as after a filler fill.
+        const deviceTaint = state?.device_secret_tainted === true ? refusal(name, args, true) : null;
+        if (deviceTaint) return result(id, toolResult(deviceTaint, true));
         const call = (v, a) => (v && name === 'browser_create_session' ? createInPod(v, a, meta, signal) : (v?.upstream || upstream).callTool(remote, a, meta, { signal }));
         let r;
         try {

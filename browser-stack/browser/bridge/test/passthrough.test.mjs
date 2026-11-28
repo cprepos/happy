@@ -15,7 +15,7 @@ const UPSTREAM_TOOLS = [
 ];
 
 // ── mock auto-browser /mcp ───────────────────────────────────────────────
-const mock = { sessions: new Set(), requests: [], sse: false, n: 0, page2: false };
+const mock = { sessions: new Set(), requests: [], sse: false, n: 0, page2: false, extraTools: [] };
 let server, url;
 
 before(async () => {
@@ -37,7 +37,7 @@ before(async () => {
         if (msg.id === undefined) { res.writeHead(202); return res.end(); }
         if (msg.method === 'tools/list') {
             if (mock.page2 && !msg.params?.cursor) return json(200, { jsonrpc: '2.0', id: msg.id, result: { tools: UPSTREAM_TOOLS.slice(0, 1), nextCursor: 'c2' } });
-            return json(200, { jsonrpc: '2.0', id: msg.id, result: { tools: mock.page2 ? UPSTREAM_TOOLS.slice(1) : UPSTREAM_TOOLS } });
+            return json(200, { jsonrpc: '2.0', id: msg.id, result: { tools: [...(mock.page2 ? UPSTREAM_TOOLS.slice(1) : UPSTREAM_TOOLS), ...mock.extraTools] } });
         }
         if (msg.method === 'tools/call') {
             const { name, arguments: args } = msg.params;
@@ -63,7 +63,7 @@ before(async () => {
     url = `http://127.0.0.1:${server.address().port}/mcp`;
 });
 after(() => server.close());
-beforeEach(() => { mock.sessions.clear(); mock.requests.length = 0; mock.sse = false; mock.page2 = false; });
+beforeEach(() => { mock.sessions.clear(); mock.requests.length = 0; mock.sse = false; mock.page2 = false; mock.extraTools = []; });
 
 function harness({ to = url, token = TOKEN, retryMs = 0 } = {}) {
     const out = [];
@@ -233,7 +233,7 @@ async function mockBridge(status) {
         seen.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(body || '{}') });
         res.writeHead(200, { 'content-type': 'application/json' });
         const sid = JSON.parse(body || '{}').session_id;
-        if (req.url === '/api/state') return res.end(JSON.stringify({ id: 'x', status: status.value, reason: status.reason ?? null }));
+        if (req.url === '/api/state') return res.end(JSON.stringify({ id: 'x', status: status.value, reason: status.reason ?? null, ...(status.extra ?? {}) }));
         if (req.url === '/api/links' && status.links && sid) return res.end(JSON.stringify({ id: 'x', url: `http://localhost:6090/live/${sid}-link`, status: 'watching' }));
         res.end(JSON.stringify({ error: 'nope' }));
     });
@@ -270,6 +270,46 @@ test('while the user has control, execute_action is refused and observe still pa
         status.value = null;
         assert.equal((await call(5, 'browser_execute_action', { action: { action: 'scroll', reason: 'r' } })).result.content[0].text, 'acted scroll');
         assert.deepEqual(b.seen.at(-1).body, { action: { kind: 'scroll' } }, 'no session id: the bridge checks for any held link');
+    } finally {
+        b.srv.close();
+    }
+});
+
+test('a device-secret taint from the phone refuses read-back tools, as a filler fill does; harmless ones pass', async () => {
+    const status = { value: 'watching', extra: { device_secret_tainted: true } };
+    // The read-back tools, so the server knows them (auto-browser's own would answer them).
+    mock.extraTools = ['browser.get_html', 'browser.eval_js', 'browser.find_elements']
+        .map((name) => ({ name, description: name, inputSchema: { type: 'object', properties: { session_id: { type: 'string' } } } }));
+    const b = await mockBridge(status);
+    try {
+        const out = [];
+        const upstream = createUpstreamMcp({ url, getToken: () => TOKEN, timeoutMs: 2000 });
+        const mcp = createMcpServer({ bridgeUrl: b.url, bridgeToken: 'bt', write: (m) => out.push(m), upstream, retryMs: 0 });
+        const call = async (id, name, args) => { await mcp.handle({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }); return out.find((m) => m.id === id); };
+        const upstreamCalls = () => mock.requests.filter((x) => x.method === 'tools/call' && x.params?.name !== 'browser.get_session').map((x) => x.params.name);
+
+        const refusedCalls = [
+            ['browser_get_html', { session_id: 's1' }],
+            ['browser_eval_js', { session_id: 's1', script: 'document.querySelector("input").value', reason: 'read the field' }],
+            ['browser_find_elements', { session_id: 's1', selector: 'input[value]' }],
+            ['browser_execute_action', { session_id: 's1', action: { action: 'press', key: 'Control+C', reason: 'r' } }],
+            ['browser_execute_action', { session_id: 's1', action: { action: 'navigate', url: 'javascript:alert(1)', reason: 'r' } }],
+        ];
+        let n = 0;
+        for (const [name, args] of refusedCalls) {
+            const r = await call(++n, name, args);
+            assert.equal(r.result?.isError, true, `${name} refused: ${JSON.stringify(r)}`);
+            assert.match(r.result.content[0].text, /^Refused: a vault secret was typed into this browser/, `${name} gets the filler's taint refusal`);
+        }
+        assert.deepEqual(upstreamCalls(), [], 'no read-back call reached auto-browser');
+
+        assert.equal((await call(++n, 'browser_observe', { session_id: 's1' })).result.content[0].text, 'observed s1');
+        assert.equal((await call(++n, 'browser_execute_action', { session_id: 's1', action: { action: 'click', label: 'Sign in', reason: 'r' } })).result.content[0].text, 'acted click');
+        assert.deepEqual(upstreamCalls(), ['browser.observe', 'browser.execute_action']);
+
+        status.extra = {};
+        const copy = await call(++n, 'browser_execute_action', { session_id: 's1', action: { action: 'press', key: 'Control+C', reason: 'r' } });
+        assert.equal(copy.result.content[0].text, 'acted press', 'an untainted session is not refused');
     } finally {
         b.srv.close();
     }

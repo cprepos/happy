@@ -50,13 +50,16 @@ export class LinkStore {
         mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
         const tmp = `${this.path}.tmp`;
         // Only persistable fields: no share tokens, no frames.
-        const links = [...this.links.values()].map(({ id, sessionId, chatKey, createdAt, startedAt, lastSeenAt, status, reason, url, title, lastAction, approval, autoApprove, autoApproved }) =>
+        const links = [...this.links.values()].map(({ id, sessionId, chatKey, createdAt, startedAt, lastSeenAt, status, reason, url, title, lastAction, approval, autoApprove, autoApproved, deviceSecret }) =>
             ({ id, sessionId, ...(chatKey ? { chatKey } : {}), createdAt, ...(startedAt ? { startedAt } : {}), lastSeenAt, status, reason, url, title, lastAction: lastAction ?? null,
                 // The pending approval is already scrubbed: a summary, never the action's text.
                 ...(approval ? { approval } : {}),
                 // Browser yolo for this chat, and its recent auto-approvals (scrubbed summaries).
                 ...(autoApprove === true ? { autoApprove } : {}),
-                ...(Array.isArray(autoApproved) && autoApproved.length ? { autoApproved } : {}) }));
+                ...(Array.isArray(autoApproved) && autoApproved.length ? { autoApproved } : {}),
+                // A device secret went into this session from the phone (POST /live/<id>/taint): kept so a
+                // restart does not lift the read-back refusals. Only the session id and a time, never a value.
+                ...(deviceSecret?.sessionId ? { deviceSecret: { sessionId: deviceSecret.sessionId, at: deviceSecret.at ?? null } } : {}) }));
         writeFileSync(tmp, JSON.stringify({ links, expired: [...this.expired] }), { mode: 0o600 });
         renameSync(tmp, this.path);
     }
