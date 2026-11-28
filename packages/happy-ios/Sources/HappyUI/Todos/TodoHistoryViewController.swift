@@ -8,7 +8,7 @@ import UIKit
 /// Read from the computer; the face and name are a document history's.
 @MainActor
 final class TodoHistoryViewController: UITableViewController {
-    private let session: Session
+    let session: Session
     private let surfaceId: String
     private let todo: TodoItem
     private(set) var rows: [(revision: TodoRevision, change: TodoRevision.Change)] = []
@@ -43,26 +43,14 @@ final class TodoHistoryViewController: UITableViewController {
         empty.adjustsFontForContentSizeCategory = true
         tableView.backgroundView = empty
         load()
-        attachRefresh(to: tableView) { [weak self] in await self?.reload() ?? .offline }
+        attachRefresh(to: tableView) { [weak self] in await self?.reload() ?? .offline } // addons
     }
 
-    override var keyCommands: [UIKeyCommand]? {
-        [RefreshShortcut.command(action: #selector(refreshFromKeyboard))] + (super.keyCommands ?? [])
-    }
-
-    @objc private func refreshFromKeyboard() { runRefresh(on: tableView) }
-
-    /// The pull: the history read again, and the computer's connection
-    /// started over first when that read fails.
-    private func reload() async -> RefreshOutcome {
-        if await load().value { return .refreshed }
-        let outcome = await session.refresh()
-        return await load().value ? .refreshed : outcome
-    }
+    override var keyCommands: [UIKeyCommand]? { RefreshShortcut.commands(super.keyCommands, action: #selector(refreshFromKeyboard)) } // addons
 
     /// Reads the todo's history; true when it was read.
     @discardableResult
-    private func load() -> Task<Bool, Never> {
+    func load() -> Task<Bool, Never> {
         let library = session.engine.todos
         let surfaceId = surfaceId, todoId = todo.id
         return Task { [weak self] in

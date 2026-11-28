@@ -15,16 +15,16 @@ import UIKit
 /// off the main thread and keeps the reader's place when it changes.
 final class SessionChangesViewController: UIViewController {
     private let context: AppContext
-    private let session: AccountSession
-    private let sessionId: String
-    private let list: DiffFilesListView
+    let session: AccountSession
+    let sessionId: String
+    let list: DiffFilesListView
     private var stateView: UIView?
     private var observation: ApplyObservation?
     private var metadata: JSONValue?
     private var appeared = false
-    private var mode: Mode?
+    private(set) var mode: Mode?
 
-    private enum Mode: Equatable { case legacy, happyAgent }
+    enum Mode: Equatable { case legacy, happyAgent }
 
     // The legacy viewer.
     private var gitTask: Task<Void, Never>?
@@ -34,14 +34,14 @@ final class SessionChangesViewController: UIViewController {
     private var expandedPaths: Set<String> = []
 
     // The Happy Agent viewer.
-    private enum GitLoad {
+    enum GitLoad {
         case loading
         case error(String)
         case ready(HappyAgentGitState, revision: Int)
     }
-    private var gitLoad = GitLoad.loading
+    private(set) var gitLoad = GitLoad.loading
     private var gitRevision = 0
-    private var gitStateTask: Task<Void, Never>?
+    private(set) var gitStateTask: Task<Void, Never>?
     private var queue = HappyAgentChanges.FileQueue(files: [])
     private var expandedContext: Set<String> = []
 
@@ -98,30 +98,10 @@ final class SessionChangesViewController: UIViewController {
         )
         pipeline.follow(session.homeFeed.snapshots()) { $0 = $1 }
         observation = pipeline.observation
-        attachRefresh(to: list.collectionView) { [weak self] in await self?.reload() ?? .offline }
+        attachRefresh(to: list.collectionView) { [weak self] in await self?.reload() ?? .offline } // addons
     }
 
-    override var keyCommands: [UIKeyCommand]? {
-        [RefreshShortcut.command(action: #selector(refreshFromKeyboard))] + (super.keyCommands ?? [])
-    }
-
-    @objc private func refreshFromKeyboard() { runRefresh(on: list.collectionView) }
-
-    /// The pull: the changes read again from the computer, and the
-    /// account's link asked again when that read finds no answer.
-    private func reload() async -> RefreshOutcome {
-        switch mode {
-        case .happyAgent?:
-            loadGitState()
-            _ = await gitStateTask?.value
-            if case .ready = gitLoad { return .refreshed }
-        case .legacy?:
-            if await session.detailGitStatus.refresh(sessionId: sessionId) != nil { return .refreshed }
-        case nil:
-            break
-        }
-        return await session.refresh(scope: .chat(sessionId))
-    }
+    override var keyCommands: [UIKeyCommand]? { RefreshShortcut.commands(super.keyCommands, action: #selector(refreshFromKeyboard)) } // addons
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -235,7 +215,7 @@ final class SessionChangesViewController: UIViewController {
 
     // MARK: Happy Agent
 
-    private func loadGitState() {
+    func loadGitState() {
         guard SessionActions.supportsHappyAgentGit(metadata) else {
             show(state: ChangesMessageView(message: Strings.ChangesDetail.updateHappyAgent, onRetry: nil))
             return

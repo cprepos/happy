@@ -43,5 +43,11 @@ public enum RefreshShortcut {
         command.discoverabilityTitle = Strings.Sync.refresh
         return command
     }
+
+    /// A screen's whole `keyCommands`: Command-R running `action`, then
+    /// `base` (its `super`'s), so the override in the screen is one line.
+    public static func commands(_ base: [UIKeyCommand]?, action: Selector) -> [UIKeyCommand] {
+        [command(action: action)] + (base ?? [])
+    }
 }
 #endif

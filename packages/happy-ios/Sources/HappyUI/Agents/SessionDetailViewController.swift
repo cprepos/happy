@@ -19,7 +19,7 @@ import UIKit
 /// thread (`LegacySessionDetailFeed`, `SharedFeed`) and again
 /// as the conversation's events come.
 final class SessionDetailViewController: UIViewController, UIGestureRecognizerDelegate, UIScrollViewDelegate {
-    private let session: Session
+    let session: Session
     private let agentId: String
     private let spaceId: String?
     /// Renamed here: the conversation under it keeps new work it would
@@ -28,7 +28,7 @@ final class SessionDetailViewController: UIViewController, UIGestureRecognizerDe
 
     private let feed: SessionDetailFeed
     /// The conversation as its screen holds it: what it shared, at once.
-    private let warm: (chat: WarmChats.Chat, token: UUID)
+    let warm: (chat: WarmChats.Chat, token: UUID)
     /// What it shared further back, a page of history at a time.
     private let sharedFeed: SharedFeed
     private var sharedState = SharedFeed.State()
@@ -41,7 +41,7 @@ final class SessionDetailViewController: UIViewController, UIGestureRecognizerDe
     private var pendingAsk = (media: false, links: false)
     private var reader = Shared.Reader()
     private var previewing: Task<Void, Never>?
-    private lazy var loader = MediaLoader(client: session.client, agentId: agentId, library: session.media)
+    lazy var loader = MediaLoader(client: session.client, agentId: agentId, library: session.media)
     private var preview: FilePreview?
     /// Four rows of media, five links; each "Show more" as many again.
     private static let mediaPage = 12
@@ -56,7 +56,7 @@ final class SessionDetailViewController: UIViewController, UIGestureRecognizerDe
     /// pictures that failed are asked again.
     private var live = true
 
-    private let scroll = DetailScrollView()
+    let scroll = DetailScrollView()
     /// Its avatar, name and what it is: the legacy session's profile's too.
     let header = ProfileHeaderView()
     private var name: UILabel { header.name }
@@ -196,7 +196,7 @@ final class SessionDetailViewController: UIViewController, UIGestureRecognizerDe
         applyActivity()
         applyShared()
         askShared(media: true, links: true)
-        attachRefresh(to: scroll) { [weak self] in await self?.reload() ?? .offline }
+        attachRefresh(to: scroll) { [weak self] in await self?.reload() ?? .offline } // addons
         #if DEBUG
         if let mode = ProcessInfo.processInfo.environment["HAPPY_DETAIL_PROBE"] { startProbe(relayout: mode == "relayout") }
         #endif
@@ -208,20 +208,7 @@ final class SessionDetailViewController: UIViewController, UIGestureRecognizerDe
         finish()
     }
 
-    override var keyCommands: [UIKeyCommand]? {
-        [RefreshShortcut.command(action: #selector(refreshFromKeyboard))] + (super.keyCommands ?? [])
-    }
-
-    @objc private func refreshFromKeyboard() { runRefresh(on: scroll) }
-
-    /// The pull: the computer's connection and this chat asked again,
-    /// then what failed to load and the shared media and links.
-    private func reload() async -> RefreshOutcome {
-        let outcome = await session.refresh(conversation: warm.chat.conversation)
-        loader.retryFailed()
-        askShared(media: true, links: true)
-        return outcome
-    }
+    override var keyCommands: [UIKeyCommand]? { RefreshShortcut.commands(super.keyCommands, action: #selector(refreshFromKeyboard)) } // addons
 
     private var finished = false
 
@@ -371,7 +358,7 @@ final class SessionDetailViewController: UIViewController, UIGestureRecognizerDe
     /// History back far enough for one more than the asked sections show,
     /// so each knows whether there is more. Asked while reading, it asks
     /// again once that is in.
-    private func askShared(media: Bool, links: Bool) {
+    func askShared(media: Bool, links: Bool) {
         guard asking == nil else {
             pendingAsk = (pendingAsk.media || media, pendingAsk.links || links)
             return

@@ -21,9 +21,9 @@ import UIKit
 /// "Sequence" in place. A tap reads what it acts on off the main thread too.
 final class SessionInfoViewController: UIViewController, UIScrollViewDelegate {
     private let context: AppContext
-    private let session: AccountSession
-    private let sessionId: String
-    private let scroll = DetailScrollView()
+    let session: AccountSession
+    let sessionId: String
+    let scroll = DetailScrollView()
     /// The agent chat's profile's head.
     let header = ProfileHeaderView()
     /// Its model and when it started.
@@ -46,7 +46,7 @@ final class SessionInfoViewController: UIViewController, UIScrollViewDelegate {
     private var loadWatchdog: Task<Void, Never>?
     private var isVisible = false
     private var appActive = false
-    private var loadState = LoadState.loading
+    private(set) var loadState = LoadState.loading
     /// "Loading…", or what went wrong with Retry and Copy diagnostics.
     private var loadStatus: ProfileSection?
     private var firstFailureDiagnostics: [String: Any]?
@@ -56,7 +56,7 @@ final class SessionInfoViewController: UIViewController, UIScrollViewDelegate {
     /// session's snapshot doesn't hold its project.
     private var avatarImage: AvatarImageSource?
 
-    private enum LoadState: Equatable {
+    enum LoadState: Equatable {
         case loading, delayed, failed(SessionDetailFailure), ready
     }
     /// Each group's cards as last made: one, or a raw JSON block's each.
@@ -131,27 +131,10 @@ final class SessionInfoViewController: UIViewController, UIScrollViewDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         showLoadStatus(.loading)
         beginObservation()
-        attachRefresh(to: scroll) { [weak self] in await self?.reload() ?? .offline }
+        attachRefresh(to: scroll) { [weak self] in await self?.reload() ?? .offline } // addons
     }
 
-    override var keyCommands: [UIKeyCommand]? {
-        [RefreshShortcut.command(action: #selector(refreshFromKeyboard))] + (super.keyCommands ?? [])
-    }
-
-    @objc private func refreshFromKeyboard() { runRefresh(on: scroll) }
-
-    /// The pull: the chat's own state asked of the server again, and its
-    /// git status read again beside it. A page that never loaded starts
-    /// its reading over too.
-    private func reload() async -> RefreshOutcome {
-        if loadState != .ready { retryLoading() }
-        let git = session.detailGitStatus
-        let id = sessionId
-        let status = Task { _ = await git.refresh(sessionId: id) }
-        let outcome = await session.refresh(scope: .chat(id))
-        await status.value
-        return outcome
-    }
+    override var keyCommands: [UIKeyCommand]? { RefreshShortcut.commands(super.keyCommands, action: #selector(refreshFromKeyboard)) } // addons
 
     private func beginObservation() {
         observation?.cancel()
@@ -451,7 +434,7 @@ final class SessionInfoViewController: UIViewController, UIScrollViewDelegate {
         if isVisible { startLoadWatchdog() }
     }
 
-    @objc private func retryLoading() {
+    @objc func retryLoading() {
         showLoadStatus(.loading)
         beginObservation()
         startLoadWatchdog()

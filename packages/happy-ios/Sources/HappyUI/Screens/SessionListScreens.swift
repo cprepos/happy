@@ -28,7 +28,7 @@ final class SessionListViewController: UIViewController {
     private typealias Item = HomeListRow
 
     private let context: AppContext
-    private let session: AccountSession
+    let session: AccountSession
     private(set) var model = HomeListModel.empty
     /// Opens home's composer on a project's new workspace
     /// (`requestHomeDockFocus`); false when there is no dock to open.
@@ -36,7 +36,7 @@ final class SessionListViewController: UIViewController {
     /// A project's worktrees were shown or hidden (`expandedProjects`
     /// changed): the owner derives the rows again.
     var onExpandedProjectsChange: (() -> Void)?
-    private let rendered = HomeUltraListView()
+    let rendered = HomeUltraListView()
     private lazy var ultraList = HomeUltraListAdapter(view: rendered, pictures: session.avatarPictures)
     private var archiveModels: HomeArchiveModels?
     private var archiveReceiptTask: Task<Void, Never>?
@@ -158,18 +158,12 @@ final class SessionListViewController: UIViewController {
         // As the iPad's sidebar the rows stand on the system's sidebar.
         registerForTraitChanges([SidebarColumnTrait.self]) { (self: Self, _) in self.ultraList.clearsGround = self.traitCollection.isSidebarColumn }
         ultraList.clearsGround = traitCollection.isSidebarColumn
-        rendered.pull = PullToRefresh(list: rendered.list) { [weak self] in
-            await self?.session.refresh(scope: .home) ?? .offline
-        }
+        installRefresh() // addons
         // The rows come in with the first text environment.
         requestTextEnvironment()
         updateBanners()
         applyContentInsets()
     }
-
-    /// The pull's refresh without the pull, its spinner held over the
-    /// rows: home's Command-R, or its status tapped while not online.
-    func refresh() { rendered.pull?.refresh() }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)

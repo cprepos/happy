@@ -19,8 +19,8 @@ import UIKit
 /// top of the screen kept there.
 final class SessionFileViewController: UIViewController {
     private let context: AppContext
-    private let session: AccountSession
-    private let sessionId: String
+    let session: AccountSession
+    let sessionId: String
     private let rawPath: String
     private var target: FileViewer.Target
     private var sessionPath: String?
@@ -31,8 +31,8 @@ final class SessionFileViewController: UIViewController {
     private var diff: String?
     private var mode = FileViewer.DisplayMode.diff
     private var isLoading: Bool
-    private var error: String?
-    private var loadTask: Task<Void, Never>?
+    private(set) var error: String?
+    private(set) var loadTask: Task<Void, Never>?
     private var pendingAlert: String?
     /// A requested line scrolls into view when text first shows, cached or
     /// read, and again each time a read brings new text.
@@ -46,7 +46,7 @@ final class SessionFileViewController: UIViewController {
     private let diffButton = FileModeButton(title: Strings.FilesDetail.diff)
     private let fileButton = FileModeButton(title: Strings.FilesDetail.file)
     private let toggleBorder = UIView()
-    private let lines = FileLinesView()
+    let lines = FileLinesView()
     private var stateView: UIView?
 
     private var planTask: Task<Void, Never>?
@@ -121,24 +121,10 @@ final class SessionFileViewController: UIViewController {
         updateMode()
         render()
         load()
-        attachRefresh(to: lines) { [weak self] in await self?.reload() ?? .offline }
+        attachRefresh(to: lines) { [weak self] in await self?.reload() ?? .offline } // addons
     }
 
-    override var keyCommands: [UIKeyCommand]? {
-        [RefreshShortcut.command(action: #selector(refreshFromKeyboard))] + (super.keyCommands ?? [])
-    }
-
-    @objc private func refreshFromKeyboard() { runRefresh(on: lines) }
-
-    /// The pull: the file read again from the computer, and the account's
-    /// link asked again when that read fails.
-    private func reload() async -> RefreshOutcome {
-        loadTask?.cancel()
-        load()
-        _ = await loadTask?.value
-        guard error != nil else { return .refreshed }
-        return await session.refresh(scope: .chat(sessionId))
-    }
+    override var keyCommands: [UIKeyCommand]? { RefreshShortcut.commands(super.keyCommands, action: #selector(refreshFromKeyboard)) } // addons
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -193,7 +179,7 @@ final class SessionFileViewController: UIViewController {
     /// file.tsx's loadFile: the spinner only without a cached copy. The
     /// session's root is read off the main thread first; a read that ends
     /// after another account took over shows and caches nothing.
-    private func load() {
+    func load() {
         error = nil
         let store = session.store
         let id = sessionId

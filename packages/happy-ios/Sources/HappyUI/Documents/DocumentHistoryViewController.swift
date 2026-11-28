@@ -8,7 +8,7 @@ import UIKit
 /// right after it.
 @MainActor
 final class DocumentHistoryViewController: UITableViewController {
-    private let session: Session
+    let session: Session
     private let surfaceId: String
     private let name: String
     private var changes: [DocumentChange] = []
@@ -38,26 +38,14 @@ final class DocumentHistoryViewController: UITableViewController {
         empty.adjustsFontForContentSizeCategory = true
         tableView.backgroundView = empty
         load()
-        attachRefresh(to: tableView) { [weak self] in await self?.reload() ?? .offline }
+        attachRefresh(to: tableView) { [weak self] in await self?.reload() ?? .offline } // addons
     }
 
-    override var keyCommands: [UIKeyCommand]? {
-        [RefreshShortcut.command(action: #selector(refreshFromKeyboard))] + (super.keyCommands ?? [])
-    }
-
-    @objc private func refreshFromKeyboard() { runRefresh(on: tableView) }
-
-    /// The pull: the log read again, and the computer's connection
-    /// started over first when that read fails.
-    private func reload() async -> RefreshOutcome {
-        if await load().value { return .refreshed }
-        let outcome = await session.refresh()
-        return await load().value ? .refreshed : outcome
-    }
+    override var keyCommands: [UIKeyCommand]? { RefreshShortcut.commands(super.keyCommands, action: #selector(refreshFromKeyboard)) } // addons
 
     /// Reads the whole log; true when it was read.
     @discardableResult
-    private func load() -> Task<Bool, Never> {
+    func load() -> Task<Bool, Never> {
         let client = session.client
         let surfaceId = surfaceId
         return Task { [weak self] in
