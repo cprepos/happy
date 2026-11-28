@@ -3,6 +3,9 @@ import HappyCore
 #if canImport(ElevenLabs)
 import ElevenLabs
 #endif
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Our addition to the call: points upstream's unchanged ElevenLabs call
 /// (`ElevenLabsCallConnection`) at our own ElevenLabs-compatible server
@@ -103,4 +106,32 @@ public enum CallServer {
               let host = url.host, !host.isEmpty else { return nil }
         return url
     }
+
+    // MARK: The call goes on with the phone locked
+
+    /// Whether a live call keeps going when the app leaves the screen
+    /// (locking the phone, or another app in front): true when the build
+    /// sends its calls to our server (`configuredEndpoints`) and declares the
+    /// `audio` background mode, which keeps the call's audio and microphone
+    /// running with the screen off. A stock build (neither) ends the call in
+    /// the background, as upstream does.
+    public static var keepsCallInBackground: Bool {
+        keepsCallInBackground(server: configuredEndpoints,
+                              backgroundModes: Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes"))
+    }
+
+    static func keepsCallInBackground(server: Endpoints?, backgroundModes: Any?) -> Bool {
+        server != nil && ((backgroundModes as? [String])?.contains("audio") ?? false)
+    }
+
+    #if canImport(UIKit)
+    /// Whether one of upstream's stop notifications (`CallController`) ends
+    /// the call: all of them do, except going to the background while the
+    /// call is kept there (`keepsCallInBackground`). A media services reset
+    /// still ends it; interruptions and a lost route have their own
+    /// observers and are left as upstream has them.
+    static func endsCall(on name: Notification.Name, keepsInBackground: Bool = keepsCallInBackground) -> Bool {
+        !(name == UIApplication.didEnterBackgroundNotification && keepsInBackground)
+    }
+    #endif
 }

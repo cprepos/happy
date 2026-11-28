@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import AVFAudio
 import HappyCore
 @testable import HappyUI
 import XCTest
@@ -110,6 +111,49 @@ final class CallServerAddonsTests: XCTestCase {
             cues.heard(at: now + 3_299)
             XCTAssertEqual(cues.next(CallCues.Moment(now: now + 3_300, allowanceLeft: left, allowanceTotal: allowance.total)),
                            .cue(.callEnding(reason: .callLimit, in: 290, restart: true)))
+        }
+    }
+
+    // MARK: Our server's calls go on with the phone locked
+
+    func testOurServerWithTheAudioModeKeepsTheCallInTheBackground() throws {
+        let server = try XCTUnwrap(CallServer.endpoints(tokenURL: token, liveKitURL: liveKit))
+        XCTAssertTrue(CallServer.keepsCallInBackground(server: server, backgroundModes: ["audio", "remote-notification"]))
+        XCTAssertTrue(CallServer.keepsCallInBackground(server: server, backgroundModes: ["audio"]))
+        // Without the audio mode iOS suspends the app anyway: upstream's end.
+        XCTAssertFalse(CallServer.keepsCallInBackground(server: server, backgroundModes: ["remote-notification"]))
+        XCTAssertFalse(CallServer.keepsCallInBackground(server: server, backgroundModes: nil))
+        XCTAssertFalse(CallServer.keepsCallInBackground(server: server, backgroundModes: "audio"))
+        // A stock build, on ElevenLabs: upstream's end, whatever its modes.
+        XCTAssertFalse(CallServer.keepsCallInBackground(server: nil, backgroundModes: ["audio", "remote-notification"]))
+    }
+
+    func testTheTestBundleIsAStockBuild() {
+        // The test host names no server, so it behaves as upstream does.
+        XCTAssertNil(CallServer.configuredEndpoints)
+        XCTAssertFalse(CallServer.keepsCallInBackground)
+        XCTAssertTrue(CallServer.endsCall(on: UIApplication.didEnterBackgroundNotification))
+    }
+
+    func testOnlyGoingToTheBackgroundIsKept() {
+        let background = UIApplication.didEnterBackgroundNotification
+        let reset = AVAudioSession.mediaServicesWereResetNotification
+        XCTAssertFalse(CallServer.endsCall(on: background, keepsInBackground: true))
+        XCTAssertTrue(CallServer.endsCall(on: background, keepsInBackground: false))
+        // A media services reset still ends the call either way.
+        XCTAssertTrue(CallServer.endsCall(on: reset, keepsInBackground: true))
+        XCTAssertTrue(CallServer.endsCall(on: reset, keepsInBackground: false))
+    }
+
+    /// The app's real Info.plists: every variant declares the audio mode, so
+    /// a build of ours with a server keeps its calls through a lock.
+    func testEveryVariantDeclaresTheAudioBackgroundMode() throws {
+        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let server = try XCTUnwrap(CallServer.endpoints(tokenURL: token, liveKitURL: liveKit))
+        for variant in ["Development", "Preview", "Production"] {
+            let data = try Data(contentsOf: package.appendingPathComponent("App/Info-\(variant).plist"))
+            let info = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any], variant)
+            XCTAssertTrue(CallServer.keepsCallInBackground(server: server, backgroundModes: info["UIBackgroundModes"]), variant)
         }
     }
 }

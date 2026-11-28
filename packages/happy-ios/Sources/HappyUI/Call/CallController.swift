@@ -56,7 +56,7 @@ final class CallController {
                                                         (AVAudioSession.mediaServicesWereResetNotification, .interrupted)]
         for (name, ending) in stops {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.hangUp(ending) }
+                MainActor.assumeIsolated { if CallServer.endsCall(on: name) { self?.hangUp(ending) } } // addons
             })
         }
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
