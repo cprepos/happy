@@ -38,6 +38,7 @@ public final class VoiceCoordinator: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(audioReset), name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(routeChanged(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
+        RelayCallBar.shared.install()
     }
 
     public func start(account: AccountSession, sessionId: String, presenting: UIViewController) {
