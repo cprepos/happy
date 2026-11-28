@@ -7,7 +7,12 @@
 # The LiveKit key/secret are happy-server's (LIVEKIT_API_KEY/LIVEKIT_API_SECRET in .env); move the
 # LiveKit compute by setting ELEVENLABS_LIVEKIT_URL in .env.
 # The account check: token calls carry the app's Happy account token, checked against
-# HAPPY_SERVER_URL's GET /v1/account/profile. It is only reported in the access log
+# HAPPY_SERVER_URL's GET /v1/account/profile. By default that is the Happy server's internal
+# address, http://happy-server-rs:3005 on happy-selfhost's compose network (joined below as an
+# external network), so the check stays on the box instead of looping out through Caddy. After
+# `make server-ts` the service is happy-server instead: set
+# ELEVENLABS_HAPPY_SERVER_URL=http://happy-server:3005 in .env. The happy-selfhost stack (and so its
+# network) must exist before this one starts. The result is only reported in the access log
 # (auth=ok/missing/invalid/unavailable) until ELEVENLABS_REQUIRE_HAPPY_AUTH=1 in .env, which
 # refuses a missing or refused token (401) and fails closed when the Happy server can't answer (503).
 name: elevenlabs-server
@@ -26,15 +31,25 @@ services:
       ELEVENLABS_AGENTS: ${ELEVENLABS_AGENTS:-agent_happy_voice_el:happy-voice-el}
       TOKEN_TTL_SECONDS: ${ELEVENLABS_TOKEN_TTL_SECONDS:-600}
       RATE_LIMIT_PER_MINUTE: ${ELEVENLABS_RATE_LIMIT_PER_MINUTE:-30}
-      HAPPY_SERVER_URL: ${ELEVENLABS_HAPPY_SERVER_URL:-https://happy.girthbass.duckdns.org}
+      HAPPY_SERVER_URL: ${ELEVENLABS_HAPPY_SERVER_URL:-http://happy-server-rs:3005}
       REQUIRE_HAPPY_AUTH: ${ELEVENLABS_REQUIRE_HAPPY_AUTH:-0}
       HAPPY_AUTH_CACHE_SECONDS: ${ELEVENLABS_HAPPY_AUTH_CACHE_SECONDS:-60}
       PORT: "8080"
     ports:
       - "127.0.0.1:${ELEVENLABS_SERVER_PORT:-3015}:8080"
+    networks:
+      - default
+      - happy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=4).status == 200 else 1)"]
       interval: 30s
       timeout: 5s
       start_period: 5s
       retries: 3
+
+networks:
+  default:
+  # happy-selfhost's compose network (selfhost/docker-compose.yml), for the account check above.
+  happy:
+    external: true
+    name: happy-selfhost_default
