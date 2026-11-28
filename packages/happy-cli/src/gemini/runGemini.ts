@@ -6,7 +6,7 @@
  * communication with the Happy server and mobile app.
  */
 
-import { consumeSessionScopedEnv } from '@/daemon/sessionEnvironment';
+import { consumeSessionScopedEnv } from '@/daemon/sessionEnvironment'; // addons
 import { render } from 'ink';
 import React from 'react';
 import { randomUUID } from 'node:crypto';
@@ -52,7 +52,7 @@ import {
   formatOptionsXml,
 } from '@/gemini/utils/optionsParser';
 import { ConversationHistory } from '@/gemini/utils/conversationHistory';
-import { happySessionEnv } from '@/utils/happySessionEnv';
+import { happySessionEnv } from '@/utils/happySessionEnv'; // addons
 
 
 /**
@@ -62,9 +62,7 @@ export async function runGemini(opts: {
   credentials: Credentials;
   startedBy?: 'daemon' | 'terminal';
 }): Promise<void> {
-  // These runners never reconnect in place, but still drop any inherited
-  // session-scoped values so no descendant can join another session.
-  consumeSessionScopedEnv();
+  consumeSessionScopedEnv(); // addons: no descendant can join another session
   //
   // Define session
   //
@@ -963,7 +961,7 @@ export async function runGemini(opts: {
           permissionHandler,
           cloudToken,
           currentUserEmail,
-          env: happySessionEnv(response?.id),
+          env: happySessionEnv(response?.id), // addons: the session id for MCP servers (the browser bridge)
           // Pass model from message - if undefined, will use local config/env/default
           // If explicitly null, will skip local config and use env/default
           model: modelToUse,
@@ -1017,8 +1015,7 @@ export async function runGemini(opts: {
               permissionHandler,
               cloudToken,
               currentUserEmail,
-              // The Happy session id, so MCP servers Gemini starts (the browser bridge) know which chat they serve.
-              env: happySessionEnv(response?.id),
+              env: happySessionEnv(response?.id), // addons: the session id for MCP servers (the browser bridge)
               // Pass model from message - if undefined, will use local config/env/default
               // If explicitly null, will skip local config and use env/default
               model: modelToUse,
