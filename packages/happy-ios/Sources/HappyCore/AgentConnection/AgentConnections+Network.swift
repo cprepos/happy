@@ -7,7 +7,7 @@ import Foundation
 struct AgentNetworkWatch {
     var watch: NetworkPathWatch?
     var satisfied = true
-    var interface: NetworkPathDetails.Interface = .other
+    var moves = 0
 }
 
 extension AgentConnections {
@@ -26,18 +26,19 @@ extension AgentConnections {
 
     func watchNetwork() {
         guard network.watch == nil else { return }
-        let current = NetworkPath.shared.details
-        network.satisfied = current.satisfied
-        network.interface = current.interface
-        network.watch = NetworkPathChanges.shared.watch { [weak self] path in
+        network.satisfied = NetworkPath.shared.isSatisfied
+        network.moves = NetworkPath.shared.moves
+        network.watch = NetworkPath.shared.watch { [weak self] satisfied in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let back = path.satisfied && !self.network.satisfied
+                let back = satisfied && !self.network.satisfied
                 // Wi-Fi to cellular (or back) leaves direct paths on the
                 // old interface, dead while the phone still has a way out.
-                let moved = path.satisfied && self.network.satisfied && path.interface != self.network.interface
-                self.network.satisfied = path.satisfied
-                self.network.interface = path.interface
+                // A move heard with no way out waits for one.
+                let moves = NetworkPath.shared.moves
+                let moved = satisfied && moves != self.network.moves
+                self.network.satisfied = satisfied
+                if satisfied { self.network.moves = moves }
                 if back || moved { self.networkMoved() }
             }
         }
