@@ -6,7 +6,7 @@ Codex is a **system-wide CLI** (`npm install -g @openai/codex`). We don't bundle
 
 At startup, `CodexAppServerClient` spawns `codex app-server --listen stdio://` as a child process and talks JSON-RPC 2.0 over stdin/stdout (newline-delimited JSON). The Codex process manages its own model inference, sandbox, and tool execution. We just send prompts and react to events.
 
-Version check: `codex --version` must report >= 0.153.0, the app-server version Happy is maintained against. Happy sends no model unless one is picked, so Codex uses the account's own default.
+Version check: `codex --version` must report >= 0.153.0 because Happy defaults to GPT-6.1 Sol.
 
 ## Why app-server (not MCP)
 
@@ -82,3 +82,5 @@ The app-server sends ~60 event types we ignore. Notable ones for future:
 
 - [Codex app-server README](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md)
 - [experimental_resume broken — issue #4393](https://github.com/openai/codex/issues/4393)
+
+<!-- addons --> See docs/plans/codex-app-server-migration.addons.md for our additions.
