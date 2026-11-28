@@ -429,6 +429,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         dock.addSubview(liveDock.indicator) // addons
         dock.addSubview(composerReveal.catcher)
     }
+
     private func connectContent() {
         contentInstalled = true
         floatingDockChanged()
@@ -549,7 +550,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         // ChatList's `active`: a chat not shown asks for no older page.
         historyPager?.isActive = false
         appeared = false
-        account.chatDisappeared(chatId)
+        account.chatDisappeared(chatId) // addons
         liveBrowserDidDisappear() // addons
         if let keyboard = ultraKeyboard, keyboard.isActive {
             keyboard.deactivate()
@@ -1170,7 +1171,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
                     isBot: record.isBot,
                     isTask: record.isTask,
                     harness: settings.bool("showHarnessIconInSessionHeader")
-                        ? SessionAvatar.harness(flavor: metadata?["flavor"]?.stringValue, clientId: metadata?["client"]?["id"]?.stringValue, harness: metadata?["harness"]?.stringValue)
+                        ? SessionAvatar.harness(flavor: metadata?["flavor"]?.stringValue, clientId: metadata?["client"]?["id"]?.stringValue, harness: metadata?["harness"]?.stringValue) // addons: a desktop session's harness
                         : nil,
                     image: session.avatarImage
                 ),
