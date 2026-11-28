@@ -1,5 +1,5 @@
 /**
- * Our AgyBackend additions (src/addons/agyBackend.ts) driven through upstream's
+ * Our AgyBackend additions (src/addons/agy/backend.ts) driven through upstream's
  * backend: the session id env, the sign-in stop, and resumed / pinned
  * conversation ids.
  */
@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AgyBackend, type SpawnFn } from '@/agy/AgyBackend';
-import { AGY_LOGIN_REQUIRED_DETAIL } from './agyBackend';
+import { AGY_LOGIN_REQUIRED_DETAIL } from './backend';
 import type { AgentMessage } from '@/agent/core/AgentBackend';
 
 /** Minimal fake of a spawned child process for driving AgyBackend in tests. */

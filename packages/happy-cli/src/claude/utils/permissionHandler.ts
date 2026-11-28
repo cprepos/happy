@@ -11,7 +11,7 @@ import { Session } from "../session";
 import { EnhancedMode, PermissionMode } from "../loop";
 import { getToolDescriptor } from "./getToolDescriptor";
 import { isClaudeBypassEquivalent, mapToClaudeMode } from "./permissionMode";
-import { planApprovalMode } from '@/addons/planApproval'; // addons
+import { planApprovalMode } from '@/addons/claude-code/planApproval'; // addons
 
 export interface PermissionResponse {
     id: string;

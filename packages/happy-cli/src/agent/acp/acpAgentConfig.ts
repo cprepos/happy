@@ -1,4 +1,4 @@
-import { resolveKnownAcpCommand } from '@/addons/acpAgentCommands'; // addons
+import { resolveKnownAcpCommand } from '@/addons/harnesses/registry'; // addons
 
 export type AcpAgentConfig = {
   command: string;

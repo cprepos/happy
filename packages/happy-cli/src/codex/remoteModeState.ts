@@ -108,4 +108,4 @@ export class CodexRemoteModeState {
         this.currentPermissionModeExplicitlySet = false;
     }
 }
-export { createCodexRemoteModeState } from '@/addons/codexModeDefaults'; // addons
+export { createCodexRemoteModeState } from '@/addons/codex/modeDefaults'; // addons

@@ -14,7 +14,7 @@
 
 import type { ApiSessionClient } from '@/api/apiSession';
 import type { Metadata } from '@/api/types';
-import type { AgyBackendAddonOptions } from '@/addons/agyBackend';
+import type { AgyBackendAddonOptions } from '@/addons/agy/backend';
 import { happySessionEnv } from '@/utils/happySessionEnv';
 
 export interface AgyRunAddonOptions {

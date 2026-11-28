@@ -108,8 +108,8 @@ import {
   handlePlanUpdate,
   handleThinkingUpdate,
 } from './sessionUpdateHandlers';
-import { buildPermissionInputFromRawInput, selectAcpPermissionOptionId } from '@/addons/acpPermissionOptions'; // addons
-import { droppingReplayedUpdate, resumeAcpSession, type AcpStartSessionResult } from '@/addons/acpResume'; // addons
+import { buildPermissionInputFromRawInput, selectAcpPermissionOptionId } from '@/addons/acp/permissionOptions'; // addons
+import { droppingReplayedUpdate, resumeAcpSession, type AcpStartSessionResult } from '@/addons/acp/resume'; // addons
 
 /**
  * Extended RequestPermissionRequest with additional fields that may be present
@@ -209,7 +209,7 @@ export interface AcpBackendOptions {
 
   /** Log raw session updates to console */
   verbose?: boolean;
-  resumeSessionId?: string; // addons: ACP session to continue (src/addons/acpResume.ts)
+  resumeSessionId?: string; // addons: ACP session to continue (src/addons/acp/resume.ts)
 }
 
 /**

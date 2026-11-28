@@ -15,7 +15,7 @@
 
 import { createHash } from 'node:crypto';
 import { createEnvelope, type SessionEnvelope } from '@slopus/happy-wire';
-import { StreamingAcpSessionManager } from '@/addons/acpStreamFlush';
+import { StreamingAcpSessionManager } from '@/addons/acp/streamFlush';
 
 export type OpencodeEvent = {
     type: string;

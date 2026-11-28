@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionConfigOption } from '@agentclientprotocol/sdk';
-import { acpConfigOptionFor } from './acpConfigSelector';
+import { acpConfigOptionFor } from './configSelector';
 
 // The order and shape `opencode acp` 1.19 returns from session/new.
 const OPENCODE_CONFIG_OPTIONS = [

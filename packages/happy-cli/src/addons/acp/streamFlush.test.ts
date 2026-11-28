@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findParagraphCut, StreamingAcpSessionManager } from './acpStreamFlush';
+import { findParagraphCut, StreamingAcpSessionManager } from './streamFlush';
 
 describe('findParagraphCut', () => {
   it('cuts after the last complete blank line', () => {

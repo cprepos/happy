@@ -9,10 +9,10 @@
  *   auto approving each permission request once without asking;
  * - resuming the agent's ACP session (`happy opencode --resume <id>`): the
  *   OpenCode session id recorded in metadata, and a notice when the resume
- *   could not be honoured (src/addons/acpResume.ts);
+ *   could not be honoured (src/addons/acp/resume.ts);
  * - `HAPPY_SESSION_ID` for the MCP servers the agent starts (the browser bridge);
  * - finished paragraphs of long streamed text sent while the turn still runs
- *   (src/addons/acpStreamFlush.ts).
+ *   (src/addons/acp/streamFlush.ts).
  *
  * OpenCode yolo here means OpenCode's own `auto` policy for harness tools; it
  * has nothing to do with the browser yolo toggle.
@@ -24,7 +24,7 @@ import type { StartSessionResult } from '@/agent/core';
 import { mergeAcpSessionConfigIntoMetadata } from '@/agent/acp/sessionConfigMetadata';
 import { opencodeModeAgent, opencodeModePolicy, withOpencodePermissionModes, type OpencodePermissionPolicy } from '@/addons/opencode/acpPermissionModes';
 import { parseOpencodeMode } from '@/addons/opencode/tui/opencodeSessionConfig';
-import type { AcpSessionOpening } from '@/addons/acpResume';
+import type { AcpSessionOpening } from '@/addons/acp/resume';
 import type { PermissionResult } from '@/utils/BasePermissionHandler';
 import { happySessionEnv } from '@/utils/happySessionEnv';
 import { logger } from '@/ui/logger';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPermissionInputFromRawInput, selectAcpPermissionOptionId } from './acpPermissionOptions';
+import { buildPermissionInputFromRawInput, selectAcpPermissionOptionId } from './permissionOptions';
 
 // Exactly what `opencode acp` 1.19 offers in session/request_permission.
 const OPENCODE_OPTIONS = [

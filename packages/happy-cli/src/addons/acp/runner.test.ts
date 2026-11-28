@@ -1,5 +1,5 @@
 /**
- * Our runAcp additions (src/addons/acpRunner.ts) exercised through upstream's
+ * Our runAcp additions (src/addons/acp/runner.ts) exercised through upstream's
  * runner: OpenCode's auto/ask permission policy, resuming an OpenCode session,
  * and resume-in-place of a Happy session. Same mocks as upstream's
  * src/agent/acp/runAcp.test.ts.

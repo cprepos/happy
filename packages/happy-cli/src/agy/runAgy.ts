@@ -32,9 +32,9 @@ import { AgyDisplay } from '@/ui/ink/AgyDisplay';
 import type { AgentMessage } from '@/agent/core';
 import { normalizeRemotePermissionMode } from '@/claude/utils/permissionMode';
 import { AgyBackend } from './AgyBackend';
-import { agyBackendOptions, agyResumeMetadata, type AgyRunAddonOptions } from '@/addons/agyRunner'; // addons
+import { agyBackendOptions, agyResumeMetadata, type AgyRunAddonOptions } from '@/addons/agy/runner'; // addons
 import { reconnectedSession } from '@/addons/reconnectedSession'; // addons
-import { reopenReconnectedSession } from '@/addons/reopenSession'; // addons
+import { reopenReconnectedSession } from '@/addons/session/reopenSession'; // addons
 import { consumeSessionScopedEnv } from '@/daemon/sessionEnvironment'; // addons
 import {
   DEFAULT_AGY_EFFORT,

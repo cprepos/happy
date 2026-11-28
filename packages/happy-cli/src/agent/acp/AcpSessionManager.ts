@@ -36,8 +36,8 @@ export class AcpSessionManager {
   private lastTime = 0;
 
   /** Pending text waiting to be flushed when the stream type changes */
-  protected pendingText = ''; // addons: read by addons/acpStreamFlush
-  protected pendingType: 'thinking' | 'output' | null = null; // addons: read by addons/acpStreamFlush
+  protected pendingText = ''; // addons: read by addons/acp/streamFlush
+  protected pendingType: 'thinking' | 'output' | null = null; // addons: read by addons/acp/streamFlush
 
   private nextTime(): number {
     this.lastTime = Math.max(this.lastTime + 1, Date.now());
@@ -55,7 +55,7 @@ export class AcpSessionManager {
     return created;
   }
 
-  protected flush(): SessionEnvelope[] { // addons: called by addons/acpStreamFlush
+  protected flush(): SessionEnvelope[] { // addons: called by addons/acp/streamFlush
     if (!this.pendingText || !this.pendingType) {
       return [];
     }

@@ -6,11 +6,11 @@ import type { AgentMessage } from '@/agent/core';
 import { AcpBackend, type AcpPermissionHandler } from './AcpBackend';
 import { DefaultTransport } from '@/agent/transport';
 import { AcpSessionManager } from './AcpSessionManager';
-import { StreamingAcpSessionManager } from '@/addons/acpStreamFlush'; // addons
-import { AcpRunAddons, type AcpRunAddonOptions } from '@/addons/acpRunner'; // addons
-import { acpConfigOptionFor } from '@/addons/acpConfigSelector'; // addons
+import { StreamingAcpSessionManager } from '@/addons/acp/streamFlush'; // addons
+import { AcpRunAddons, type AcpRunAddonOptions } from '@/addons/acp/runner'; // addons
+import { acpConfigOptionFor } from '@/addons/acp/configSelector'; // addons
 import { reconnectedSession } from '@/addons/reconnectedSession'; // addons
-import { reopenReconnectedSession } from '@/addons/reopenSession'; // addons
+import { reopenReconnectedSession } from '@/addons/session/reopenSession'; // addons
 import { consumeSessionScopedEnv } from '@/daemon/sessionEnvironment'; // addons
 import type { SessionEnvelope } from '@slopus/happy-wire';
 import { logger } from '@/ui/logger';

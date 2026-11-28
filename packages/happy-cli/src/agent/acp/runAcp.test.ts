@@ -516,7 +516,7 @@ describe('runAcp', () => {
 
     const runPromise = runAcp({
       credentials: { token: 'token', encryption: { type: 'legacy', secret: new Uint8Array(32) } },
-      agentName: 'generic', // addons: OpenCode's mode list is rewritten (src/addons/acpRunner.test.ts)
+      agentName: 'generic', // addons: OpenCode's mode list is rewritten (src/addons/acp/runner.test.ts)
       command: 'generic', // addons
       args: ['acp'],
     });

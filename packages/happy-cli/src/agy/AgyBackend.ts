@@ -27,7 +27,7 @@ import type {
 import { resolveAgyBin, AGY_PRINT_TIMEOUT, resolveAgyModelName } from './constants';
 import { buildAgyArgs } from './cliArgs';
 import { readAgyConversationId } from './conversationStore';
-import { agyTurnEnv, watchAgyLogin, type AgyBackendAddonOptions } from '@/addons/agyBackend'; // addons
+import { agyTurnEnv, watchAgyLogin, type AgyBackendAddonOptions } from '@/addons/agy/backend'; // addons
 
 /** Signature of node's `spawn`, injectable so tests can supply a fake process. */
 export type SpawnFn = typeof spawn;

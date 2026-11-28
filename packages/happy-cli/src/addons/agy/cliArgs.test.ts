@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agyResumeConversationId, harnessUsage } from './harnessCommands';
+import { agyResumeConversationId } from './cliArgs';
 
 describe('agyResumeConversationId', () => {
   it('reads the id after --resume', () => {
@@ -16,12 +16,5 @@ describe('agyResumeConversationId', () => {
 
   it('throws when --resume has no id', () => {
     expect(() => agyResumeConversationId(['agy', '--resume'])).toThrow('happy agy --resume needs an agy conversation id');
-  });
-});
-
-describe('harnessUsage', () => {
-  it('lists the agy and OpenCode lines', () => {
-    expect(harnessUsage.split('\n')[0]).toContain('happy agy --resume <id>');
-    expect(harnessUsage).toContain('happy opencode --acp');
   });
 });

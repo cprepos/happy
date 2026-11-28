@@ -3,7 +3,7 @@ import os from 'os';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { findAgyBin } from '@/agy/constants';
-import { harnessAvailability } from '@/addons/harnessDetect'; // addons
+import { harnessAvailability } from '@/addons/harnesses/registry'; // addons
 import { detectClaudeDesktop } from '@/addons/desktopDetect'; // addons
 
 export interface CLIAvailability {
