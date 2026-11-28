@@ -25,7 +25,7 @@ pub struct Webapp {
     pub inject_script: Option<String>,
 }
 
-static WEBAPP: LazyLock<Option<Webapp>> = LazyLock::new(|| from_env(crate::addons::env));
+static WEBAPP: LazyLock<Option<Webapp>> = LazyLock::new(|| from_env(crate::addons::voice::env));
 
 /// `staticWebappOptions`: `None` (with a warning) when the directory has no
 /// `index.html`; an invalid `HAPPY_INJECT_HTML_CONFIG` is ignored with a warning.
