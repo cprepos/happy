@@ -371,5 +371,16 @@ extension LegacyChatViewController {
         if hides { bar.isHidden = bar.content.isEmpty }
         return changed
     }
+
+    // MARK: Compose mode
+
+    /// A new chat's Mode row (`LegacyComposeMode`): its name, and a menu
+    /// only once the computers are known.
+    func updateComposeMode(_ target: NewWorkPanel, _ compose: LegacyComposeStart) {
+        target.modeTitle = compose.modeName
+        target.modeRow.accessibilityLabel = compose.modeLabel
+        // While the computers arrive the row shows the default, not a menu.
+        target.modeRow.isEnabled = !compose.isStarting && compose.modeChip != nil
+    }
 }
 #endif
