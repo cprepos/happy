@@ -109,7 +109,7 @@ final class LiveBrowserWorkspaceTests: XCTestCase {
         let client = AgentClient(transport: PrepPro(), token: "t")
         for (path, expected) in [("/Users/cprepos/happy/.dev/worktree/x", "happy"), ("/Users/cprepos/Downloads", "Home")] {
             let record = session("s-\(expected)", path: path)
-            let route = LegacyBrowserRoute.resolve(session: record, machine: nil, machines: [], computers: computers, settings: settings)
+            let route = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: computers, settings: settings)
             guard case .computer(let id, let workspace) = route else { return XCTFail("\(route)") }
             XCTAssertEqual(id, "pro")
             XCTAssertEqual(workspace, LegacyBrowserWorkspace(sessionID: record.id, path: path))
@@ -121,11 +121,11 @@ final class LiveBrowserWorkspaceTests: XCTestCase {
         let unnamed = session("s-ask", path: "/Users/cprepos/happy")
         var record = unnamed
         record.metadata = .object(["path": .string("/Users/cprepos/happy")])
-        guard case .ask(let choices, let workspace) = LegacyBrowserRoute.resolve(session: record, machine: nil, machines: [], computers: computers, settings: settings) else { return XCTFail() }
+        guard case .ask(let choices, let workspace) = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: computers, settings: settings) else { return XCTFail() }
         XCTAssertEqual(choices, computers)
         let found = try await workspace.find(client)
         XCTAssertEqual(found, "happy")
-        guard case .unavailable = LegacyBrowserRoute.resolve(session: record, machine: nil, machines: [], computers: [], settings: settings) else { return XCTFail() }
+        guard case .unavailable = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: [], settings: settings) else { return XCTFail() }
     }
 
     // MARK: The chat's live link

@@ -6,13 +6,12 @@ import UIKit
 extension UIViewController {
     /// A link from a Happy CLI chat, opened through the paired computer
     /// and host workspace `LegacyBrowserRoute` picks for the session, as
-    /// its live view is: the computer whose Happy Agent the machine names,
-    /// else the one kept for it, else the only one named like it, else the
-    /// one the person picks now (kept for the machine's later links); on
+    /// its live view is: the computer kept for the machine, else the only
+    /// one named like it, else the one the person picks now (kept for the machine's later links); on
     /// it, the workspace the session's folder is in. Without a paired
     /// computer the browser shows its unavailable state; nothing opens on
     /// the phone's own network.
-    func openLegacyLink(_ url: URL, session record: SessionRecord?, machine: MachineRecord?, machines: [MachineRecord], settings: LocalSettings, context: AppContext) {
+    func openLegacyLink(_ url: URL, session record: SessionRecord?, machine: MachineRecord?, settings: LocalSettings, context: AppContext) {
         guard BrowserPolicy.route(url) != .system else { UIApplication.shared.open(url); return }
         let computers = Self.legacyLinkComputers(context.account)
         func browser(_ id: String, _ workspace: LegacyBrowserWorkspace) -> BrowserViewController {
@@ -20,7 +19,7 @@ extension UIViewController {
             let client = session?.client
             return BrowserViewController(url: url, session: session, workspace: client.map { client in { try await workspace.find(client) } })
         }
-        switch LegacyBrowserRoute.resolve(session: record, machine: machine, machines: machines, computers: computers, settings: settings) {
+        switch LegacyBrowserRoute.resolve(session: record, machine: machine, computers: computers, settings: settings) {
         case .computer(let id, let workspace):
             presentBrowser(browser(id, workspace))
         case .unavailable:

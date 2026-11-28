@@ -158,11 +158,11 @@ extension LegacyChatViewController {
         let machineId = record.flatMap(LegacyBrowserRoute.machineId)
         let store = account.store
         Task { @MainActor [weak self] in
-            let (machine, machines) = await Task.detached(priority: .userInitiated) {
-                (machineId.flatMap { try? store.machine(id: $0) }, (try? store.machines()) ?? [])
+            let machine = await Task.detached(priority: .userInitiated) {
+                machineId.flatMap { try? store.machine(id: $0) }
             }.value
             guard let self else { return }
-            openLegacyLink(url, session: record, machine: machine, machines: machines, settings: account.localSettings, context: context)
+            openLegacyLink(url, session: record, machine: machine, settings: account.localSettings, context: context)
         }
     }
 }

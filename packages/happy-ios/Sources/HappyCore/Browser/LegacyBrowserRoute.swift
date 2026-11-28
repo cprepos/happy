@@ -16,14 +16,14 @@ public enum LegacyBrowserRoute: Sendable {
     case unavailable
 
     /// The route for `session` on `machine` (nil when the store has none),
-    /// `machines` being every machine the store has, among `computers`.
+    /// among `computers`.
     /// A session not yet read names no machine or folder: the person is
     /// asked, and the first host workspace is used.
-    public static func resolve(session: SessionRecord?, machine: MachineRecord?, machines: [MachineRecord], computers: [LegacyLinkComputer], settings: LocalSettings) -> LegacyBrowserRoute {
+    public static func resolve(session: SessionRecord?, machine: MachineRecord?, computers: [LegacyLinkComputer], settings: LocalSettings) -> LegacyBrowserRoute {
         let workspace = session.map(LegacyBrowserWorkspace.init(session:)) ?? LegacyBrowserWorkspace(sessionID: "", path: nil)
         switch LegacyLinkRoute.resolve(
             machineId: session.flatMap(machineId), machineName: session.flatMap { LegacyLinkRoute.machineName(session: $0, machine: machine) },
-            agentNodeName: LegacyLinkRoute.agentNodeName(machine, among: machines), computers: computers, settings: settings
+            computers: computers, settings: settings
         ) {
         case .computer(let id): return .computer(id, workspace: workspace)
         case .ask(let choices): return .ask(choices, workspace: workspace)

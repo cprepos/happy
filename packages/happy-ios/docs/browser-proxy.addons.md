@@ -16,24 +16,20 @@ chat's workspace), before the `CONNECT /v0/workspaces/:id/proxy` bullet.
   `metadata.machineId` in the account's machines, named as home names it
   (`SessionList.hostName`: `displayName`, else `host`, else the session's own
   `metadata.host`). In order:
-  1. The paired computer whose node name equals the machine's
-     `metadata.happyAgent.nodeName` (compared as in 3). happy-cli's daemon
-     publishes it from the Happy Agent sharing its `~/.happy`, so it is the
-     same computer whatever either is called. Older daemons omit it.
-  2. A computer the person picked for that machine before, while it is still
+  1. A computer the person picked for that machine before, while it is still
      paired. One no longer paired is dropped from local settings
      (`relayLinkComputers`, relay machine id to agent connection id) and the
      rest decides again.
-  3. The one paired computer whose name matches the machine's, trimmed and in
+  2. The one paired computer whose name matches the machine's, trimmed and in
      any case, both read through `AgentName.friendly` as computers are shown
      (a relay `prep-pro`, `Prep Pro` or `prep-pro.local` matches the node
      `prep-pro`).
-  4. Otherwise, with at least one paired computer (no match, or several), the
+  3. Otherwise, with at least one paired computer (no match, or several), the
      person is asked before anything loads: "Open links from <machine>
      through", one button per paired computer by name, and Cancel. The pick is
      kept for the machine; the Machine screen shows "Links open through
      <computer>", and tapping that row (Ask Next Time) forgets it.
-  5. No paired computer (revoked ones and hidden ones don't count): the
+  4. No paired computer (revoked ones and hidden ones don't count): the
      unavailable state, as above. There is no default computer.
 
 ## The browser screen: pull to refresh (replaces upstream's sentence)

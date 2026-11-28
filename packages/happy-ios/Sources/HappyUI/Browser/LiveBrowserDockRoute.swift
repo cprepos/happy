@@ -115,11 +115,11 @@ extension LiveBrowserDock {
             guard let record = identity.record else { return nil }
             let machineId = LegacyBrowserRoute.machineId(record)
             let store = account.store
-            let (machine, machines) = await Task.detached(priority: .userInitiated) {
-                (machineId.flatMap { try? store.machine(id: $0) }, (try? store.machines()) ?? [])
+            let machine = await Task.detached(priority: .userInitiated) {
+                machineId.flatMap { try? store.machine(id: $0) }
             }.value
             let route = LegacyBrowserRoute.resolve(
-                session: record, machine: machine, machines: machines,
+                session: record, machine: machine,
                 computers: UIViewController.legacyLinkComputers(context.account), settings: account.localSettings
             )
             let id: String?
