@@ -3,10 +3,12 @@ import UIKit
 
 /// Our addition to the account switcher, kept out of AccountSwitcher.swift
 /// so upstream merges do not conflict there: while the link isn't live, a
-/// tap on its status runs the screen's refresh. Without the phone's drawer
-/// (`onTap` nil) the menu is then a long press away; with it, the same tap
-/// still opens the drawer, as upstream's does, and the refresh runs too.
-/// Online, a tap does what upstream's does.
+/// tap on its status also runs the screen's refresh. The tap itself still
+/// does what upstream's does: it opens the accounts' menu, or, with the
+/// phone's drawer (`onTap`), the drawer. The menu is never only a long
+/// press away: on a computer whose link stays down (one that is off, or
+/// whose server cannot start), the header was otherwise the one way out
+/// that no longer answered a tap, and switching away needed Settings.
 extension AccountSwitcher {
     /// Where the switcher keeps the screen's refresh.
     private static var onRefreshKey: UInt8 = 0
@@ -20,19 +22,21 @@ extension AccountSwitcher {
         }
     }
 
-    /// The tap's own action: the refresh, while the link isn't live.
-    /// Called once, from `init`.
+    /// The refresh, while the link isn't live, on the tap that opens the
+    /// drawer (`.primaryActionTriggered`) or the menu
+    /// (`.menuActionTriggered`, sent as the menu comes up). Called once,
+    /// from `init`.
     func addRefreshAction() {
         view.addAction(UIAction { [weak self] _ in
             guard let self, link != .online else { return }
             onRefresh?()
-        }, for: .primaryActionTriggered)
+        }, for: [.primaryActionTriggered, .menuActionTriggered])
     }
 
-    /// Whether a tap opens the menu: never with the drawer's tap (upstream's
-    /// `onTap` took the menu off), nor while a refresh is what a tap does.
+    /// Whether a tap opens the menu: always but with the drawer's tap
+    /// (upstream's `onTap` took the menu off), whatever the link.
     func updatePrimaryAction() {
-        view.showsMenuAsPrimaryAction = onTap == nil && (link == .online || onRefresh == nil)
+        view.showsMenuAsPrimaryAction = onTap == nil
     }
 }
 #endif
