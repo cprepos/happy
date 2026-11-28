@@ -264,14 +264,12 @@ export async function claudeLocal(opts: {
             // Prepare environment variables
             // Note: Local mode uses global Claude installation with --session-id flag
             // Launcher only intercepts fetch for thinking state tracking
-            // HAPPY_MANAGED tells Happy's Claude Desktop plugin hooks that this
-            // Claude already belongs to Happy, so they do not adopt it again.
             // Session-scoped launch values (HAPPY_RECONNECT_* and friends)
             // never reach the agent, so nothing it runs can join this session.
             const env = {
                 ...sanitizeSessionEnvironment(process.env),
                 ...opts.claudeEnvVars,
-                HAPPY_MANAGED: '1'
+                HAPPY_MANAGED: '1' // addons: the desktop plugin's hooks do not adopt this Claude again
             }
 
             if (opts.mcpServers && Object.keys(opts.mcpServers).length > 0) {

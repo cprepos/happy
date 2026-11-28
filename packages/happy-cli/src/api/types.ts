@@ -150,9 +150,7 @@ export const MachineMetadataSchema = z.object({
     agy: z.boolean().optional(),
     // Optional for the same reason as agy.
     opencode: z.boolean().optional(),
-    // Claude Desktop: the app is installed and running and Happy's plugin is
-    // installed in it. Optional for the same reason as agy.
-    'claude-desktop': z.boolean().optional(),
+    'claude-desktop': z.boolean().optional(), // addons: src/addons/desktopDetect.ts
     detectedAt: z.number(),
   }).optional(),
   resumeSupport: z.object({
@@ -345,19 +343,8 @@ export type Metadata = {
   archivedBy?: string,
   archiveReason?: string,
   flavor?: string
-  /**
-   * The app that owns the agent process, when it is not Happy. Flavor stays
-   * 'claude' for Claude Desktop sessions so every Claude renderer still
-   * applies; this only changes the harness the apps show.
-   */
-  harness?: 'claude-desktop'
-  /**
-   * Claude Desktop only: the earlier transcript is loaded on demand
-   * (`desktop-load-history` RPC). `before` counts the transcript entries
-   * `[0, before)` not loaded yet; absent or 0 means nothing to load.
-   * See docs/plans/happyify-desktop-sync.md, "Contract: on-demand history".
-   */
-  desktopHistory?: { before: number }
+  harness?: 'claude-desktop' // addons: the app that owns the agent process; flavor stays 'claude'
+  desktopHistory?: { before: number } // addons: transcript entries [0, before) not loaded yet (docs/plans/happyify-desktop-sync.md)
   sandbox?: SandboxConfig | null
   dangerouslySkipPermissions?: boolean | null
   /** Lineage for sessions created via the fork / duplicate flow. */

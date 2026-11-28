@@ -614,7 +614,7 @@ export class ApiMachineClient {
             || prev.openclaw !== newAvailability.openclaw
             || prev.agy !== newAvailability.agy
             || prev.opencode !== newAvailability.opencode
-            || prev['claude-desktop'] !== newAvailability['claude-desktop'];
+            || prev['claude-desktop'] !== newAvailability['claude-desktop']; // addons
         const resumeSupportChanged = !prevResume
             || prevResume.rpcAvailable !== newResumeSupport.rpcAvailable
             || prevResume.happyAgentAuthenticated !== newResumeSupport.happyAgentAuthenticated;
