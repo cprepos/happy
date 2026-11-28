@@ -6,9 +6,8 @@ import HappyWire
 import UIKit
 
 /// Settings › Appearance (app/(app)/settings/appearance.tsx), iOS rows only:
-/// theme, language, chat, avatars, input and display. Enter to send is a
-/// hardware keyboard's here (`SendShortcut`); the web-only command palette
-/// is left out, as on an iPhone. So is
+/// theme, language, chat, avatars, input and display. The web-only rows
+/// (Enter to send, command palette) are left out, as on an iPhone. So is
 /// Avatar Style: every avatar without a picture wears its placeholder
 /// (`AvatarPlaceholder`) whichever style is set, so only Black & White
 /// Avatars changes how they look, and this app's own Animated Avatars
@@ -172,30 +171,19 @@ public final class SettingsAppearanceViewController: UIViewController {
             icon: "analytics-outline",
             tint: purple
         )
-        // This device's own (`LocalSettings.enterToSend`), not the web's
-        // synced Enter to send; the composers read it as they list their keys.
-        // Its subtitle says what Return does now, so it is rebuilt at once.
-        let enterToSendOn = session.localSettings.enterToSend
-        let enterToSend = toggles.row(
-            "hardwareKeyboardEnterToSend",
-            title: Strings.SettingsFeatures.enterToSend,
-            subtitle: enterToSendOn ? Strings.SettingsFeatures.enterToSendEnabled : Strings.SettingsFeatures.enterToSendDisabled,
-            icon: ItemIcon(.ionicons("return-down-forward-outline"), tint: purple),
-            isOn: enterToSendOn
-        ) { [weak self] on in
-            self?.session.localSettings.enterToSend = on
-            self?.rebuild()
-        }
-        sections.append(ItemGroupView(title: Strings.SettingsAppearance.input, footer: Strings.SettingsAppearance.inputDescription, rows: [contextSize, enterToSend]))
+        sections.append(ItemGroupView(title: Strings.SettingsAppearance.input, footer: Strings.SettingsAppearance.inputDescription, rows: [contextSize, Self.enterToSendRow(session, toggles, tint: purple) { [weak self] in self?.rebuild() }])) // addons
+        // ItemGroup counts the empty web-only slot after it, so the row keeps
+        // its divider on iOS.
+        contextSize.showsDivider = true
 
         let grouping = settings.sessionListGrouping
         sections.append(ItemGroupView(title: Strings.SettingsAppearance.display, footer: Strings.SettingsAppearance.displayDescription, rows: [
             ItemRowView(
                 title: Strings.SessionsFilter.groupingTitle,
-                detail: Strings.SessionsFilter.title(grouping),
+                detail: Strings.SessionsFilter.title(grouping), // addons: Group by Host
                 icon: ItemIcon(.ionicons("list-outline"), tint: purple)
             ) { [weak self] in
-                self?.set("sessionListGrouping", .string(grouping.next.rawValue))
+                self?.set("sessionListGrouping", .string(grouping.next.rawValue)) // addons: Group by Host
                 self?.rebuild()
             },
             toggle(

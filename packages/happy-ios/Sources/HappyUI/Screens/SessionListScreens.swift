@@ -28,7 +28,7 @@ final class SessionListViewController: UIViewController {
     private typealias Item = HomeListRow
 
     private let context: AppContext
-    let session: AccountSession
+    let session: AccountSession // addons: read by +Addons
     private(set) var model = HomeListModel.empty
     /// Opens home's composer on a project's new workspace
     /// (`requestHomeDockFocus`); false when there is no dock to open.
@@ -36,7 +36,7 @@ final class SessionListViewController: UIViewController {
     /// A project's worktrees were shown or hidden (`expandedProjects`
     /// changed): the owner derives the rows again.
     var onExpandedProjectsChange: (() -> Void)?
-    let rendered = HomeUltraListView()
+    let rendered = HomeUltraListView() // addons: read by +Addons
     private lazy var ultraList = HomeUltraListAdapter(view: rendered, pictures: session.avatarPictures)
     private var archiveModels: HomeArchiveModels?
     private var archiveReceiptTask: Task<Void, Never>?
@@ -106,8 +106,7 @@ final class SessionListViewController: UIViewController {
             switch self.row(id) {
             case .flat(.session(let row))? where !row.archived:
                 if !row.avatar.isTask { self.actions.archive(row.id) } else if row.leaves { self.actions.leave(row.id) }
-            case .project(.chat(let row))?:
-                self.actions.archive(row.id)
+            case .project(.chat(let row))?: self.actions.archive(row.id) // addons: Group by Host
             case .project(.task(let row))? where row.leaves:
                 self.actions.leave(row.id)
             default:
@@ -420,7 +419,7 @@ final class SessionListViewController: UIViewController {
     private func hold(_ id: HomeListRow.ID) {
         guard context.account.session === session, let item = self.row(id) else { return }
         switch item {
-        case .flat(.session(let row)), .project(.chat(let row)), .project(.task(let row)): actions.present(sessionId: row.id)
+        case .flat(.session(let row)), .project(.chat(let row)), .project(.task(let row)): actions.present(sessionId: row.id) // addons: Group by Host
         case .project(.project(let entry)): showProjectActions(entry)
         default: break
         }

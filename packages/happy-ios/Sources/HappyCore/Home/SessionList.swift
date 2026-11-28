@@ -90,10 +90,7 @@ public struct SessionRow: Equatable, Sendable {
     /// Which harness runs this chat, by product name: Claude Code, Codex.
     /// Nil on rows that don't draw it (`HomeListModel`).
     public var harnessName: String? = nil
-    /// The computer a chat runs on, on the flat list of an account whose
-    /// chats span more than one (`SessionList.spansHosts`). Nil otherwise,
-    /// on a bot, and on every other list.
-    public var hostName: String? = nil
+    public var hostName: String? = nil // addons: the flat list's computer (SessionList+Addons)
     /// The line counts Happy Agent publishes for the session's checkout,
     /// drawn at the end of the workspace's row (RigGitLineChanges); nil
     /// for a clean comparison and for every other agent.
@@ -196,9 +193,9 @@ public struct SessionList: Equatable, Sendable {
         }
         archived.sort(by: Self.precedes)
 
-        let showsHosts = Self.spansHosts(live + archived)
+        let showsHosts = Self.spansHosts(live + archived) // addons
         func row(_ session: SessionRecord, archived: Bool, divider: Bool) -> SessionRow {
-            var built = Self.row(
+            var built = Self.row( // addons: var built
                 session,
                 archived: archived,
                 showsDivider: divider,
@@ -207,8 +204,8 @@ public struct SessionList: Equatable, Sendable {
                 showFlavorIcons: settings.showFlavorIcons,
                 formatter: formatter
             )
-            if showsHosts, !session.isBot { built.hostName = Self.hostName(session, machines: machines) }
-            return built
+            if showsHosts, !session.isBot { built.hostName = Self.hostName(session, machines: machines) } // addons
+            return built // addons
         }
 
         var items: [Item] = live.enumerated().map { index, session in
@@ -246,7 +243,7 @@ public struct SessionList: Equatable, Sendable {
         self.grouping = settings.sessionListGrouping
         self.hasServerAgent = snapshot.machines.machines.contains { MachineChoice.isRigMachine($0.metadata) }
         self.analyticsOptOut = settings.analyticsOptOut
-        self.projects = settings.sessionListGrouping == .flat ? nil : ProjectHomeData(snapshot, clock: clock, unknownMachine: unknownMachine, grouping: settings.sessionListGrouping)
+        self.projects = settings.sessionListGrouping == .flat ? nil : ProjectHomeData(snapshot, clock: clock, unknownMachine: unknownMachine, grouping: settings.sessionListGrouping) // addons: Group by Host
     }
 
     /// Newest activity first; ties in id order so the list never shuffles.

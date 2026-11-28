@@ -97,7 +97,7 @@ public struct AccountSettings: Equatable, Sendable {
     public var avatarMonochrome: Bool { bool("avatarMonochrome") }
     public var showFlavorIcons: Bool { bool("showFlavorIcons") }
     public var sessionListGrouping: SessionListGrouping {
-        string("sessionListGrouping").flatMap(SessionListGrouping.init(rawValue:)) ?? .flat
+        string("sessionListGrouping").flatMap(SessionListGrouping.init(rawValue:)) ?? .flat // addons: .machine
     }
     public var userMessageBubbleColor: BubbleColor { BubbleColor(normalizing: string("userMessageBubbleColor")) }
     /// nil follows the device.
@@ -133,11 +133,10 @@ public enum AvatarStyle: String, CaseIterable, Sendable {
     }
 }
 
-public enum SessionListGrouping: String, CaseIterable, Sendable {
+public enum SessionListGrouping: String, CaseIterable, Sendable { // addons: CaseIterable, synthesized only in this file
     case flat
     case project
-    /// Each computer's chats as flat rows under its heading.
-    case machine
+    case machine // addons: Group by Host, each computer's chats as flat rows
 }
 
 /// utils/userMessageBubbleColor.ts presets.

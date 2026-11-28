@@ -2,9 +2,10 @@ import Foundation
 import HappyStore
 import HappyWire
 
-/// Our plugins' additions to `SessionList`: naming each row's computer
-/// when the chats span more than one, kept out of SessionList.swift so
-/// upstream merges do not conflict there.
+/// Addons to `SessionList`: naming each row's computer when the chats span
+/// more than one, kept out of SessionList.swift so upstream merges do not
+/// conflict there. `SessionRow.hostName` is that computer: nil on a bot,
+/// on a list on one computer, and on every other list.
 extension SessionList {
     /// Whether these chats run on more than one computer, the only time
     /// naming one on each row tells the reader anything (flatSessionList.ts
