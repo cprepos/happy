@@ -59,8 +59,7 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
     }
     /// The chat's red live-browser line's text, measured; nil while it
     /// is hidden. The screen draws the line on the card
-    /// (`LegacyChatScreenLayout.browser`); the status row keeps room for it
-    /// and the voice text gives way to it.
+    /// (`LegacyChatScreenLayout.browser`); the status row keeps room for it.
     var liveBrowserText: CGSize? {
         didSet {
             guard liveBrowserText != oldValue else { return }
@@ -639,7 +638,6 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
         let record = state?.session.record
         let chips = state?.newSessionChoices.map { ComposerChipSet(choices: $0, titles: Self.titles) }
             ?? ComposerChipSet(modes: modes, record: record, titles: Self.titles)
-        let canVoice = LegacyVoice.isEnabled && record != nil && !environment.sessionId.hasPrefix("pending-chat:")
         let primary = AgentInputPrimaryAction.resolve(
             hasComposerContent: hasComposerContent,
             isSendBlocked: SessionComposerRules.isSendBlocked(record),
@@ -664,12 +662,10 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
             showsStop: SessionComposerRules.canAbort(record),
             isStopBusy: isAborting,
             // SessionView passes no `isSending`: a send never spins here.
-            // Nor `onMicPress` while a call runs: the voice row reopens it.
             send: AgentInputDesktopSend(
                 hasText: card.hasContent,
                 hasComposerContent: hasComposerContent,
-                isSendBlocked: SessionComposerRules.isSendBlocked(record),
-                canVoice: canVoice && !isVoiceRunning
+                isSendBlocked: SessionComposerRules.isSendBlocked(record)
             )
         ) : nil
         card.configuration = configuration
@@ -784,24 +780,9 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
         sendPressed()
     }
 
-    /// The flat panel's send and stop are buttons of their own. With
-    /// nothing to send, send is the voice button (`handleSendPress` calls
-    /// `onMicPress`); the live content decides, as for the phone's.
+    /// The flat panel's send and stop are buttons of their own.
     func agentInputCardDidPressSend(_ card: AgentInputCardView) {
-        if !hasComposerContent, card.configuration.desktop?.send.startsVoice == true, startVoice() {
-            return
-        }
         sendPressed()
-    }
-
-    /// Starts the voice conversation, or reopens the one running; false
-    /// before the composer is on a screen.
-    @discardableResult
-    private func startVoice() -> Bool {
-        guard let host = hostViewController else { return false }
-        blur()
-        VoiceCoordinator.shared.start(account: environment.account, sessionId: environment.sessionId, presenting: host)
-        return true
     }
 
     func agentInputCardDidPressStop(_ card: AgentInputCardView) {

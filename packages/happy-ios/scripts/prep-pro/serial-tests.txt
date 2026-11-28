@@ -23,7 +23,6 @@ ScrollTrace
 /HostedHomeStaleRowsTests$
 /HostedOfflineAgentTests$
 /HostedLinkTitleTests$
-/HostedVoiceStreamTests$
 
 # UIKit classes with wall-time asserts
 /LudicrousMessageTests$

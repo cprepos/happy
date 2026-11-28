@@ -180,7 +180,7 @@ final class HostedSendShortcutTests: XCTestCase {
         XCTAssertEqual(recorder.primary, 0, "not while a send is under way")
         card.configuration.isPrimaryBusy = false
 
-        for action: AgentInputPrimaryAction in [.stop, .blocked, .voice] {
+        for action: AgentInputPrimaryAction in [.stop, .blocked, .record] {
             card.configuration.primaryAction = action
             try returnKey(in: card.textView)
             XCTAssertEqual(recorder.primary, 0, "not as \(action)")

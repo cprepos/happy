@@ -216,14 +216,14 @@ public struct LegacyChatScreenLayout: Equatable, Sendable {
             y += size
         }
         accessories = frames
-        if let card = input.composerCard, let lineHeight = ChatStatusLineLayout.height(voice: nil, browser: input.browser) {
+        if let card = input.composerCard, let lineHeight = ChatStatusLineLayout.height(browser: input.browser) {
             y += max(0, lineHeight - card.minY)
         }
         let composer = CGRect(x: band.minX, y: y, width: band.width, height: max(0, input.composerHeight))
         self.composer = composer
         let dockHeight = y + max(0, input.composerHeight)
         browser = input.composerCard.flatMap { card in
-            ChatStatusLineLayout(above: card.offsetBy(dx: composer.minX, dy: composer.minY), voice: nil, browser: input.browser)?.browser
+            ChatStatusLineLayout(above: card.offsetBy(dx: composer.minX, dy: composer.minY), browser: input.browser)?.browser
         }
 
         let restingBottom = height - input.safeArea.bottom

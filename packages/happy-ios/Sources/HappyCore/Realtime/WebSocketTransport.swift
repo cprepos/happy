@@ -9,13 +9,6 @@ public protocol WebSocketConnection: Sendable {
     /// The next text frame. Throws when the socket closes.
     func receive() async throws -> String
     func close() async
-
-    func send(binary: Data) async throws
-    /// The next frame of either kind. Throws when the socket closes.
-    func receiveFrame() async throws -> WebSocketFrame
-    func close(code: Int, reason: String) async
-    /// How the peer closed the socket; nil while open or when it is unknown.
-    var closure: WebSocketClosure? { get }
 }
 
 public protocol WebSocketConnector: Sendable {
@@ -72,30 +65,5 @@ final class URLSessionWebSocketConnection: WebSocketConnection, @unchecked Senda
 
     func close() async {
         task.cancel(with: .normalClosure, reason: nil)
-    }
-
-    func send(binary: Data) async throws {
-        try await task.send(.data(binary))
-    }
-
-    func receiveFrame() async throws -> WebSocketFrame {
-        switch try await task.receive() {
-        case .string(let text):
-            return .text(text)
-        case .data(let data):
-            return .binary(data)
-        @unknown default:
-            throw WebSocketError.binaryFrameUnsupported
-        }
-    }
-
-    func close(code: Int, reason: String) async {
-        let closeCode = URLSessionWebSocketTask.CloseCode(rawValue: code) ?? .normalClosure
-        task.cancel(with: closeCode, reason: Data(reason.utf8))
-    }
-
-    var closure: WebSocketClosure? {
-        guard task.closeCode != .invalid else { return nil }
-        return WebSocketClosure(code: task.closeCode.rawValue, reason: task.closeReason.map { String(decoding: $0, as: UTF8.self) } ?? "")
     }
 }

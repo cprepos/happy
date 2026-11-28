@@ -92,7 +92,7 @@ public struct LiveBrowserApprovalBarLayout: Equatable, Sendable {
         /// the top of the controls at the bottom, if any.
         case fullScreen(picture: CGRect, phone: Bool, held: Bool, strip: CGRect?, floor: CGFloat? = nil)
         /// The chat: the composer card, and the top of what stands on it
-        /// (the status line, the voice strip or the keyboard).
+        /// (the status line or the keyboard).
         case chat(card: CGRect, anchor: CGFloat)
     }
 

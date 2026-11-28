@@ -22,21 +22,21 @@ final class SendShortcutTests: XCTestCase {
         XCTAssertTrue(SendShortcut.allows(primary: .send, busy: false))
         // A send under way, or the home dock starting a session.
         XCTAssertFalse(SendShortcut.allows(primary: .send, busy: true))
-        for action: AgentInputPrimaryAction in [.idle, .stop, .blocked, .voice] {
+        for action: AgentInputPrimaryAction in [.idle, .stop, .blocked, .record] {
             XCTAssertFalse(SendShortcut.allows(primary: action, busy: false), "\(action)")
         }
     }
 
     func testTheRoundButtonFollowsTheComposer() {
-        func allows(content: Bool, working: Bool = false, blocked: Bool = false, voice: Bool = false) -> Bool {
+        func allows(content: Bool, working: Bool = false, blocked: Bool = false, record: Bool = false) -> Bool {
             SendShortcut.allows(primary: .resolve(
                 hasComposerContent: content, isSendBlocked: blocked, isSendDisabled: false,
-                showAbortButton: working, canAbort: true, canVoice: voice
+                showAbortButton: working, canAbort: true, canRecord: record
             ), busy: false)
         }
         XCTAssertFalse(allows(content: false), "an empty box")
         XCTAssertFalse(allows(content: false, working: true), "an empty box is Stop")
-        XCTAssertFalse(allows(content: false, voice: true), "an empty box is voice")
+        XCTAssertFalse(allows(content: false, record: true), "an empty box is the microphone")
         XCTAssertFalse(allows(content: true, blocked: true), "the agent refuses steering")
         XCTAssertTrue(allows(content: true))
         XCTAssertTrue(allows(content: true, working: true), "a follow-up queues")
@@ -46,7 +46,6 @@ final class SendShortcutTests: XCTestCase {
         XCTAssertTrue(SendShortcut.allows(desktop: AgentInputDesktopSend(hasText: true, hasComposerContent: true, isSendBlocked: false)))
         XCTAssertTrue(SendShortcut.allows(desktop: AgentInputDesktopSend(hasText: false, hasComposerContent: true, isSendBlocked: false)), "pictures alone")
         XCTAssertFalse(SendShortcut.allows(desktop: AgentInputDesktopSend(hasText: false, hasComposerContent: false, isSendBlocked: false)), "empty")
-        XCTAssertFalse(SendShortcut.allows(desktop: AgentInputDesktopSend(hasText: false, hasComposerContent: false, isSendBlocked: false, canVoice: true)), "voice")
         XCTAssertFalse(SendShortcut.allows(desktop: AgentInputDesktopSend(hasText: true, hasComposerContent: true, isSendBlocked: false, isSending: true)), "sending")
         XCTAssertFalse(SendShortcut.allows(desktop: AgentInputDesktopSend(hasText: true, hasComposerContent: true, isSendBlocked: false, isSendDisabled: true)), "disabled")
         XCTAssertFalse(SendShortcut.allows(desktop: AgentInputDesktopSend(hasText: true, hasComposerContent: true, isSendBlocked: true)), "refused")

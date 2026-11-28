@@ -6,32 +6,6 @@ Each section says where it goes in `AGENTS.md` and whether it replaces
 upstream's text there or adds to it. Where this file and `AGENTS.md` differ,
 this file wins.
 
-## Scope: voice (replaces upstream's "Voice in a Happy account's sessions is off" bullet)
-
-This bullet replaces upstream's `LegacyVoice` bullet in Scope ("Voice in a
-Happy account's sessions is off"): in this fork voice is on.
-
-- **Voice mode is included by the current product request, on two backends.**
-  `GET /v1/voice/config` says which the account's server offers (a 404 is an
-  older server, treated as ElevenLabs only; any other failure fails the call),
-  and the synced `voiceBackend` setting chooses; null follows the server's
-  default. See the repo's `docs/voice-architecture.md`.
-  - **`stream`.** `VoiceStreamClient` speaks the server's `/v1/voice/stream`,
-    the protocol happy-app uses, and `StreamVoiceConnection` joins it to
-    `VoiceAudioEngine`, on `AVAudioEngine`. LiveKit stays behind the server, so
-    this needs no SDK.
-  - **`elevenlabs`.** The official ElevenLabs Swift SDK provides WebRTC
-    microphone and speaker transport. Happy's authenticated backend alone
-    grants its free or subscribed allowance; a missing client RevenueCat
-    configuration never prevents a valid grant. A user's own agent needs no
-    grant.
-
-  On both, voice stops on background, account switch/sign-out, audio
-  interruption or headphone removal, and client tools use the existing outbox
-  and permission RPCs.
-  In this fork `LegacyVoice.isEnabled` defaults to on, so the relay voice
-  above stays reachable; upstream ships it off.
-
 ## Scope: push signing (replaces upstream's "Signing." sub-bullet)
 
 This replaces the "Signing." sub-bullet under Scope's push notifications

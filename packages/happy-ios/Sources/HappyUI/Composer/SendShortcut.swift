@@ -16,7 +16,7 @@ import UIKit
 /// hands `fire` whether its send button could be pressed now and that
 /// button's own action, so the shortcut never sends what the button
 /// wouldn't (an empty box, a picture still uploading, a send under way,
-/// voice instead of send). A plain Return the box can't send is swallowed,
+/// the microphone instead of send). A plain Return the box can't send is swallowed,
 /// as ⌘↩ is.
 ///
 /// While an input method is composing (Japanese, Chinese: `markedTextRange`)
@@ -41,14 +41,14 @@ public enum SendShortcut {
         return true
     }
 
-    /// The card's round button sends: not Stop, voice, a refused send, an
+    /// The card's round button sends: not Stop, the microphone, a refused send, an
     /// idle button or one that is busy.
     public static func allows(primary action: AgentInputPrimaryAction, busy: Bool) -> Bool {
         action == .send && !busy
     }
 
     /// The flat panel's send sends: enabled, and its arrow rather than
-    /// voice, the lock or a spinner.
+    /// the lock or a spinner.
     public static func allows(desktop send: AgentInputDesktopSend) -> Bool {
         send.isEnabled && send.glyph == .arrow
     }
