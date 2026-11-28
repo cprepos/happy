@@ -7,16 +7,16 @@ cloud dependencies. Everything runs on your LAN.
 
 | Component | What it does | Runs on |
 |---|---|---|
-| **happy-server** + Postgres | API server, WebSocket sync, voice relay | Any Linux box (Docker) |
+| **happy-server** + Postgres | API server, WebSocket sync, voice token and usage routes | Any Linux box (Docker) |
 | **happy-cli** | Agent daemon (Claude, OpenCode, etc.) | Same Linux box or any machine with Claude Code |
 | **Webapp** | Browser client at your server URL | Served by happy-server from `selfhost/webapp/` when present |
 | **iOS app** | Native iPhone and iPad client (`packages/happy-ios`) | Built on a Mac with Xcode |
 | **Voice pipeline** | LiveKit + voice agent worker, STT → LLM → TTS | Apple Silicon Mac (launchd); token server in Docker |
 
 The server here is the TypeScript one (`packages/happy-server`), built by
-`selfhost/Dockerfile.server`: it carries the addon voice routes, which the
-Rust server in the root `Dockerfile.server` (see `docs/deployment.md`) lacks.
-`docker-compose.yml` runs it beside Postgres with local file storage, no Redis
+`selfhost/Dockerfile.server`; the Rust server (`happy-server-rs`, compose
+profile `rs`, see `docs/deployment.md`) is the alternative. Both serve only
+upstream's voice routes. `docker-compose.yml` runs the server beside Postgres with local file storage, no Redis
 or S3; its image includes FFmpeg and Python for media processing.
 
 ## Architecture
