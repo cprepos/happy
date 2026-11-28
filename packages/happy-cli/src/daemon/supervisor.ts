@@ -51,6 +51,31 @@ export function detectDaemonSupervisor(
   return null;
 }
 
+/**
+ * Environment variables that belong to the daemon process itself. A session
+ * child must never inherit them, or it would believe it is the supervised
+ * daemon.
+ */
+export const DAEMON_SCOPED_ENV_KEYS = [
+  DAEMON_SUPERVISOR_ENV,
+] as const;
+
+/**
+ * `env` without the daemon's own supervision values. launchd also names the
+ * job in XPC_SERVICE_NAME, which detectDaemonSupervisor reads for daemons
+ * installed before HAPPY_DAEMON_SUPERVISOR existed; any other job name stays.
+ */
+export function withoutDaemonScopedEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const child: NodeJS.ProcessEnv = { ...env };
+  for (const key of DAEMON_SCOPED_ENV_KEYS) {
+    delete child[key];
+  }
+  if (child.XPC_SERVICE_NAME === LAUNCHD_DAEMON_LABEL) {
+    delete child.XPC_SERVICE_NAME;
+  }
+  return child;
+}
+
 /** Exit code that tells a service manager to start the daemon again (EX_TEMPFAIL). */
 export const SUPERVISED_HANDOFF_EXIT_CODE = 75;
 

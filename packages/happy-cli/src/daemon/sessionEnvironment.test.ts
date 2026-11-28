@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
     buildSessionChildEnvironment,
     consumeSessionScopedEnv,
-    DAEMON_SCOPED_ENV_KEYS,
     sanitizeSessionEnvironment,
     SESSION_SCOPED_ENV_KEYS,
     sessionEnvironmentKeysToUnset,
     wrapTmuxCommandWithSessionEnvironmentSanitizer,
 } from './sessionEnvironment';
+import { DAEMON_SCOPED_ENV_KEYS } from './supervisor';
 
 function contaminatedEnvironment(): NodeJS.ProcessEnv {
     return {

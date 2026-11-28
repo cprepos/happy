@@ -1,3 +1,5 @@
+import { withoutDaemonScopedEnv } from './supervisor'; // addons
+
 /**
  * Environment variables that identify one particular Happy or provider
  * session. A daemon can live much longer than the session that created it, so
@@ -16,15 +18,6 @@ export const SESSION_SCOPED_ENV_KEYS = [
     'HAPPY_FORK_CODEX_THREAD_ID',
     'HAPPY_SIDE_CHAT',
     'CODEX_THREAD_ID',
-] as const;
-
-/**
- * Environment variables that belong to the daemon process itself. A session
- * child must never inherit them, or it would believe it is the supervised
- * daemon.
- */
-export const DAEMON_SCOPED_ENV_KEYS = [
-    'HAPPY_DAEMON_SUPERVISOR',
 ] as const;
 
 export interface SessionReconnectEnv {
@@ -115,19 +108,8 @@ export function buildSessionChildEnvironment(
     ambientEnv: NodeJS.ProcessEnv = process.env,
     explicitEnv: NodeJS.ProcessEnv = {},
 ): NodeJS.ProcessEnv {
-    const child: NodeJS.ProcessEnv = {
-        ...sanitizeSessionEnvironment(ambientEnv),
-    };
-    for (const key of DAEMON_SCOPED_ENV_KEYS) {
-        delete child[key];
-    }
-    // launchd names the job in XPC_SERVICE_NAME, which detectDaemonSupervisor
-    // reads for daemons installed before HAPPY_DAEMON_SUPERVISOR existed.
-    if (child.XPC_SERVICE_NAME === 'com.happy.cli-daemon') {
-        delete child.XPC_SERVICE_NAME;
-    }
     return {
-        ...child,
+        ...withoutDaemonScopedEnv(sanitizeSessionEnvironment(ambientEnv)), // addons
         ...explicitEnv,
     };
 }
