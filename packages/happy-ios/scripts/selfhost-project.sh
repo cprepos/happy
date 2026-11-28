@@ -22,6 +22,8 @@
 #   SELFHOST_CALL_TOKEN_URL, SELFHOST_CALL_LIVEKIT_URL, SELFHOST_CALL_AGENT_ID
 #                                        the call's own server and agent; see
 #                                        scripts/call-server-plist.sh
+#   SELFHOST_CALL_MINUTES                call minutes per 30 days (default 999;
+#                                        empty keeps upstream's limits); same script
 #
 # Options:
 #   --plists-only   Validate and write the plists; don't run xcodegen.

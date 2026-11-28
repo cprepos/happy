@@ -10,7 +10,8 @@
 # COMMIT defaults to HEAD of this repo. Other knobs are passed through to the
 # Mac scripts: WORKERS CLEAN CACHE DEVICE RETRY KEEP_SIMS WAIT_FOREIGN WAIT_MAX.
 # Device builds take SELFHOST_CALL_TOKEN_URL SELFHOST_CALL_LIVEKIT_URL
-# SELFHOST_CALL_AGENT_ID here, on this side (scripts/call-server-plist.sh).
+# SELFHOST_CALL_AGENT_ID SELFHOST_CALL_MINUTES (default 999) here, on this
+# side (scripts/call-server-plist.sh).
 set -euo pipefail
 
 HOST=${HOST:-prep-pro}
@@ -61,7 +62,8 @@ open(os.path.join(p, "App/Happy.entitlements"), "w").write(
 PY
     # The call goes to our own ElevenLabs-compatible server, with its agent
     # (SELFHOST_CALL_* in scripts/call-server-plist.sh), so Preview's
-    # "Require the voice agent" check passes on the agent ID itself.
+    # "Require the voice agent" check passes on the agent ID itself, and with
+    # the call time SELFHOST_CALL_MINUTES gives.
     local variant info
     for variant in Development Preview Production; do
       info="$stage/packages/happy-ios/App/Info-$variant.plist"

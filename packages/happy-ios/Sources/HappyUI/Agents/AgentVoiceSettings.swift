@@ -28,7 +28,7 @@ struct AgentVoiceStatus: Equatable {
         #if DEBUG
         if let fixture = fixture(ProcessInfo.processInfo.environment["HAPPY_VOICE_SETTINGS_FIXTURE"], now: now) { return fixture }
         #endif
-        let allowance = CallAllowance(period: { Offers.shared.month() })
+        let allowance = CallServer.allowance(period: { Offers.shared.month() })
         let time = now.timeIntervalSince1970
         let remaining = allowance.remaining(at: time)
         let freeAgain = remaining > 0 ? nil : allowance.freeAgain(after: time).flatMap { $0 > time ? Date(timeIntervalSince1970: $0) : nil }

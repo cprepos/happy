@@ -124,7 +124,7 @@ final class SelfHostBuildTests: XCTestCase {
             let changed: Set<String> = [
                 "CFBundleDisplayName", "NSCameraUsageDescription", "NSLocalNetworkUsageDescription",
                 "UIBackgroundModes", ServerConfig.bakedServerURLInfoKey, SelfHostBuild.pushDisabledInfoKey,
-                "HappyCallAgentID", "HappyCallTokenURL", "HappyCallLiveKitURL",
+                "HappyCallAgentID", "HappyCallTokenURL", "HappyCallLiveKitURL", "HappyCallMinutes",
             ]
             XCTAssertEqual(Set(selfHost.keys).subtracting(changed), Set(normal.keys).subtracting(changed), variant)
             for key in Set(normal.keys).subtracting(changed) {
@@ -157,6 +157,7 @@ final class SelfHostBuildTests: XCTestCase {
             XCTAssertEqual(info["HappyCallTokenURL"] as? String,
                            "https://happy.girthbass.duckdns.org/elevenlabs/v1/convai/conversation/token", variant)
             XCTAssertEqual(info["HappyCallLiveKitURL"] as? String, "wss://happy.girthbass.duckdns.org/elevenlabs", variant)
+            XCTAssertEqual(info["HappyCallMinutes"] as? String, "999", variant)
         }
     }
 
@@ -165,19 +166,23 @@ final class SelfHostBuildTests: XCTestCase {
             "SELFHOST_CALL_TOKEN_URL": "http://192.168.2.10:8080/token?a=1&b=2",
             "SELFHOST_CALL_LIVEKIT_URL": "ws://192.168.2.56:7880",
             "SELFHOST_CALL_AGENT_ID": "agent_other",
+            "SELFHOST_CALL_MINUTES": "45",
         ])
         XCTAssertEqual(run.status, 0, run.stderr)
         var info = try plist(at: run.output.appendingPathComponent("Info-Preview.plist"))
         XCTAssertEqual(info["HappyCallTokenURL"] as? String, "http://192.168.2.10:8080/token?a=1&b=2")
         XCTAssertEqual(info["HappyCallLiveKitURL"] as? String, "ws://192.168.2.56:7880")
         XCTAssertEqual(info["HappyCallAgentID"] as? String, "agent_other")
+        XCTAssertEqual(info["HappyCallMinutes"] as? String, "45")
 
-        run = try generate(["SELFHOST_CALL_TOKEN_URL": "", "SELFHOST_CALL_LIVEKIT_URL": "", "SELFHOST_CALL_AGENT_ID": ""])
+        run = try generate(["SELFHOST_CALL_TOKEN_URL": "", "SELFHOST_CALL_LIVEKIT_URL": "", "SELFHOST_CALL_AGENT_ID": "",
+                            "SELFHOST_CALL_MINUTES": ""])
         XCTAssertEqual(run.status, 0, run.stderr)
         info = try plist(at: run.output.appendingPathComponent("Info-Preview.plist"))
         XCTAssertNil(info["HappyCallTokenURL"])
         XCTAssertNil(info["HappyCallLiveKitURL"])
         XCTAssertEqual(info["HappyCallAgentID"] as? String, "$(HAPPY_CALL_AGENT_V3_ID)")
+        XCTAssertNil(info["HappyCallMinutes"])
     }
 
     func testABadCallServerIsRefused() throws {
@@ -185,6 +190,9 @@ final class SelfHostBuildTests: XCTestCase {
         try assertRefused(["SELFHOST_CALL_LIVEKIT_URL": "https://happy.example.test/elevenlabs"], mentioning: "SELFHOST_CALL_LIVEKIT_URL")
         try assertRefused(["SELFHOST_CALL_LIVEKIT_URL": ""], mentioning: "neither")
         try assertRefused(["SELFHOST_CALL_AGENT_ID": "agent-other"], mentioning: "SELFHOST_CALL_AGENT_ID")
+        for minutes in ["0", "-5", "1.5", "ten", "007", " 999"] {
+            try assertRefused(["SELFHOST_CALL_MINUTES": minutes], mentioning: "SELFHOST_CALL_MINUTES")
+        }
     }
 
     func testValuesAreEscapedForTheXML() throws {

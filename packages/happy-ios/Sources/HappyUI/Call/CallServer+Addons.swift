@@ -1,4 +1,5 @@
 import Foundation
+import HappyCore
 #if canImport(ElevenLabs)
 import ElevenLabs
 #endif
@@ -15,6 +16,39 @@ public enum CallServer {
     public static let tokenURLInfoKey = "HappyCallTokenURL"
     /// Info.plist key of the LiveKit address the call's media goes to.
     public static let liveKitURLInfoKey = "HappyCallLiveKitURL"
+    /// Info.plist key of the build's call minutes (`SELFHOST_CALL_MINUTES`).
+    public static let minutesInfoKey = "HappyCallMinutes"
+
+    /// The build's call time, in seconds, or nil when the build names none
+    /// (upstream's limits then apply).
+    public static var allowanceSeconds: TimeInterval? {
+        seconds(minutes: Bundle.main.object(forInfoDictionaryKey: minutesInfoKey))
+    }
+
+    /// A positive whole number of minutes, as the build writes it (text),
+    /// in seconds; anything else (absent, empty, unexpanded, zero, negative,
+    /// not text) is nil.
+    static func seconds(minutes value: Any?) -> TimeInterval? {
+        guard let text = value as? String, let minutes = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              minutes > 0 else { return nil }
+        return TimeInterval(minutes) * 60
+    }
+
+    /// The call's allowance: upstream's (`period` decides free or paid), or,
+    /// when the build names its minutes, those minutes in upstream's rolling
+    /// 30 days whatever `period` says, in place of both the free 20 minutes
+    /// and the paid month's hours.
+    @MainActor
+    public static func allowance(period: @escaping @MainActor () -> ProMonth?) -> CallAllowance {
+        allowance(seconds: allowanceSeconds, period: period)
+    }
+
+    @MainActor
+    static func allowance(seconds: TimeInterval?, store: any CallUsageStore = DefaultsCallUsageStore(),
+                          period: @escaping @MainActor () -> ProMonth?) -> CallAllowance {
+        guard let seconds else { return CallAllowance(store: store, period: period) }
+        return CallAllowance(store: store, free: seconds, period: { nil })
+    }
 
     /// Where the SDK's calls go, once read from the build.
     struct Endpoints: Equatable {

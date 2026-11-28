@@ -2,7 +2,8 @@
 # Points upstream's ElevenLabs call at our own ElevenLabs-compatible server:
 # reads an Info.plist on stdin and writes it to stdout with HappyCallTokenURL
 # and HappyCallLiveKitURL added (CallServer+Addons.swift hands them to the
-# SDK) and HappyCallAgentID set to that server's agent. Used on copies only,
+# SDK), HappyCallAgentID set to that server's agent, and HappyCallMinutes
+# added (the call time CallServer.allowance gives). Used on copies only,
 # by scripts/selfhost-project.sh and the device build's staged tree
 # (scripts/prep-pro/remote.sh); App/Info-*.plist are never changed.
 #
@@ -13,6 +14,9 @@
 #   SELFHOST_CALL_LIVEKIT_URL  ws(s) LiveKit address
 #       (default wss://happy.girthbass.duckdns.org/elevenlabs)
 #   SELFHOST_CALL_AGENT_ID     agent_… ID the server knows (default agent_happy_voice_el)
+#   SELFHOST_CALL_MINUTES      call minutes per rolling 30 days, in place of
+#       upstream's free 20 min and paid 5 h; a positive integer (default 999).
+#       Empty leaves the key out, so upstream's limits apply.
 #
 # Options:
 #   --check   Validate the environment only; read and write nothing.
@@ -23,6 +27,7 @@ die() { printf 'call-server-plist: %s\n' "$*" >&2; exit 1; }
 export CALL_TOKEN_URL="${SELFHOST_CALL_TOKEN_URL-https://happy.girthbass.duckdns.org/elevenlabs/v1/convai/conversation/token}"
 export CALL_LIVEKIT_URL="${SELFHOST_CALL_LIVEKIT_URL-wss://happy.girthbass.duckdns.org/elevenlabs}"
 export CALL_AGENT_ID="${SELFHOST_CALL_AGENT_ID-agent_happy_voice_el}"
+export CALL_MINUTES="${SELFHOST_CALL_MINUTES-999}"
 
 # The same rules the app applies (CallServer.endpoints, CallAgent.id), so a
 # bad value fails the build instead of quietly leaving the call on ElevenLabs.
@@ -35,6 +40,8 @@ if [[ -n "$CALL_TOKEN_URL" && -z "$CALL_LIVEKIT_URL" ]] || [[ -z "$CALL_TOKEN_UR
 fi
 [[ -z "$CALL_AGENT_ID" || "$CALL_AGENT_ID" =~ ^agent_[A-Za-z0-9_]+$ ]] \
     || die "SELFHOST_CALL_AGENT_ID '$CALL_AGENT_ID' must be an agent ID (agent_…)"
+[[ -z "$CALL_MINUTES" || "$CALL_MINUTES" =~ ^[1-9][0-9]{0,8}$ ]] \
+    || die "SELFHOST_CALL_MINUTES '$CALL_MINUTES' must be a positive whole number of minutes"
 
 [[ "${1:-}" == --check ]] && exit 0
 [[ $# -eq 0 ]] || die "unknown option: $1"
@@ -48,7 +55,7 @@ use warnings;
 undef $/;
 my $plist = <STDIN>;
 sub xml { my $s = shift; $s =~ s/&/&amp;/g; $s =~ s/</&lt;/g; $s =~ s/>/&gt;/g; return $s; }
-for my $key (qw(HappyCallTokenURL HappyCallLiveKitURL)) {
+for my $key (qw(HappyCallTokenURL HappyCallLiveKitURL HappyCallMinutes)) {
     $plist !~ m{<key>\Q$key\E</key>} or die "the plist already has $key\n";
 }
 if (length $ENV{CALL_AGENT_ID}) {
@@ -59,6 +66,10 @@ if (length $ENV{CALL_TOKEN_URL}) {
     my $token = xml($ENV{CALL_TOKEN_URL});
     my $livekit = xml($ENV{CALL_LIVEKIT_URL});
     $plist =~ s{(</dict>\s*</plist>\s*)$}{\t<key>HappyCallTokenURL</key>\n\t<string>$token</string>\n\t<key>HappyCallLiveKitURL</key>\n\t<string>$livekit</string>\n$1}
+        or die "no closing dict\n";
+}
+if (length $ENV{CALL_MINUTES}) {
+    $plist =~ s{(</dict>\s*</plist>\s*)$}{\t<key>HappyCallMinutes</key>\n\t<string>$ENV{CALL_MINUTES}</string>\n$1}
         or die "no closing dict\n";
 }
 print $plist;

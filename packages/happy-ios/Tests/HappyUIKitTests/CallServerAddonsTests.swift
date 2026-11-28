@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import HappyCore
 @testable import HappyUI
 import XCTest
 
@@ -43,6 +44,46 @@ final class CallServerAddonsTests: XCTestCase {
     func testTheKeysAreTheOnesTheBuildScriptWrites() {
         XCTAssertEqual(CallServer.tokenURLInfoKey, "HappyCallTokenURL")
         XCTAssertEqual(CallServer.liveKitURLInfoKey, "HappyCallLiveKitURL")
+        XCTAssertEqual(CallServer.minutesInfoKey, "HappyCallMinutes")
     }
+
+    func testTheBuildsMinutesAreReadAsSeconds() {
+        XCTAssertEqual(CallServer.seconds(minutes: "999"), 999 * 60)
+        XCTAssertEqual(CallServer.seconds(minutes: " 1\n"), 60)
+        // Absent, empty, unexpanded, not a positive whole number, not text: upstream's limits.
+        for value: Any? in [nil, "", "  ", "$(HAPPY_CALL_MINUTES)", "0", "-5", "1.5", "ten", 999] {
+            XCTAssertNil(CallServer.seconds(minutes: value), String(describing: value))
+        }
+    }
+
+    @MainActor
+    func testTheBuildsMinutesReplaceBothTheFreeAndThePaidTime() {
+        let now: Double = 1_800_000_000
+        let month = ProMonth(start: now - 86_400, end: now + 86_400)
+        for period: ProMonth? in [nil, month] {
+            let allowance = CallServer.allowance(seconds: 999 * 60, store: UsageStore(), period: { period })
+            XCTAssertEqual(allowance.total, 999 * 60, String(describing: period))
+            XCTAssertEqual(allowance.remaining(at: now), 999 * 60, String(describing: period))
+            allowance.record(call: "a", from: now - 600, to: now)
+            XCTAssertEqual(allowance.remaining(at: now), 989 * 60, String(describing: period))
+            // Upstream's rolling 30 days: the call is back once it is past them.
+            XCTAssertEqual(allowance.remaining(at: now + CallAllowance.window), 999 * 60, String(describing: period))
+        }
+    }
+
+    @MainActor
+    func testWithoutMinutesUpstreamsLimitsApply() {
+        let now: Double = 1_800_000_000
+        let month = ProMonth(start: now - 86_400, end: now + 86_400)
+        XCTAssertEqual(CallServer.allowance(seconds: nil, store: UsageStore(), period: { nil }).total, CallAllowance.freeSeconds)
+        XCTAssertEqual(CallServer.allowance(seconds: nil, store: UsageStore(), period: { month }).total, CallAllowance.paidSeconds)
+    }
+}
+
+/// A call ledger of the test's own, never the device's defaults.
+private final class UsageStore: CallUsageStore, @unchecked Sendable {
+    private var usage = CallUsage()
+    func load() -> CallUsage { usage }
+    func save(_ usage: CallUsage) { self.usage = usage }
 }
 #endif
