@@ -52,17 +52,6 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// A new task on its way to the screen from this one's compose.
     private var composing = false
     let previewing: Bool
-    /// The Happy session the agent is mirrored to, when the app knows it:
-    /// the bridge keys the agent's browser by it (`LiveBrowserLink.chatKey`).
-    /// Set right after init, before the screen shows.
-    var happySession: String?
-    /// The chat's live browser: its red line over the card, its player.
-    lazy var liveDock: LiveBrowserDock = {
-        let dock = LiveBrowserDock(host: self, chatKey: "agent.\(media.agentId)")
-        dock.onLayoutChange = { [weak self] in self?.view.setNeedsLayout() }
-        dock.onShowWait = { [weak self] in self?.jumpToLatest() }
-        return dock
-    }()
     private let previewPill = GlassCapsuleView()
     /// The card's ground over the messages above the list, fading out under the capsule.
     private let previewFade = PreviewFadeView()
@@ -401,7 +390,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         jump.addTarget(self, action: #selector(jumpToLatest), for: .touchUpInside)
         view.addSubview(jump)
         view.addSubview(card)
-        if !previewing { view.addSubview(liveDock.indicator) }
+        if !previewing { view.addSubview(liveDock.indicator) } // addons
         slash.onPick = { [weak self] command in self?.picked(command) }
         slash.onChange = { [weak self] in self?.placeSlash() }
         view.addSubview(slash.list)
@@ -524,7 +513,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         updateBar(animated: animated)
         let conversation = conversation
         Task { await conversation.setVisible(true) }
-        liveDockWillAppear()
+        liveDockWillAppear() // addons
         // The model chip warns as its account runs low, so the readings are
         // followed while the composer shows.
         if usageWatch == nil { usageWatch = session.models.followUsage() }
@@ -598,7 +587,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         #endif
         let conversation = conversation
         Task { await conversation.setVisible(false) }
-        liveDockDidDisappear()
+        liveDockDidDisappear() // addons
         usageWatch?.invalidate()
         usageWatch = nil
         // Covered or gone: the keyboard isn't this screen's to follow, and
@@ -742,7 +731,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     }
 
     /// What rides the keyboard: placed from its top, so carried with it.
-    private var keyboardRiders: [UIView] { [card, meter, jump, composerScrim, slash.list, mentions.list] + (newWorkPanel.map { [$0] } ?? []) + liveDockRiders }
+    private var keyboardRiders: [UIView] { [card, meter, jump, composerScrim, slash.list, mentions.list] + (newWorkPanel.map { [$0] } ?? []) + liveDockRiders } // addons
 
     /// The list's keyboard moved: the screen takes its new layout at once,
     /// the list's inset moving on `change`, and what rides the keyboard is
@@ -1090,8 +1079,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         showIntro()
         updateLoadFailure()
         if !snapshot.items.isEmpty { dismissNewWorkPanel() }
-        updateLiveBrowserLink(snapshot)
-        updateLiveBrowserWait()
+        updateLiveBrowser(snapshot) // addons
         updatePrimary()
         updateChips()
         updateSlash()
@@ -1606,20 +1594,18 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         if let frame = screen.meter { meter.setLayoutFrame(frame) }
         layoutNewWorkPanel(above: screen.card)
         picker?.follow()
-        let line = placeLiveLine(above: screen.card)
-        let foot = ChatFootLayout(size: view.bounds.size, card: line.map { screen.card.union($0.frame) } ?? screen.card)
+        let line = placeLiveLine(above: screen.card) // addons
+        let foot = ChatFootLayout(size: view.bounds.size, card: line.map { screen.card.union($0.frame) } ?? screen.card) // addons
         composerScrim.setLayoutFrame(foot.scrim)
         jump.setLayoutFrame(foot.jump)
         // The transcript starts under the navigation bar and scrolls under
         // it; its foot is the composer's edge.
         if ultra.frame != view.bounds { ultra.frame = view.bounds }
         ultra.followBudget = ChatFollow.budget(body: ChatTextStyles.text, scale: traitCollection.textEnvironment?.scale ?? .standard)
-        // A phone's big live-browser player docks under the bar: the
-        // transcript starts under it.
-        ultra.setViewport(frame: screen.list, insets: UIEdgeInsets(top: view.safeAreaInsets.top + liveDock.topInset(in: view), left: 0, bottom: screen.listBottom + (line?.frame.height ?? 0), right: 0),
+        ultra.setViewport(frame: screen.list, insets: UIEdgeInsets(top: view.safeAreaInsets.top + liveDock.topInset(in: view), left: 0, bottom: screen.listBottom + (line?.frame.height ?? 0), right: 0), // addons
                           keyboard: insetMotion)
         layoutTranscript()
-        liveDock.layoutPlayer(card: screen.card, anchor: line?.frame.minY ?? screen.card.minY)
+        liveDock.layoutPlayer(card: screen.card, anchor: line?.frame.minY ?? screen.card.minY) // addons
         updateHeaderEdge()
         ultraKeyboard?.refresh()
     }
@@ -1780,7 +1766,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     }
 
     /// Back to the newest message, following it from there.
-    @objc private func jumpToLatest() {
+    @objc func jumpToLatest() { // addons: called by +Addons
         followsNewest = true
         ultra.scrollToNewest(animated: true)
         tellReadsNewest(moving: false)

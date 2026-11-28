@@ -33,6 +33,36 @@ extension ChatViewController {
 
     // MARK: Live browser
 
+    /// Where the screen keeps its Happy session and its dock.
+    private static var happySessionKey: UInt8 = 0
+    private static var liveDockKey: UInt8 = 0
+
+    /// The Happy session the agent is mirrored to, when the app knows it:
+    /// the bridge keys the agent's browser by it (`LiveBrowserLink.chatKey`).
+    /// Set right after init, before the screen shows.
+    var happySession: String? {
+        get { objc_getAssociatedObject(self, &Self.happySessionKey) as? String }
+        set { objc_setAssociatedObject(self, &Self.happySessionKey, newValue, .OBJC_ASSOCIATION_COPY_NONATOMIC) }
+    }
+
+    /// The chat's live browser: its red line over the card, its player.
+    /// Made on first use, as a lazy property would be.
+    var liveDock: LiveBrowserDock {
+        if let kept = objc_getAssociatedObject(self, &Self.liveDockKey) as? LiveBrowserDock { return kept }
+        let dock = LiveBrowserDock(host: self, chatKey: "agent.\(media.agentId)")
+        dock.onLayoutChange = { [weak self] in self?.view.setNeedsLayout() }
+        dock.onShowWait = { [weak self] in self?.jumpToLatest() }
+        objc_setAssociatedObject(self, &Self.liveDockKey, dock, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return dock
+    }
+
+    /// A snapshot applied: the dock hears its newest link, then what the
+    /// agent waits on.
+    func updateLiveBrowser(_ snapshot: ChatSnapshot) {
+        updateLiveBrowserLink(snapshot)
+        updateLiveBrowserWait()
+    }
+
     /// The chat, as its live browser knows it.
     var liveBrowserIdentity: LiveBrowserChatIdentity { .agent(id: media.agentId, happySession: happySession) }
     /// The key the bridge is asked by first for this chat's browser.
