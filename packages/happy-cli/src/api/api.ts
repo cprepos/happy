@@ -2,7 +2,7 @@ import axios from 'axios'
 import { logger } from '@/ui/logger'
 import type { AgentState, CreateSessionResponse, Metadata, Session, Machine, MachineMetadata, DaemonState } from '@/api/types'
 import { ApiSessionClient } from './apiSession';
-import { claimSessionOwnershipOrExit, isSessionLockHeldByThisProcess } from '@/daemon/sessionOwnerLock';
+import { ownedSessionClient } from '@/addons/sessionOwner';
 import { ApiMachineClient } from './apiMachine';
 import { decodeBase64, encodeBase64, getRandomBytes, encrypt, decrypt, libsodiumEncryptForPublicKey } from './encryption';
 import { PushNotificationClient } from './pushNotifications';
@@ -277,17 +277,7 @@ export class ApiClient {
   }
 
   sessionSyncClient(session: Session): ApiSessionClient {
-    // One live owner per session: take the owner lock before opening a
-    // socket. If another live process owns it, this exits without attaching.
-    const release = claimSessionOwnershipOrExit(session.id);
-    const client = new ApiSessionClient(this.credential.token, session);
-    client.setOwnershipCheck(() => isSessionLockHeldByThisProcess(session.id));
-    client.once('closed', () => {
-      // Closing gives up the lock on purpose; that is not a lost ownership.
-      client.setOwnershipCheck(null);
-      release();
-    });
-    return client;
+    return ownedSessionClient(session, () => new ApiSessionClient(this.credential.token, session)); // addons
   }
 
   machineSyncClient(machine: Machine): ApiMachineClient {

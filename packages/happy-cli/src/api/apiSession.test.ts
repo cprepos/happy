@@ -479,10 +479,10 @@ describe('ApiSessionClient v3 messages API migration', () => {
     it('forwards each local transcript uuid once per process', () => {
         const client = new ApiSessionClient('fake-token', session);
         const entry = { type: 'assistant', uuid: 'a-1', message: { role: 'assistant', content: [] } } as any;
-        expect(client.admitLocalTranscriptEntry(entry)).toBe(true);
-        expect(client.admitLocalTranscriptEntry({ ...entry })).toBe(false);
-        expect(client.admitLocalTranscriptEntry({ ...entry, uuid: 'a-2' })).toBe(true);
-        expect(client.admitLocalTranscriptEntry({ type: 'summary', summary: 's', leafUuid: 'x' } as any)).toBe(true);
+        expect(client.transcriptOwner.admit(entry)).toBe(true);
+        expect(client.transcriptOwner.admit({ ...entry })).toBe(false);
+        expect(client.transcriptOwner.admit({ ...entry, uuid: 'a-2' })).toBe(true);
+        expect(client.transcriptOwner.admit({ type: 'summary', summary: 's', leafUuid: 'x' } as any)).toBe(true);
     });
 
     it('does not post a duplicate transcript entry', async () => {
@@ -499,7 +499,7 @@ describe('ApiSessionClient v3 messages API migration', () => {
         const client = new ApiSessionClient('fake-token', session);
         const send = vi.spyOn(client, 'sendClaudeSessionMessage').mockImplementation(() => {});
         let owned = true;
-        client.setOwnershipCheck(() => owned);
+        client.transcriptOwner.track('test-session-id', () => owned);
         await client.sendClaudeSessionMessageFromLocalTranscript({ type: 'user', uuid: 'u-1', isSidechain: false, message: { role: 'user', content: 'one' } } as any);
         owned = false;
         await client.sendClaudeSessionMessageFromLocalTranscript({ type: 'user', uuid: 'u-2', isSidechain: false, message: { role: 'user', content: 'two' } } as any);

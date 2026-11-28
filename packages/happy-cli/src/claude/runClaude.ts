@@ -270,9 +270,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
 
     logger.debug(`Session created: ${response.id}`);
 
-    // Claim the session before anything else announces it (the daemon
-    // webhook below, the socket). A second process exits here.
-    claimSessionOwnershipOrExit(response.id);
+    claimSessionOwnershipOrExit(response.id); // addons
 
     // Always report to daemon if it exists
     try {
@@ -491,7 +489,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
             // App-sent prompts will show up here because the SDK
             // writes them to the JSONL — dedupe by content.
             if (consumeAppPrompt(content)) return;
-            if (!session.admitLocalTranscriptEntry(raw)) return;
+            if (!session.transcriptOwner.admit(raw)) return; // addons
             session.sendClaudeSessionMessage(raw);
         },
         onTranscriptEvent: updateClaudeGoalState,

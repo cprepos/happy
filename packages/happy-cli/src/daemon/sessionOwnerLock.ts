@@ -64,7 +64,8 @@ function defaultStartedBy(): string {
 
 export function defaultSessionOwnerLockDeps(): SessionOwnerLockDeps {
     return {
-        locksDir: () => configuration.sessionLocksDir,
+        // One `<session id>.lock` per live session, naming the process that owns it.
+        locksDir: () => join(configuration.happyHomeDir, 'sessions'),
         pid: () => process.pid,
         getStartTime: (pid) => getProcessStartTime(pid),
         isPidAlive: (pid) => defaultIsPidAlive(pid),

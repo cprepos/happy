@@ -18,6 +18,7 @@ const { happyHome } = vi.hoisted(() => {
 import {
     acquireSessionOwnership,
     claimSessionOwnershipOrExit,
+    defaultSessionOwnerLockDeps,
     isSessionLockHeldByThisProcess,
     listLiveSessionOwners,
     readLiveSessionOwner,
@@ -25,7 +26,6 @@ import {
     type SessionOwnerLockDeps,
 } from './sessionOwnerLock';
 import { isPidAlive } from './sessionLiveness';
-import { configuration } from '@/configuration';
 
 let locksDir: string;
 
@@ -65,7 +65,7 @@ afterEach(() => {
 
 describe('sessionOwnerLock', () => {
     it('uses <happy home>/sessions for locks', () => {
-        expect(configuration.sessionLocksDir).toBe(join(happyHome, 'sessions'));
+        expect(defaultSessionOwnerLockDeps().locksDir()).toBe(join(happyHome, 'sessions'));
     });
 
     it('acquires a fresh lock and records the owner', () => {

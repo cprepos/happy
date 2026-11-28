@@ -6,7 +6,7 @@ import { hasLocalHappyAgentAuth } from '@/resume/localHappyAgentAuth';
 import { spawnHappyCLI } from '@/utils/spawnHappyCLI';
 import { buildSessionChildEnvironment, sanitizeSessionEnvironment } from '@/daemon/sessionEnvironment';
 
-import { readLiveSessionOwner } from '@/daemon/sessionOwnerLock';
+import { sessionAlreadyRunning } from '@/addons/sessionOwner';
 import { LocalResumeSessionError, resolveLocalReconnectableSession } from './localResumeStore';
 import { resolveHappySession, type ReconnectableHappySession, type ResumableHappySession } from './resolveHappySession';
 
@@ -194,13 +194,7 @@ export async function handleResumeCommand(args: string[]): Promise<void> {
     }
 
     if (reconnectableSession) {
-        // A live process already serves this session: a second one would
-        // answer every message again.
-        const owner = readLiveSessionOwner(reconnectableSession.id);
-        if (owner) {
-            console.log(`Session ${reconnectableSession.id} is already running (pid ${owner.pid}); not starting another.`);
-            return;
-        }
+        if (sessionAlreadyRunning(reconnectableSession.id)) return; // addons
         const launch = buildResumeLaunch(reconnectableSession);
 
         if (!existsSync(launch.cwd)) {

@@ -24,8 +24,6 @@ class Configuration {
   public readonly legacyDaemonStateFile: string
   public readonly daemonLockFile: string
   public readonly sessionsFile: string
-  /** One `<session id>.lock` per live session, naming the process that owns it. */
-  public readonly sessionLocksDir: string
   public readonly currentCliVersion: string
 
   public readonly isExperimentalEnabled: boolean
@@ -53,7 +51,6 @@ class Configuration {
     this.daemonStateFile = join(this.happyHomeDir, 'daemon.control.json')
     this.daemonLockFile = join(this.happyHomeDir, 'daemon.state.json.lock')
     this.sessionsFile = join(this.happyHomeDir, 'sessions.json')
-    this.sessionLocksDir = join(this.happyHomeDir, 'sessions')
 
     mkdirSync(this.happyHomeDir, { recursive: true, mode: 0o700 })
     if (process.platform !== 'win32') {
