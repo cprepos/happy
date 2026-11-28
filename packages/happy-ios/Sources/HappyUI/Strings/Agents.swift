@@ -44,6 +44,8 @@ extension Strings {
     public static let leaveSurface = "Leave"
     public static let archiveTask = "Archive task"
     public static let archiveBot = "Archive bot"
+    /// A task's or bot's swipe action, as iOS names it.
+    public static let archive = "Archive"
     /// What a Happy Cloud server refused because of the person's role
     /// (`403 forbidden`), or a bot it won't let go (`botRefusal`), in our
     /// words, never the server's; nil for any other error.
@@ -71,6 +73,8 @@ extension Strings {
     // A message from another agent (happy-desktop's AgentMessageActivity).
     public static let agentMessage = "Message"
     public static func agentMessageFrom(_ name: String) -> String { "from \(name)" }
+    /// After "Message", on the agent's message to itself.
+    public static let agentMessageToItself = "to itself"
     /// An agent this one spawned that has no title yet (`projectSubagents`).
     public static let subagent = "Subagent"
     public static let untitledAgent = "Untitled agent"
@@ -145,6 +149,21 @@ extension Strings {
     public static let handled = "Handled"
     public static func switchAndContinue(_ target: String) -> String { "Switch to \(target) and continue" }
     public static func switched(_ target: String) -> String { "Switched to \(target)" }
+    /// A message that doesn't match the protocol schema, in its place.
+    public static let messageFailedToDisplay = "Hey, this message failed to display."
+    public static let reportBug = "Report bug"
+    /// Its bug report on GitHub, filled in: which agent and message, when
+    /// their IDs are plain, and where and how it failed, never what it said.
+    public static func messageFailedReport(agentId: String?, messageId: String?, problem: String) -> (title: String, body: String) {
+        let body = """
+        A message in a conversation failed to display on iOS.
+
+        - Agent: \(agentId ?? "unknown")
+        - Message: \(messageId ?? "unknown")
+        - Problem: \(problem)
+        """
+        return ("iOS: a message failed to display", body)
+    }
     /// Under a long message cut to its first lines, and opened (desktop's).
     public static let showFull = "Show full"
     public static let showLess = "Show less"
@@ -284,6 +303,12 @@ extension Strings {
 
     public static let provider = "Provider"
     public static let effort = "Effort"
+    /// Desktop's Speed menu; its choices are named by the computer.
+    public static let speed = "Speed"
+    /// The effort chip's name when it opens the speeds too.
+    public static let effortAndSpeedKind = "Effort and speed"
+    /// The effort chip with a speed other than the default: "High · Fast".
+    public static func effortAndSpeed(_ effort: String, _ speed: String) -> String { "\(effort) · \(speed)" }
     public static let modelsNotConfigured = "Models not configured"
     public static let hiddenAccount = "Hidden account. It still works; it’s only kept out of the lists."
     public static func accountRemoved(_ name: String) -> String { "The \(name) account is no longer configured on this Happy Agent." }
@@ -307,6 +332,8 @@ extension Strings {
     /// The lists' names, as desktop labels its panels.
     public static let selectModel = "Select model"
     public static let selectEffort = "Select effort"
+    public static let selectSpeed = "Select speed"
+    public static let selectEffortAndSpeed = "Select effort and speed"
     public static func accountsOf(_ service: String) -> String { "\(service) account" }
     /// A service's heading, read aloud: its account and each window it shows.
     public static func headingLabel(_ service: String, _ account: String, _ windows: [String]) -> String {

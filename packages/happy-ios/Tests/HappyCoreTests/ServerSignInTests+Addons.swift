@@ -86,3 +86,26 @@ final class TunnelSupportAddonsTests: XCTestCase {
         XCTAssertNil(support.mode(origin))
     }
 }
+
+/// Our token endpoint rule (`OAuth+Addons.swift`): a page that isn't JSON
+/// is a network failure, so the grant stands; OAuth's own words and a
+/// redirect are left to upstream's handling.
+final class OAuthAddonsTests: XCTestCase {
+    private func unreadable(_ status: Int, _ body: String) -> Bool {
+        do { try OAuthTokenClient.unreadableIsNetwork(HTTPResponse(status: status, body: Data(body.utf8))); return false }
+        catch { XCTAssertEqual(error as? OAuthError, .network); return true }
+    }
+
+    func testAPageThatIsntJSONIsANetworkFailure() {
+        XCTAssertTrue(unreadable(400, "<html>proxy</html>"))
+        XCTAssertTrue(unreadable(200, "<html>captive portal</html>"))
+        XCTAssertTrue(unreadable(401, ""))
+    }
+
+    func testOAuthsOwnWordsAndARedirectAreLeftAlone() {
+        XCTAssertFalse(unreadable(400, #"{"error":"invalid_client"}"#))
+        XCTAssertFalse(unreadable(400, #"{"error":"invalid_grant"}"#))
+        XCTAssertFalse(unreadable(200, #"{"access_token":"a","token_type":"Bearer"}"#))
+        XCTAssertFalse(unreadable(302, "<html>moved</html>"))
+    }
+}

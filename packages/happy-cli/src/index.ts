@@ -31,6 +31,7 @@ import { handleSandboxCommand } from './commands/sandbox'
 import { handleServerCommand } from './commands/server'
 import { spawnHappyCLI } from './utils/spawnHappyCLI'
 import { claudeCliPath } from './claude/claudeLocal'
+import { isPermissionMode } from './claude/utils/permissionMode'
 import { execFileSync } from 'node:child_process'
 import { extractNoSandboxFlag } from './utils/sandboxFlags'
 import { handleResumeCommand } from '@/resume/handleResumeCommand'
@@ -472,12 +473,30 @@ Conversation history is preserved on the server, but in-flight tool calls are in
 
       let startedBy: 'daemon' | 'terminal' | undefined = undefined;
       let verbose = false;
+      let model: string | undefined = undefined;
+      let effort: string | undefined = undefined;
+      let permissionMode: StartOptions['permissionMode'] = undefined;
       let resumeConversationId: string | undefined;
       for (let i = 1; i < args.length; i++) {
-        if (args[i] === '--started-by') {
+        if (args[i] === '--started-by' && i + 1 < args.length) {
           startedBy = args[++i] as 'daemon' | 'terminal';
+        } else if (args[i] === '--happy-starting-mode' && i + 1 < args.length) {
+          i++;
         } else if (args[i] === '--verbose') {
           verbose = true;
+        } else if (args[i] === '--model' && i + 1 < args.length) {
+          model = args[++i];
+        } else if (args[i] === '--effort' && i + 1 < args.length) {
+          effort = args[++i];
+        } else if (args[i] === '--permission-mode' && i + 1 < args.length) {
+          const value = args[++i];
+          if (isPermissionMode(value)) {
+            permissionMode = value;
+          } else {
+            console.warn(chalk.yellow(`Ignoring unknown --permission-mode '${value}'`));
+          }
+        } else if (args[i] === '--yolo' || args[i] === '--dangerously-skip-permissions') {
+          permissionMode = 'bypassPermissions';
         } else if (args[i] === '--resume') {
           resumeConversationId = args[++i];
           if (!resumeConversationId) {
@@ -493,6 +512,9 @@ Conversation history is preserved on the server, but in-flight tool calls are in
         credentials,
         startedBy,
         verbose,
+        model,
+        effort,
+        permissionMode,
         resumeConversationId,
       });
     } catch (error) {
@@ -782,8 +804,11 @@ Conversation history is preserved on the server, but in-flight tool calls are in
       await startDaemon()
       process.exit(0)
     } else if (daemonSubcommand === 'stop') {
-      await stopDaemon()
-      process.exit(0)
+      try { await stopDaemon() } catch (error) {
+        console.error(error instanceof Error ? error.message : 'Could not stop daemon')
+        process.exitCode = 1
+      }
+      return
     } else if (daemonSubcommand === 'status') {
       await runDoctorDaemon()
       process.exit(0)

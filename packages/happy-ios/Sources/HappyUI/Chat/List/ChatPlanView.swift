@@ -73,6 +73,7 @@ final class ChatPlanView: UIView {
     private var liveBrowsers: [LiveBrowserChipView] = []
     private var genUIs: [GenUIBlockView] = []
     private var deliveries: [ChatDeliveryView] = []
+    private var toolLines: [ChatToolLineView] = []
     private var questionFields: [ChatQuestionFieldView] = []
 
     override init(frame: CGRect) {
@@ -179,6 +180,7 @@ final class ChatPlanView: UIView {
         var liveBrowserIndex = 0
         var genUIIndex = 0
         var deliveryIndex = 0
+        var toolLineIndex = 0
         var questionFieldIndex = 0
         var order: [UIView] = []
         for item in items {
@@ -322,10 +324,20 @@ final class ChatPlanView: UIView {
                 view.setLayoutFrame(frame)
                 view.apply(embed)
                 order.append(view)
+            case .embed(.genUIMessage(let embed), let frame):
+                let view = take(&genUIs, &genUIIndex) { GenUIBlockView() }
+                view.setLayoutFrame(frame)
+                view.apply(embed)
+                order.append(view)
             case .delivery(let mark, let frame):
                 let view = take(&deliveries, &deliveryIndex) { ChatDeliveryView() }
                 view.setLayoutFrame(frame)
                 view.apply(mark)
+                order.append(view)
+            case .toolLine(let line, let frame):
+                let view = take(&toolLines, &toolLineIndex) { ChatToolLineView() }
+                view.setLayoutFrame(frame)
+                view.apply(line)
                 order.append(view)
             case .embed(.questionField(let field), let frame):
                 // Taken in order, so a row planned for each keystroke keeps
@@ -403,6 +415,10 @@ final class ChatPlanView: UIView {
         }
         for view in genUIs[genUIIndex...] { view.isHidden = true }
         for view in deliveries[deliveryIndex...] {
+            view.apply(nil)
+            view.isHidden = true
+        }
+        for view in toolLines[toolLineIndex...] {
             view.apply(nil)
             view.isHidden = true
         }
@@ -492,7 +508,7 @@ extension ChatDrawItem {
         case .box(let box), .pulse(let box): box.frame
         case .text(_, let frame), .icon(_, _, let frame, _), .spinner(let frame, _, _), .shimmer(_, let frame), .sheen(_, let frame, _), .elapsed(_, let frame, _),
              .diff(_, let frame, _, _, _, _), .diffHeader(_, _, let frame), .scroller(_, let frame, _, _), .attachment(_, let frame),
-             .webImage(_, let frame, _), .mermaid(_, let frame), .media(_, let frame), .fileStatus(_, let frame), .embed(_, let frame), .delivery(_, let frame): frame
+             .webImage(_, let frame, _), .mermaid(_, let frame), .media(_, let frame), .fileStatus(_, let frame), .embed(_, let frame), .delivery(_, let frame), .toolLine(_, let frame): frame
         }
     }
 }
@@ -523,6 +539,14 @@ final class ChatScrollerView: UIScrollView {
         alwaysBounceVertical = false
         scrollsToTop = false
         contentInsetAdjustmentBehavior = .never
+        // iOS 26 shades a scroll view under the bar with an edge of its own,
+        // laid out where the bar met it. A strip in a row is carried by the
+        // list, not scrolled, so that shade stayed where the bar had been and
+        // veiled the table or code once it came back down into view. The
+        // list's own edge shades it under the bar.
+        if #available(iOS 26.0, *) {
+            for edge in [topEdgeEffect, leftEdgeEffect, bottomEdgeEffect, rightEdgeEffect] { edge.isHidden = true }
+        }
         addSubview(content)
     }
 

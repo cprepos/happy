@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import HappyCore
+import HappyIcons
 import HappyLayout
 import UIKit
 
@@ -201,13 +202,19 @@ actor ChatPlanner {
         if case .collaborator(let agentId, let explanation) = item.role {
             return collaborator(item, agentId: agentId, explanation: explanation, key: key, opened: opened, syntax: syntax)
         }
+        if case .own(let explanation, let run) = item.role {
+            if let run { return pipelineNotice(item, run: run, key: key) }
+            return own(item, explanation: explanation, key: key, opened: opened, syntax: syntax)
+        }
         switch item.role {
         case .failure(let failure): return Self.failure(failure, id: item.id, key: key, syntax: syntax)
+        case .unreadable(let unreadable): return Self.unreadable(unreadable, id: item.id, key: key, syntax: syntax)
         case .tool(let tool):
             return item.pieces.isEmpty ? Self.tool(tool, id: item.id, key: key) : Self.toolResult(tool, item: item, key: key, syntax: syntax, proposals: proposals)
         case .turnEnd(let ended): return Self.turnEnd(ended, id: item.id, key: key, copied: copied)
         case .trace(let trace): return Self.trace(trace, id: item.id, key: key)
-        case .question(let ask): return Self.question(ask, id: item.id, key: key)
+        case .question(let ask): return ask.line ? Self.questionLine(ask, id: item.id, key: key) : Self.question(ask, id: item.id, key: key)
+        case .section(let section): return Self.section(section, id: item.id, key: key)
         default: break
         }
         guard !item.pieces.isEmpty else { return ChatRowPlan(id: item.id, size: CGSize(width: width, height: 0), items: []) }
@@ -341,7 +348,7 @@ actor ChatPlanner {
                 selectable.isEmpty ? nil : ChatSelectable(texts: selectable, whole: item.text, frame: bubble, card: false)
             }
             return ChatRowPlan(id: item.id, size: layout.size, items: items, hits: hits, accessibilityLabel: label, toggles: layout.foldControl == nil ? nil : toggles, flight: flight, mine: true, selection: selection)
-        case .collaborator, .failure, .tool, .turnEnd, .trace, .question:
+        case .collaborator, .own, .failure, .unreadable, .tool, .turnEnd, .trace, .question, .section:
             // Planned above.
             return ChatRowPlan(id: item.id, size: CGSize(width: width, height: 0), items: [])
         }
@@ -364,6 +371,7 @@ actor ChatPlanner {
             case card(ChatMediaPlan.Card)
             case page(InlinePage)
             case genUI(GenUIEmbed)
+            case genUIMessage(GenUIMessageEmbed)
             case proposal(String)
             /// Words the planner writes, read but not selectable.
             case line(MarkdownPiece)
@@ -411,6 +419,12 @@ actor ChatPlanner {
                     drafts.append(.page(InlinePage(artifactId: artifact.id, title: artifact.title, page: page)))
                     parts.append(.page(height: key.pageHeights[artifact.id] ?? Self.pageHeight))
                 }
+            case .genUI(let toolCallId, let document):
+                let inner = MessageLayout.agentInner(width: key.width, maxContentWidth: key.maxContentWidth)
+                let embed = GenUIMessageEmbed(agentId: key.agentId, toolCallId: toolCallId, document: document, width: inner, environment: environment)
+                drafts.append(.genUIMessage(embed))
+                parts.append(.page(height: embed.height))
+                spoken.append(document.fallback)
             case .sidebarProposal(let artifactId):
                 // Drawn by the sidebar's own rows once it is read.
                 if let shown = proposals[artifactId], shown.status != .loading, shown.status != .missing {
@@ -477,6 +491,8 @@ actor ChatPlanner {
                 items.append(.embed(.page(page), frame: frame))
             case (.page(let frame), .genUI(let embed)):
                 items.append(.embed(.genUI(embed), frame: frame))
+            case (.page(let frame), .genUIMessage(let embed)):
+                items.append(.embed(.genUIMessage(embed), frame: frame))
             case (.markdown(let placed, let origin), .line(let markdown)):
                 items += markdown.draw(placed, origin: origin).items
             case (.proposal(let layout, let frame), .proposal(let artifactId)):
@@ -558,12 +574,52 @@ actor ChatPlanner {
         return ChatRowPlan(id: id, size: layout.size, items: items, hits: hits, accessibilityLabel: spoken.joined(separator: "\n\n"))
     }
 
+    /// A message that doesn't match the protocol schema: one muted line in
+    /// italics where it stands, and "Report bug", which opens a GitHub issue
+    /// filled in with where it was and why it failed, as Settings' Report
+    /// an Issue opens the issues.
+    static func unreadable(_ unreadable: ChatItem.Unreadable, id: String, key: Key, syntax: CodeSyntaxService) -> ChatRowPlan {
+        func piece(_ text: String, _ color: ColorToken) -> MarkdownPiece {
+            MarkdownPiece(text, color: color, diagrams: ChatMermaidHeights(row: id), syntax: syntax, in: key.environment, body: ChatTextStyles.text, header: ChatTextStyles.header)
+        }
+        let pieces = [piece("*\(Strings.messageFailedToDisplay)*", Palette.textSecondary), piece(Strings.reportBug, Palette.textLink)]
+        let layout = MessageLayout.agent(width: key.width, maxContentWidth: key.maxContentWidth, parts: pieces.map { .markdown($0.blocks) })
+        var items: [ChatDrawItem] = []
+        for (placed, piece) in zip(layout.parts, pieces) {
+            guard case .markdown(let markdown, let origin) = placed else { continue }
+            items += piece.draw(markdown, origin: origin).items
+        }
+        // The button's whole line answers, a finger's room above and below.
+        var hits: [ChatHit] = []
+        if case .markdown(let markdown, let origin)? = layout.parts.last {
+            hits.append(ChatHit(frame: CGRect(origin: origin, size: markdown.size).insetBy(dx: 0, dy: -8), action: .openURL(reportURL(unreadable, key: key).absoluteString)))
+        }
+        return ChatRowPlan(id: id, size: layout.size, items: items, hits: hits, accessibilityLabel: "\(Strings.messageFailedToDisplay)\n\n\(Strings.reportBug)")
+    }
+
+    /// A new issue on the app's tracker, filled in with nothing the message
+    /// chose: IDs only when `MessageSchema.reportable`, the problem as its
+    /// code and path (`MessageSchema.summary`) in a closed alphabet, the
+    /// whole at most `reportLimit` long. No server address.
+    static func reportURL(_ unreadable: ChatItem.Unreadable, key: Key) -> URL {
+        let problem = String(String.UnicodeScalarView(unreadable.problem.unicodeScalars.filter { reportAlphabet.contains($0) }).prefix(160))
+        let report = Strings.messageFailedReport(agentId: MessageSchema.reportable(key.agentId), messageId: MessageSchema.reportable(unreadable.messageId),
+                                                 problem: problem.isEmpty ? "unknown" : problem)
+        var components = URLComponents(url: Strings.Links.issues.appendingPathComponent("new"), resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "title", value: report.title), URLQueryItem(name: "body", value: report.body)]
+        if let url = components?.url, url.absoluteString.utf8.count <= reportLimit { return url }
+        components?.queryItems = [URLQueryItem(name: "title", value: report.title)]
+        return components?.url ?? Strings.Links.issues
+    }
+
+    static let reportLimit = 2_000
+    private static let reportAlphabet = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_/*()+ ")
+
     /// happy-desktop's `AgentMessageActivity`: who it came from on one line,
     /// the message itself behind it. With the sender's one line on what it
     /// is, the line is the sender's name and that; without, "Message from"
     /// the sender. A sender nobody here can name shows by its ID's start.
     static func collaborator(_ item: ChatItem, agentId: String, explanation: String?, key: Key, opened: Bool, syntax: CodeSyntaxService) -> ChatRowPlan {
-        let environment = key.environment
         let name = key.references.agents[agentId].map { $0.label.isEmpty ? Strings.untitledAgent : $0.label }
             ?? key.subagentTitles[agentId].map { $0.isEmpty ? Strings.subagent : $0 }
             ?? (agentId.count > 10 ? "\(agentId.prefix(8))…" : agentId)
@@ -576,6 +632,20 @@ actor ChatPlanner {
         // Desktop names a bare ID in the line by its agent's title.
         let line = explanation.map { HappyReferences.plain($0, instanceId: key.references.instanceId, view: key.references.view).replacingOccurrences(of: agentId, with: name) }
             ?? Strings.agentMessageFrom(name)
+        return activity(item, glyph: Glyphs.icon("agents"), verb: verb, line: line, key: key, opened: opened, syntax: syntax)
+    }
+
+    /// The agent's message to itself (desktop #156's `self`): its own one
+    /// line on what it is, or "Message to itself", the message behind it.
+    static func own(_ item: ChatItem, explanation: String?, key: Key, opened: Bool, syntax: CodeSyntaxService) -> ChatRowPlan {
+        let line = explanation.map { HappyReferences.plain($0, instanceId: key.references.instanceId, view: key.references.view) } ?? Strings.agentMessageToItself
+        return activity(item, glyph: Glyphs.icon("agents"), verb: explanation == nil ? Strings.agentMessage : nil, line: line, key: key, opened: opened, syntax: syntax)
+    }
+
+    /// One compact activity line, a glyph, a word and a line, the message
+    /// behind it when it has one: another agent's message, or this one's to itself.
+    private static func activity(_ item: ChatItem, glyph: Icon, verb: String?, line: String, key: Key, opened: Bool, syntax: CodeSyntaxService) -> ChatRowPlan {
+        let environment = key.environment
         let body = item.text
         let opens = !body.isEmpty
         let verbText = verb.map { ChatTextStyles.activityVerb.string($0, color: Palette.textSecondary, lineBreakMode: .byTruncatingTail, in: environment) }
@@ -591,7 +661,7 @@ actor ChatPlanner {
             textWidth: ChatTextLayout(unwrapped: lineText).size.width,
             opens: opens, body: markdown?.blocks
         )
-        var items: [ChatDrawItem] = [.icon(Glyphs.icon("agents"), size: AgentMessageLayout.Metrics.glyph, frame: layout.glyph, tint: Palette.textSecondary)]
+        var items: [ChatDrawItem] = [.icon(glyph, size: AgentMessageLayout.Metrics.glyph, frame: layout.glyph, tint: Palette.textSecondary)]
         if let verbText, let frame = layout.verb { items.append(.text(ChatTextLayout(verbText, width: frame.width, maxLines: 1), frame)) }
         items.append(.text(ChatTextLayout(lineText, width: layout.text.width, maxLines: 1), layout.text))
         if let frame = layout.chevron {
@@ -606,6 +676,43 @@ actor ChatPlanner {
         // The whole line opens and closes it, a finger's room above and below.
         if opens { hits.insert(ChatHit(frame: layout.header.insetBy(dx: 0, dy: -AgentMessageLayout.Metrics.paddingV), action: .toggleTool(item.id)), at: 0) }
         let spoken = [verb, line].compactMap { $0 }.joined(separator: " ") + (opened && opens ? "\n\n" + HappyReferences.plain(body, instanceId: key.references.instanceId, view: key.references.view) : "")
+        return ChatRowPlan(id: item.id, size: layout.size, items: items, hits: hits, accessibilityLabel: spoken)
+    }
+
+    /// A pipeline's result, told to the agent that started the run
+    /// (`metadata.pipelineRun`): the outcome in its run row's colour, the
+    /// pipeline and its version, the failure's one line under it. A tap
+    /// opens the run; the message is the agent's to read, not the row's.
+    static func pipelineNotice(_ item: ChatItem, run: AgentWire.PipelineRunNotice, key: Key) -> ChatRowPlan {
+        let environment = key.environment
+        let state = PipelineRunState(rawValue: run.state)
+        let tile = state.map(PipelineRows.tile) ?? PipelineRows.neutral(.ionicons("git-network-outline"))
+        let outcome = state.map(Strings.Pipelines.state) ?? run.state.capitalized
+        let line = Strings.Pipelines.notice(name: run.pipelineName ?? run.pipelineId, version: run.version)
+        let verbText = ChatTextStyles.activityVerb.string(outcome, color: tile.ink, lineBreakMode: .byTruncatingTail, in: environment)
+        let lineText = ChatTextStyles.activityText.string(line, color: Palette.text, lineBreakMode: .byTruncatingTail, in: environment)
+        let summary = run.summary.flatMap { $0.isEmpty ? nil : MeasuredText(ChatTextStyles.activityBody.string($0, color: Palette.textSecondary, lineBreakMode: .byTruncatingTail, in: environment), maxLines: 1) }
+        let layout = AgentMessageLayout(
+            width: key.width, maxContentWidth: key.maxContentWidth,
+            verbWidth: ChatTextLayout(unwrapped: verbText).size.width, textWidth: ChatTextLayout(unwrapped: lineText).size.width,
+            opens: true, body: summary.map { [.text($0.measurable)] }
+        )
+        var items: [ChatDrawItem] = [.icon(tile.icon, size: AgentMessageLayout.Metrics.glyph, frame: layout.glyph, tint: tile.ink)]
+        if let frame = layout.verb { items.append(.text(ChatTextLayout(verbText, width: frame.width, maxLines: 1), frame)) }
+        items.append(.text(ChatTextLayout(lineText, width: layout.text.width, maxLines: 1), layout.text))
+        if let frame = layout.chevron {
+            items.append(.icon(Glyphs.icon("chevron-right"), size: AgentMessageLayout.Metrics.chevron, frame: frame, tint: Palette.textSecondary))
+        }
+        var bottom = layout.header.maxY
+        if let summary, let placed = layout.body?.blocks.first, case .text(let frame) = placed {
+            let frame = frame.offsetBy(dx: layout.bodyOrigin.x, dy: layout.bodyOrigin.y)
+            items.append(.text(summary.layout(for: frame), frame))
+            bottom = frame.maxY
+        }
+        // The whole row opens the run, a finger's room above and below.
+        let area = CGRect(x: layout.header.minX, y: layout.header.minY, width: layout.header.width, height: bottom - layout.header.minY)
+        let hits = [ChatHit(frame: area.insetBy(dx: 0, dy: -AgentMessageLayout.Metrics.paddingV), action: .openPipelineRun(runId: run.runId, pipelineName: run.pipelineName))]
+        let spoken = [outcome, line, run.summary].compactMap { $0 }.joined(separator: ". ")
         return ChatRowPlan(id: item.id, size: layout.size, items: items, hits: hits, accessibilityLabel: spoken)
     }
 

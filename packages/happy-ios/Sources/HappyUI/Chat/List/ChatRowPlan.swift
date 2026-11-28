@@ -191,6 +191,9 @@ enum ChatDrawItem {
     case embed(ChatEmbed, frame: CGRect)
     /// A person's own message's clock or checks (`ChatDeliveryView`).
     case delivery(ChatDeliveryMark, frame: CGRect)
+    /// A tool section's one line (`ChatToolLineView`): it keeps what it
+    /// showed and replaces it letter by letter.
+    case toolLine(ChatToolLine, frame: CGRect)
 }
 
 /// What an embedded view shows.
@@ -199,6 +202,7 @@ enum ChatEmbed: Equatable, Sendable {
     case page(InlinePage)
     /// A `gen_ui` artifact's document (`GenUIBlockView`).
     case genUI(GenUIEmbed)
+    case genUIMessage(GenUIMessageEmbed)
     /// A question's field for a written answer (`ChatQuestionFieldView`).
     case questionField(ChatQuestionField)
     /// A browser an agent drives, its chip (`LiveBrowserChipView`), which opens the chat's player.
@@ -348,6 +352,8 @@ enum ChatRowAction: Equatable, Sendable {
     case playAttachment(ChatAttachment)
     /// A V2 artifact's card.
     case openArtifact(Artifact)
+    /// A pipeline result's row: its run's page.
+    case openPipelineRun(runId: String, pipelineName: String?)
     /// A finished V2 turn's "View traces" / "Hide traces", by its run.
     case toggleTurn(String)
 

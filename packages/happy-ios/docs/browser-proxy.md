@@ -45,6 +45,12 @@ append a second HTTP error response to its bytes.
   workspace explicitly marked local `compute.type: host`, never an arbitrary
   runner. Without a usable connection or route, loading fails with retry and
   **never creates a direct WebKit view**.
+- With no agent connection at all when a link opens (a Happy account's
+  relay chats, whose legacy CLI has no proxy, or signed out), there is
+  nothing to open it through, so `openBrowser` hands an http(s) link to the
+  system's browser, as happy-app did (`BrowserPolicy.route(_:connected:)`).
+  A loopback or `0.0.0.0` link is the exception: there it would be the
+  phone's own, so it still opens the browser's unavailable page.
 - A chat link opens in its agent's own network, the one its commands run
   in, as desktop's does: `GET /v0/workspaces/:ws/agents/:id/proxy` names it
   (`networkId`), and each target opens authenticated
@@ -173,7 +179,15 @@ a long press on back or forward lists that way's history. The title is the
 page's, with its host as the subtitle. Embedded in an artifact, the buttons go
 in the artifact's header and its title stays. The page runs the full height,
 under the header and the home indicator, and WebKit insets its content by the
-safe area, so nothing moves when the header appears. Until it paints, the
+safe area, so nothing moves when the header appears. WebKit is also told the
+header covers the page's top (`obscuredContentInsets`), as Safari tells it
+about its own bars: a page that asks for the whole screen
+(`viewport-fit=cover`) otherwise lays out from the screen's top edge, and its
+sticky or fixed bar sits behind the status bar and the header. With it, such a
+bar stops just under the header, WebKit carries the bar's colour up behind the
+glass, and `env(safe-area-inset-top)` is 0. The home indicator covers nothing,
+so it stays the page's safe area (`env(safe-area-inset-bottom)`). An app's
+page has no header and is told nothing. Until it paints, the
 screen's surface shows through (`isOpaque = false`). There is no pull to
 refresh (Steve, for both apps); the header's button reloads.
 
@@ -274,8 +288,9 @@ a pinned version whose URL has since changed is refused inside the tunnel.
 
 The daemon exposes no unscoped host CONNECT endpoint, so host fallback needs a
 local host workspace. Legacy relay chats have no workspace-to-agent-connection
-mapping: the active agent connection can supply a host fallback, or the browser
-shows the unavailable state. No device-local localhost or public fallback occurs.
+mapping: their links open in the system's browser, a loopback one in the
+browser's unavailable state. Once a page is open in the browser, no
+device-local localhost or public fallback occurs.
 
 Hosted tests use real WebKit and the loopback listener against a byte-level fake
 daemon: artifact PUT and live SSE, relative JavaScript and WebSocket, a live

@@ -1,13 +1,28 @@
 package com.slopus.happy
 
 import android.content.Context
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import com.slopus.happy.accounts.AccountDisplay
 import com.slopus.happy.accounts.AccountRemovals
 import com.slopus.happy.accounts.AccountStore
+import com.slopus.happy.accounts.CredentialLocation
+import com.slopus.happy.accounts.LockedAccount
 import com.slopus.happy.accounts.RnServerConfigImporter
 import com.slopus.happy.accounts.accountId
 import com.slopus.happy.call.CallController
+import com.slopus.happy.call.LegacyCallAccount
+import com.slopus.happy.call.LegacyCallAccounts
+import com.slopus.happy.call.LegacyCallModes
+import com.slopus.happy.call.LegacyCallTargets
+import com.slopus.happy.chat.ChatState
+import com.slopus.happy.chat.ComposerModeResolver
+import com.slopus.happy.model.SessionMetadata
+import com.slopus.happy.model.settings.ModeOptions
+import com.slopus.happy.sync.AgentModeField
+import com.slopus.happy.sync.ComposerMirror
+import com.slopus.happy.sync.SpawnSessionOptions
+import com.slopus.happy.sync.SpawnSessionResult
 import com.slopus.happy.agent.AgentSessions
 import com.slopus.happy.agent.StartupLink
 import com.slopus.happy.analytics.Analytics
@@ -15,6 +30,7 @@ import com.slopus.happy.analytics.AnalyticsAgent
 import com.slopus.happy.analytics.AnalyticsBuild
 import com.slopus.happy.analytics.AnalyticsEvent
 import com.slopus.happy.analytics.AnalyticsReasons
+import com.slopus.happy.analytics.RnImportError
 import com.slopus.happy.analytics.AnalyticsSwitch
 import com.slopus.happy.analytics.AnalyticsTarget
 import com.slopus.happy.analytics.accountsOptedOut
@@ -71,19 +87,13 @@ import com.slopus.happy.sync.AccountSync
 import com.slopus.happy.sync.SessionFileCache
 import com.slopus.happy.ui.changelog.ChangelogReadMarker
 import com.slopus.happy.ui.home.HomeServices
+import com.slopus.happy.ui.home.HomeSnapshot
+import com.slopus.happy.chat.ChatFeed
+import com.slopus.happy.chat.StoreChatSessionSource
+import com.slopus.happy.chat.SyncChatMessagesSource
+import com.slopus.happy.chat.SyncChatPresenceSource
 import com.slopus.happy.ui.home.NewSessionDraftStore
 import com.slopus.happy.ui.home.PrefsReviewStamps
-import com.slopus.happy.voice.ElevenLabsTransport
-import com.slopus.happy.voice.StoreVoiceContext
-import com.slopus.happy.voice.VoiceApi
-import com.slopus.happy.voice.VoiceEngine
-import com.slopus.happy.voice.VoiceLanguages
-import com.slopus.happy.voice.VoiceOptions
-import com.slopus.happy.voice.VoicePaywall
-import com.slopus.happy.voice.VoicePreferences
-import com.slopus.happy.voice.VoiceTools
-import com.slopus.happy.voice.VoiceStatus
-import com.slopus.happy.voice.VoiceUpsell
 import com.slopus.happy.chat.AgentState
 import com.slopus.happy.sync.SendOptions
 import com.slopus.happy.sync.SendResult
@@ -94,9 +104,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
@@ -108,6 +121,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
 import okhttp3.OkHttpClient
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -156,6 +172,18 @@ class AppGraph(
     /** Animated Avatars, kept on this phone for every account (not cleared with local settings). */
     val liveAvatars = LiveAvatarsSetting(context.getSharedPreferences(LiveAvatarsSetting.PREFS_NAME, Context.MODE_PRIVATE))
 
+    /** Settings' Happy Cloud switch, kept on this phone for every account (not cleared with local settings); the build's default until turned. */
+    val happyCloud = com.slopus.happy.config.HappyCloudSetting(
+        context.getSharedPreferences(com.slopus.happy.config.HappyCloudSetting.PREFS_NAME, Context.MODE_PRIVATE),
+        default = HappyCloud.offeredByDefault(BuildConfig.BUILD_TYPE),
+    )
+
+    /** Where each agent connection's home list was left, kept on this phone for an hour. */
+    val agentHomePlaces = com.slopus.happy.ui.connection.AgentHomePlaces(context.getSharedPreferences(com.slopus.happy.ui.connection.AgentHomePlaces.PREFS_NAME, Context.MODE_PRIVATE))
+
+    /** Group tool calls in Happy Agent chats, kept on this phone for every connection (not cleared with local settings). */
+    val toolCallsGrouped = com.slopus.happy.config.ToolCallsGroupedSetting(context.getSharedPreferences(com.slopus.happy.config.ToolCallsGroupedSetting.PREFS_NAME, Context.MODE_PRIVATE))
+
     /** Where Happy account [publicId] keeps its attachments for good, a folder of its own (no backup: the server has them); gone with its sign-out. */
     fun legacyMediaDirectory(publicId: String?): File? =
         publicId?.filter { it.isLetterOrDigit() || it == '-' || it == '_' }?.takeIf { it.isNotEmpty() }?.let { File(appContext.noBackupFilesDir, "legacy-media/$it") }
@@ -167,18 +195,21 @@ class AppGraph(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
+    /** The React Native app's credential item, which the first Happy account keeps. */
+    private val rnCredentials = SecureStoreCredentialStore(
+        ExpoSecureStore(
+            prefs = context.getSharedPreferences(ExpoSecureStore.PREFS_NAME, Context.MODE_PRIVATE),
+            keys = secureStoreKeys,
+            defaultPrefs = context.getSharedPreferences("${context.packageName}_preferences", Context.MODE_PRIVATE),
+        ),
+    )
+
     /**
      * The Happy accounts signed in here. The first keeps the React Native
      * app's credential item and server setting, so an upgrade stays signed in.
      */
     val accountStore = AccountStore(
-        shared = SecureStoreCredentialStore(
-            ExpoSecureStore(
-                prefs = context.getSharedPreferences(ExpoSecureStore.PREFS_NAME, Context.MODE_PRIVATE),
-                keys = secureStoreKeys,
-                defaultPrefs = context.getSharedPreferences("${context.packageName}_preferences", Context.MODE_PRIVATE),
-            ),
-        ),
+        shared = rnCredentials,
         own = ExpoSecureStore(
             prefs = context.getSharedPreferences(AccountStore.CREDENTIALS_PREFS_NAME, Context.MODE_PRIVATE),
             keys = secureStoreKeys,
@@ -187,7 +218,33 @@ class AppGraph(
         prefs = context.getSharedPreferences(AccountStore.PREFS_NAME, Context.MODE_PRIVATE),
         defaultServerUrl = defaultServerUrl,
         importRnServer = { RnServerConfigImporter.read(File(appContext.filesDir, "mmkv"), defaultServerUrl) },
-    ).also { it.reconcile() }
+    )
+
+    /** Why this start couldn't open the React Native app's account; null when it did, or there was none to open. */
+    internal val rnImportFailure: AnalyticsEvent.RnImportFailed? = reconcileAtStart()
+
+    /**
+     * The first reconcile, which imports the React Native app's account the
+     * first time its item is found. It never stops the graph (and the
+     * analytics that would say why) from being built.
+     */
+    private fun reconcileAtStart(): AnalyticsEvent.RnImportFailed? {
+        val importing = rnCredentials.isStored() && accountStore.registry.value.entries.none { it.location == CredentialLocation.Shared }
+        try {
+            accountStore.reconcile(retry = true)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not reconcile the accounts at start", e)
+            return if (importing) AnalyticsEvent.RnImportFailed.of(RnImportError.Unknown, e) else null
+        }
+        // Still on the phone, but not to be opened, and the account the person would open: told every start it locks them out.
+        val locked = accountStore.locked()
+            ?.takeIf { locked -> locked.id == null || accountStore.registry.value.entry(locked.id)?.location == CredentialLocation.Shared }
+        // Another account that can be read opens in its place; it shows as one that can't be unlocked in the account menu.
+        accountStore.openReadable()
+        locked?.let { return AnalyticsReasons.rnImport(it.reason) }
+        val imported = accountStore.registry.value.entries.firstOrNull { it.location == CredentialLocation.Shared }
+        return if (importing && imported?.serverConfirmed == false) AnalyticsEvent.RnImportFailed(RnImportError.ServerUnconfirmed) else null
+    }
 
     private val removals = AccountRemovals(context.getSharedPreferences(AccountRemovals.PREFS_NAME, Context.MODE_PRIVATE))
 
@@ -209,6 +266,7 @@ class AppGraph(
             if (onDisk) {
                 appContext.deleteDatabase("account-$id.db")
                 SessionFileCache.directory(appContext.noBackupFilesDir, id).deleteRecursively()
+                cliCallHistory(id).delete()
                 if (!hasMediaOwner(publicId)) legacyMediaDirectory(publicId)?.deleteRecursively()
             }
             removals.finish(id)
@@ -280,6 +338,91 @@ class AppGraph(
         (appContext as? HappyApplication)?.whenTerminated(::close)
     }
 
+    /**
+     * The open Happy account (or, with none, the React Native app's
+     * account) that is on the phone but can't be opened, with no other
+     * account to open in its place: the "Couldn't unlock your account"
+     * screen stands in for the first one while it is set.
+     */
+    val locked: StateFlow<LockedAccount?> = combine(accountStore.registry, accountStore.unreadable) { registry, unreadable -> unreadable.locked(registry) }
+        .stateIn(scope, SharingStarted.Eagerly, accountStore.locked())
+
+    private val unlockingState = MutableStateFlow(false)
+
+    /** A [retryUnlock] under way, until the account it opens (if any) is the open one. */
+    val unlocking: StateFlow<Boolean> = unlockingState.asStateFlow()
+
+    private val unlockRequestFlow = MutableSharedFlow<String>(extraBufferCapacity = 1)
+
+    /** Accounts picked (in the account menu, Settings' accounts card) that can't be unlocked: their page opens instead of a switch. */
+    val unlockRequests: SharedFlow<String> = unlockRequestFlow.asSharedFlow()
+
+    /** If [id] is a Happy account that can't be read (and isn't open), asks for its page ([unlockRequests]) and is true: it isn't opened. */
+    fun requestUnlock(id: String): Boolean {
+        if (openAccount.value.id == id) return false
+        val entry = accountStore.registry.value.entry(id) ?: return false
+        if (accountStore.unreadable.value.readable(entry)) return false
+        unlockRequestFlow.tryEmit(id)
+        return true
+    }
+
+    /**
+     * Retry, on the unlock screen or an account's page: reads every
+     * account again, asking the Keystore three times, and opens [id] (the
+     * locked one by default; null for the React Native item no entry has)
+     * if it reads now.
+     */
+    fun retryUnlock(id: String? = accountStore.locked()?.id): Job {
+        unlockingState.value = true
+        return scope.launch {
+            try {
+                accountSelectionLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        try {
+                            accountStore.reconcile(retry = true)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Could not reconcile the accounts", e)
+                        }
+                    }
+                }
+                val registry = accountStore.registry.value
+                if (id != null && id != registry.activeId && accountStore.unreadable.value.reason(registry, id) == null && registry.entry(id) != null) {
+                    open(id).join()
+                } else {
+                    accountSelectionLock.withLock {
+                        auth.reload()
+                        publishOpenAccount()
+                    }
+                }
+            } finally {
+                unlockingState.value = false
+            }
+        }
+    }
+
+    /**
+     * An account to open in place of [excluding] (the selected one, which
+     * can't be opened or is going): a Happy account that can be read and
+     * whose server is settled ([AccountStore.readableOther]), else an agent
+     * connection that isn't revoked or signed out; null for none.
+     */
+    fun usableAccount(excluding: String? = accountStore.registry.value.activeId): String? = accountStore.readableOther(excluding)
+        ?: agentConnections.accounts.value.filter { it.id != excluding && !it.revoked && !it.signInRequired }.minByOrNull { it.addedAt }?.id
+
+    /**
+     * Remove from this phone, for [id] (null: the React Native item no
+     * entry has) when no read will open it: signed out here, its item
+     * deleted. When it was open, the next account opens, if any.
+     */
+    fun removeUnreadable(id: String?): Job = scope.launch {
+        if (id != null) {
+            logout(id).join()
+        } else {
+            withContext(Dispatchers.IO) { accountStore.removeUnreadableShared() }
+        }
+        if (auth.state.value !is AuthState.SignedIn) accountSelectionLock.withLock { auth.reload() }
+    }
+
     /** The account's synced settings; a change is uploaded by the next sync. */
     val settings = SettingsRepository(store, scope, onChanged = ::requestSync)
 
@@ -320,59 +463,6 @@ class AppGraph(
     /** The signed-in account's sync, or null when signed out. */
     val account: StateFlow<AccountSync?> = accountState.asStateFlow()
 
-    val voicePreferences = VoicePreferences(context.getSharedPreferences(VoicePreferences.PREFS_NAME, Context.MODE_PRIVATE))
-
-    /**
-     * The relay sessions' voice. Switched off: a Happy session's chat shows
-     * no voice button and nothing reaches ElevenLabs. Agent connections call
-     * through [calls]. The SDK is allocated only inside connect(), never
-     * while constructing the app graph.
-     */
-    val voice: VoiceEngine = VoiceEngine(
-        scope = scope,
-        enabled = false,
-        foreground = foreground,
-        service = VoiceApi(okHttp, clientId, { serverUrl }, { serverConfig.voiceUrl }, BuildConfig.ELEVENLABS_AGENT_ID),
-        transport = ElevenLabsTransport(appContext),
-        credentials = { (auth.state.value as? AuthState.SignedIn)?.credentials },
-        options = {
-            val values = settings.settings.value
-            val local = localSettings.values.value
-            VoiceOptions(values.voiceBypassToken, values.voiceCustomAgentId,
-                VoiceLanguages.elevenLabsCode(values.voiceAssistantLanguage),
-                VoiceUpsell.resolve(override = local.voiceUpsellOverride, overrideEnabled = BuildConfig.DEBUG || local.devModeEnabled))
-        },
-        paywall = object : VoicePaywall {
-            override fun hasPro() = subscription.hasPro()
-            override suspend fun present(flow: String) = offers.relayVoice(flow)
-        },
-        preferences = voicePreferences,
-        contextFactory = {
-            StoreVoiceContext(store, checkNotNull(accountState.value).messages.stored, scope, onSessionDeleted = ::onVoiceSessionDeleted)
-        },
-        toolsFactory = { isCurrent, onSent ->
-            // Capture this call's account, never a later sign-in or whichever session UI is now open.
-            val bound = checkNotNull(accountState.value)
-            VoiceTools(
-                send = { id, message ->
-                    check(accountState.value === bound && isCurrent())
-                    val result = bound.sender.send(id, message, SendOptions(source = "voice", isCurrent = { accountState.value === bound && isCurrent() }))
-                    check(result is SendResult.Accepted) { "Voice message was not queued" }
-                },
-                permissionOwner = { requestId -> withContext(Dispatchers.IO) {
-                    check(accountState.value === bound && isCurrent())
-                    store.sessions().firstOrNull { AgentState.parse(it.agentStateJson)?.requests?.containsKey(requestId) == true }?.id
-                } },
-                decide = { id, requestId, allow ->
-                    check(accountState.value === bound && isCurrent())
-                    if (allow) bound.sessionOps.allow(id, requestId) else bound.sessionOps.deny(id, requestId)
-                },
-                sent = onSent,
-                isCurrent = { accountState.value === bound && isCurrent() },
-            )
-        },
-    )
-
     /**
      * Agent connections over Happy Protocol V2: accounts of their own beside
      * the relay account, kept through a relay sign-out.
@@ -396,9 +486,18 @@ class AppGraph(
         CloudAccount(
             scope = scope,
             origin = origin,
+            api = HappyCloud.api ?: return@let null,
             auth = serverAuth,
             http = okHttp,
         )
+    }?.also { account ->
+        // Cloud servers signed in by an earlier build refresh at the accounts service, which no longer does: ended now, signed in again from their home.
+        scope.launch { agentConnections.endSessions { connection, credential -> HappyCloud.isServer(connection.server) && credential.refreshToken != null && !account.issued(credential) } }
+    }
+
+    init {
+        // Happy Cloud's invite links open the app only while Settings' switch is on.
+        if (cloudAccount != null) scope.launch(Dispatchers.IO) { happyCloud.enabled.collect { com.slopus.happy.config.HappyCloudSetting.applyLinks(appContext, it) } }
     }
 
     /**
@@ -441,6 +540,12 @@ class AppGraph(
         scope.launch {
             combine(accountStore.registry, agentConnections.accounts, auth.state) { _, _, _ -> }.collect { publishOpenAccount() }
         }
+        // Nothing open because the selected account can't be read: another that can opens instead. Never while one is open.
+        scope.launch {
+            combine(openAccount, locked, agentConnections.accounts) { open, locked, _ -> open == OpenAccount.None && locked != null }.collect { stuck ->
+                if (stuck) usableAccount()?.let { open(it).join() }
+            }
+        }
     }
 
     /** Runs [block], a switch from one open account to another, as one change of [openAccount]. */
@@ -459,6 +564,8 @@ class AppGraph(
      * an agent connection. Whatever was open stays signed in.
      */
     fun open(id: String): Job = scope.launch {
+        // One that can't be read opens its page, not in place of the open one.
+        if (requestUnlock(id)) return@launch
         if (accountStore.registry.value.activeId == id && (openAgentId.value == id || openAccountId() == id)) return@launch
         whileSwitching {
             accountSelectionLock.withLock {
@@ -638,6 +745,7 @@ class AppGraph(
         network = appContext.defaultNetwork(),
         chime = CompletionChime(appContext)::play,
         makeTransport = { startup?.take(it) ?: agentTransport(it.address, it.port, it.publicUrl, it.tailcatAvailable != false) },
+        toolCallsGrouped = toolCallsGrouped.enabled,
     ).also { startup?.follow(openAgentId, agentConnections.accounts) }
 
     /** This installation's id: the push relay's `deviceId`, and the device environment reports name. */
@@ -692,6 +800,7 @@ class AppGraph(
             links = link,
             network = appContext.networkPath(),
             flags = featureFlags::set,
+            launch = listOfNotNull(rnImportFailure),
         )
     }
 
@@ -712,21 +821,97 @@ class AppGraph(
     )
 
     /**
-     * The agent connection's voice call, apart from the relay's [voice]:
-     * made the first time home's voice button or the bar asks for it.
+     * The voice call, on an agent connection or a Happy CLI account: made the
+     * first time a voice button or the bar asks for it.
      */
     val calls: CallController by lazy {
         CallController(
             appContext,
             agentSessions,
             foreground = isForeground,
-            openAccount = openAccount.map { (it as? OpenAccount.Agent)?.id },
-            relayVoiceActive = voice.state.map { it.status != VoiceStatus.Disconnected },
-            stopRelayVoice = voice::stop,
+            openAccount = openAccount.map { it.id },
+            cli = cliCalls,
             subscription = subscription,
             offers = offers,
         )
     }
+
+    /** The open Happy CLI account as a call reads and sends to it: home's sessions, each chat as its screen has it. */
+    private val cliCalls = object : LegacyCallAccounts {
+        override fun account(accountId: String): LegacyCallAccount? {
+            if (openAccount.value != OpenAccount.Happy(accountId)) return null
+            val sync = accountState.value ?: return null
+            val home = HomeServices.of(this@AppGraph)
+            fun directory(snapshot: HomeSnapshot?, archiving: Set<String>) = LegacyCallTargets.directory(snapshot?.sessions.orEmpty(), archiving)
+            val feed = ChatFeed(SyncChatMessagesSource(sync.messages, sync.sender), StoreChatSessionSource(store), SyncChatPresenceSource(sync.presence))
+            val resources = appContext.resources
+            return object : LegacyCallAccount {
+                override fun directory() = directory(home.snapshots.value, home.archiver.archiving.value)
+                override val directoryChanges = combine(home.snapshots, home.archiver.archiving, ::directory)
+                override fun unlisted(sessionId: String) = home.session(sessionId)?.let(LegacyCallTargets::unlisted)
+                override fun chat(sessionId: String) = feed.state(sessionId)
+                override suspend fun catchUp(sessionId: String) = sync.messages.invalidateAndAwait(sessionId)
+                override suspend fun isCurrent(sessionId: String): Boolean {
+                    if (sync.connectionStatus.value != ConnectionStatus.CONNECTED) return false
+                    return withContext(Dispatchers.IO) {
+                        val session = store.session(sessionId) ?: return@withContext false
+                        val history = store.messageHistory(sessionId) ?: return@withContext false
+                        history.isLoaded && history.newestSeq >= session.seq
+                    }
+                }
+                override fun modes(chat: ChatState): LegacyCallModes {
+                    val metadata = chat.session?.metadata
+                    val mirror = chat.session?.id?.let { sync.composer.mirrors.value[it] } ?: ComposerMirror()
+                    val composer = ComposerModeResolver.resolve(metadata, mirror, settings.settings.value.agentDefaultOverrides, resources::getString)
+                    return LegacyCallTargets.modes(composer) { key -> ModeOptions.effortLevelsForModel(metadata?.flavor, key, metadata) }
+                }
+                override suspend fun setModes(sessionId: String, model: String?, effort: String?) {
+                    val patch = buildMap {
+                        model?.let { put(AgentModeField.MODEL_MODE, it) }
+                        effort?.let { put(AgentModeField.EFFORT_LEVEL, it) }
+                    }
+                    if (patch.isNotEmpty() && accountState.value === sync) sync.composer.setAgentModes(sessionId, patch)
+                }
+                override suspend fun send(sessionId: String, text: String, waitOnlineMillis: Long, onAccepted: () -> Unit): Boolean {
+                    // Online as the chat has it: live presence, else the stored flag.
+                    fun online(stored: Boolean) = sync.presence.sessions.value[sessionId]?.active ?: stored
+                    if (waitOnlineMillis > 0) withTimeoutOrNull(waitOnlineMillis) {
+                        sync.presence.sessions.first { it[sessionId]?.active ?: withContext(Dispatchers.IO) { store.session(sessionId)?.active == true } }
+                    }
+                    // Checked again where the sender puts it in the outbox, nothing suspending after; the store read is off the main thread.
+                    fun takes(): Boolean {
+                        if (accountState.value !== sync || sessionId in home.archiver.archiving.value) return false
+                        val session = store.session(sessionId) ?: return false
+                        if (SessionMetadata.parse(session.metadataJson)?.lifecycleState == "archived") return false
+                        return online(session.active)
+                    }
+                    val options = SendOptions(source = "voice", isCurrent = ::takes, onAccepted = onAccepted)
+                    return withContext(Dispatchers.IO) { sync.sender.send(sessionId, text, options) } is SendResult.Accepted
+                }
+                override fun newWorkPlace(bot: Boolean) = LegacyCallTargets.newWorkPlace(
+                    home.snapshots.value?.machines.orEmpty(), home.newSession(appContext).draft.value.selectedMachineId, bot,
+                )
+                override suspend fun spawn(options: SpawnSessionOptions): SpawnSessionResult =
+                    if (accountState.value === sync) sync.machineOps.spawnSession(options) else SpawnSessionResult.Error("The call has ended.")
+                override suspend fun awaitSession(sessionId: String): Boolean {
+                    suspend fun stored() = withContext(Dispatchers.IO) { store.session(sessionId) != null }
+                    var attempt = 0
+                    while (!stored() && attempt < 3 && accountState.value === sync) {
+                        if (attempt > 0) delay(300L * attempt)
+                        withTimeoutOrNull(4_000) { sync.syncNow() }
+                        attempt++
+                    }
+                    return stored()
+                }
+            }
+        }
+
+        override fun historyFile(accountId: String): File = cliCallHistory(accountId)
+    }
+
+    /** A Happy CLI account's call history, beside its other kept files; gone with the account. */
+    private fun cliCallHistory(accountId: String): File =
+        File(File(appContext.noBackupFilesDir, "call-history"), "${accountId.filter { it.isLetterOrDigit() || it == '-' }}.json")
 
 
 
@@ -791,7 +976,10 @@ class AppGraph(
                 val leaving = auth.state.value as? AuthState.SignedIn
                 val id = leaving?.let { accountId(it.credentials) }
                 if (accountIdToRemove != null && accountIdToRemove != id) {
-                    removeInactiveAccount(accountIdToRemove)
+                    // None open (it can't be read, say) and it the last: the phone is wiped as with any last sign-out.
+                    val last = openAccount.value == OpenAccount.None && accountStore.registry.value.entries.singleOrNull()?.id == accountIdToRemove
+                    removeInactiveAccount(accountIdToRemove, wipe = last)
+                    if (last) wipeLastAccount()
                     return@accountRemoval
                 }
                 val server = serverUrl
@@ -806,25 +994,32 @@ class AppGraph(
                 stopAccount()
                 auth.logout()
                 store.use(database(openAccountId()))
-                if (last) {
-                    // After the store moved off the account, so nothing that follows it writes these again.
-                    withContext(Dispatchers.IO) {
-                        // persistence.ts clearPersistence: with the last account, everything in the default MMKV goes.
-                        localSettings.clear()
-                        changelog.clear()
-                        for (name in WIPED_PREFS) appContext.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
-                    }
-                    wipeHooks.forEach { it() }
-                    // The language was the account's setting: back to the device's, as after happy-app's reload.
-                    language.apply(null)
-                }
+                // After the store moved off the account, so nothing that follows it writes these again.
+                if (last) wipeLastAccount()
                 if (id != null) forget(id, leaving.publicId, synchronized(databases) { databases.remove(id) }, wipeCaches = last)
             }
         }
     }
 
-    /** Under [accountLock], removes only [id]'s kept state: the selected account and its sync keep running. */
-    private suspend fun removeInactiveAccount(id: String) {
+    /** With the last account gone: this phone's preferences go, and the language goes back to the device's. */
+    private suspend fun wipeLastAccount() {
+        withContext(Dispatchers.IO) {
+            // persistence.ts clearPersistence: with the last account, everything in the default MMKV goes.
+            localSettings.clear()
+            changelog.clear()
+            for (name in WIPED_PREFS) appContext.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+        wipeHooks.forEach { it() }
+        // The language was the account's setting: back to the device's, as after happy-app's reload.
+        language.apply(null)
+    }
+
+    /**
+     * Under [accountLock], removes only [id]'s kept state: the selected
+     * account and its sync keep running. With [wipe] (it was the last, none
+     * open), the caches go with it.
+     */
+    private suspend fun removeInactiveAccount(id: String, wipe: Boolean = false) {
         val entry = accountStore.registry.value.entry(id) ?: return
         val publicId = withContext(Dispatchers.IO) {
             val stored = accountStore.credentials(id)
@@ -835,7 +1030,7 @@ class AppGraph(
             accountStore.remove(id)
             stored?.credentials?.token?.let(::tokenSubject)
         }
-        forget(id, publicId, synchronized(databases) { databases.remove(id) }, wipeCaches = false)
+        forget(id, publicId, synchronized(databases) { databases.remove(id) }, wipeCaches = wipe)
     }
 
     private val removalJobs = CopyOnWriteArrayList<Job>()
@@ -853,6 +1048,7 @@ class AppGraph(
             if (!hasMediaOwner(publicId)) legacyMediaDirectory(publicId)?.deleteRecursively()
             // The file viewer's kept reads go with the account (its cache closed with its sync).
             SessionFileCache.directory(appContext.noBackupFilesDir, id).deleteRecursively()
+            cliCallHistory(id).delete()
             if (wipeCaches) LocalCaches.wipe(appContext)
             removals.finish(id)
         }
@@ -899,14 +1095,9 @@ class AppGraph(
     }
 
     private suspend fun stopAccount() {
-        voice.stop()
         val account = accountState.value ?: return
         accountState.value = null
         account.stop()
-    }
-
-    private fun onVoiceSessionDeleted(id: String) {
-        if (voice.state.value.sessionId == id) scope.launch { voice.stop() }
     }
 }
 
@@ -932,10 +1123,12 @@ sealed interface OpenAccount {
     }
 }
 
+private const val TAG = "AppGraph"
+
 /**
  * Preferences that hold this account's data or choices and go with it on
  * logout (happy-app keeps them in the default MMKV, which clearPersistence
  * empties). The server choice, the secure store (cleared by [AuthRepository])
  * and the push token store (cleared by its own logout hook) are not here.
  */
-private val WIPED_PREFS = listOf(NewSessionDraftStore.PREFS_NAME, PrefsReviewStamps.PREFS_NAME, VoicePreferences.PREFS_NAME)
+private val WIPED_PREFS = listOf(NewSessionDraftStore.PREFS_NAME, PrefsReviewStamps.PREFS_NAME)

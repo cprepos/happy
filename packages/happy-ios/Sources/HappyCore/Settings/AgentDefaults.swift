@@ -75,6 +75,11 @@ public enum AgentDefaults {
     /// Opus 5.5 needs this happy-cli or newer.
     public static let cliVersionWithOpus55 = "1.2.6-beta.0"
     static let claudeModelBeforeOpus55 = "claude-opus-5"
+    /// Fable 5.2 needs this happy-cli or newer (its Agent SDK knows the model).
+    public static let cliVersionWithFable52 = "1.2.7-beta.0"
+    /// Gemini 4 model+effort expansion in agy needs this happy-cli or newer.
+    public static let cliVersionWithAgyGemini4 = "1.2.7-beta.0"
+    static let agyModelBeforeGemini4 = "Gemini 3.8 Flash"
 
     static func codeDefaults(_ agent: Agent) -> Config {
         switch agent {
@@ -84,14 +89,14 @@ public enum AgentDefaults {
         case .codex: Config(permissionMode: "auto", modelMode: "default", effortLevel: "medium")
         case .gemini: Config(permissionMode: "default", modelMode: "gemini-2.5-pro", effortLevel: nil)
         case .openclaw: Config(permissionMode: "default", modelMode: "default", effortLevel: nil)
-        case .agy: Config(permissionMode: "default", modelMode: "Gemini 3.8 Flash", effortLevel: "medium")
+        case .agy: Config(permissionMode: "default", modelMode: "Gemini 4 Hydrogen", effortLevel: "medium")
         case .opencode: OpencodeHarness.defaults
         case .claudeDesktop: ClaudeDesktopHarness.defaults
         }
     }
 
     /// The code defaults for the CLI that will run them: an older CLI gets
-    /// `default` instead of `auto`, and an unknown one keeps the old Opus.
+    /// `default` instead of `auto`, and an unknown one keeps the old Opus / Agy Flash.
     public static func codeDefaults(_ agent: Agent, cliVersion: String?) -> Config {
         var config = codeDefaults(agent)
         if config.permissionMode == "auto", let cliVersion {
@@ -104,6 +109,13 @@ public enum AgentDefaults {
                 // Supported.
             } else {
                 config.modelMode = claudeModelBeforeOpus55
+            }
+        }
+        if agent == .agy, config.modelMode == "Gemini 4 Hydrogen" {
+            if let cliVersion, SemanticVersion.isWellFormed(cliVersion), SemanticVersion.compare(cliVersion, cliVersionWithAgyGemini4) >= 0 {
+                // Supported.
+            } else {
+                config.modelMode = agyModelBeforeGemini4
             }
         }
         return config
@@ -240,7 +252,9 @@ public enum AgentDefaults {
                 // Default first: Happy sends no model and Codex picks the
                 // account's own (modelModeOptions.ts getCodexModelModes).
                 Option("default", "Default model"),
-                Option("gpt-6-astra", "GPT-6 Astra", "most capable"),
+                Option("gpt-6.2-astra", "GPT-6.2 Astra", "most capable"),
+                Option("gpt-6.2-sol", "GPT-6.2 Sol"),
+                Option("gpt-6-astra", "GPT-6 Astra"),
                 Option("gpt-6.1-sol", "GPT-6.1 Sol"),
                 Option("gpt-6.1-terra", "GPT-6.1 Terra"),
                 Option("gpt-6-sol", "GPT-6 Sol"),
@@ -264,9 +278,16 @@ public enum AgentDefaults {
             []
         case .agy:
             [
+                Option("Gemini 4 Neon", "Gemini 4 Neon"),
+                Option("Gemini 4 Carbon", "Gemini 4 Carbon"),
+                Option("Gemini 4 Argon", "Gemini 4 Argon"),
+                Option("Gemini 4 Hydrogen", "Gemini 4 Hydrogen"),
+                Option("Orchestrator (Neon)", "Orchestrator (Neon)"),
+                Option("Orchestrator (Carbon)", "Orchestrator (Carbon)"),
+                Option("Orchestrator (Argon)", "Orchestrator (Argon)"),
                 Option("Gemini 3.8 Flash", "Gemini 3.8 Flash"),
-                Option("Claude Sonnet 4.6 (Thinking)", "Claude Sonnet 4.6 (Thinking)"),
-                Option("Claude Opus 4.6 (Thinking)", "Claude Opus 4.6 (Thinking)"),
+                Option("Claude Opus 5.5", "Claude Opus 5.5"),
+                Option("Claude Sonnet 5.5", "Claude Sonnet 5.5"),
                 Option("GPT-OSS 120B (Medium)", "GPT-OSS 120B (Medium)"),
             ]
         }
@@ -294,6 +315,8 @@ public enum AgentDefaults {
             keys = ["low", "medium", "high", "xhigh", "max"]
         case .codex:
             let byModel: [String: [String]] = [
+                "gpt-6.2-astra": ["low", "medium", "high", "xhigh", "max", "ultra"],
+                "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
                 "gpt-6-astra": ["low", "medium", "high", "xhigh", "max", "ultra"],
                 "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
                 "gpt-6.1-terra": ["low", "medium", "high", "xhigh", "max", "ultra"],
@@ -305,7 +328,16 @@ public enum AgentDefaults {
             ]
             keys = byModel[model] ?? ["low", "medium", "high", "xhigh"]
         case .agy:
-            keys = model == "Gemini 3.8 Flash" ? ["low", "medium", "high"] : []
+            let byModel: [String: [String]] = [
+                "Gemini 4 Neon": ["low", "medium", "high", "xhigh"],
+                "Gemini 4 Carbon": ["low", "medium", "high"],
+                "Gemini 4 Argon": ["low", "medium", "high"],
+                "Gemini 4 Hydrogen": ["low", "medium", "high", "xhigh"],
+                "Gemini 3.8 Flash": ["low", "medium", "high"],
+                "Claude Opus 5.5": ["low", "medium", "high"],
+                "Claude Sonnet 5.5": ["low", "medium", "high"],
+            ]
+            keys = byModel[model] ?? []
         case .gemini, .openclaw, .opencode, .claudeDesktop:
             keys = []
         }

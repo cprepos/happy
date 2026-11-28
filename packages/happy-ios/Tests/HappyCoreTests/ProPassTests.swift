@@ -14,14 +14,14 @@ final class ProPassTests: XCTestCase {
         cache.save(customer: customer, pass: Self.pass(Self.subscriber(at, pro)), now: s(at))
     }
 
-    func testAMonthlySubscriptionsMonthIsFromItsPurchase() async {
+    func testAMonthlySubscriptionsMonthIsFromItsPurchase() {
         let cache = ProPassCache(store: InMemoryKeyValueStore())
         told(cache, at: "2026-11-04T10:00:00Z", Self.pro("2026-10-20T08:00:00Z", "2026-11-20T08:00:00Z"))
         XCTAssertEqual(cache.month(customer: "a", now: s("2026-11-04T10:00:00Z")), ProMonth(start: s("2026-10-20T08:00:00Z"), end: s("2026-11-20T08:00:00Z")))
         XCTAssertTrue(cache.active(customer: "a", now: s("2026-11-04T10:00:00Z")))
     }
 
-    func testExpiredAtRevenueCatsOwnTimeIsNoAccess() async {
+    func testExpiredAtRevenueCatsOwnTimeIsNoAccess() {
         let cache = ProPassCache(store: InMemoryKeyValueStore())
         told(cache, at: "2026-11-21T00:00:00Z", Self.pro("2026-10-20T08:00:00Z", "2026-11-20T08:00:00Z"))
         XCTAssertNil(cache.month(customer: "a", now: s("2026-11-21T00:00:00Z")))
@@ -31,7 +31,7 @@ final class ProPassTests: XCTestCase {
     /// A renewal that failed: the entitlement's expiry moved to the grace
     /// end, the subscription's paid period over, its grace date ahead. The
     /// month before runs on, with no new hours and no end to promise.
-    func testGraceGivesNoNewMonthAndPromisesNoEnd() async {
+    func testGraceGivesNoNewMonthAndPromisesNoEnd() {
         let cache = ProPassCache(store: InMemoryKeyValueStore())
         told(cache, at: "2026-11-19T00:00:00Z", Self.pro("2026-10-20T08:00:00Z", "2026-11-20T08:00:00Z"))
         let before = cache.month(customer: "a", now: s("2026-11-19T00:00:00Z"))!
@@ -42,7 +42,7 @@ final class ProPassTests: XCTestCase {
     }
 
     /// A grace date on the entitlement, where the SDK never reads one, changes nothing.
-    func testGraceIsTheSubscriptionsNotTheEntitlements() async throws {
+    func testGraceIsTheSubscriptionsNotTheEntitlements() throws {
         let answer = try JSONValue.decode(Data("""
         {"request_date":"2026-11-21T00:00:00Z","subscriber":{"entitlements":{"pro":{"expires_date":"2026-12-20T08:00:00Z",
           "grace_period_expires_date":"2026-12-04T08:00:00Z","product_identifier":"happy","purchase_date":"2026-11-20T08:00:00Z"}},
@@ -53,7 +53,7 @@ final class ProPassTests: XCTestCase {
         XCTAssertEqual(pass.month(at: pass.checkedAt), ProMonth(start: s("2026-11-20T08:00:00Z"), end: s("2026-12-20T08:00:00Z")))
     }
 
-    func testAPastOrIdleGraceDateIsNoGrace() async throws {
+    func testAPastOrIdleGraceDateIsNoGrace() throws {
         let renewed = try XCTUnwrap(Self.pass(Self.subscriber("2026-12-10T00:00:00Z", Self.pro("2026-12-03T08:00:00Z", "2027-01-03T08:00:00Z", grace: "2026-12-04T08:00:00Z"))))
         XCTAssertFalse(renewed.inGrace(at: renewed.checkedAt))
         XCTAssertEqual(renewed.month(at: renewed.checkedAt)?.start, s("2026-12-03T08:00:00Z"))
@@ -63,13 +63,13 @@ final class ProPassTests: XCTestCase {
         XCTAssertTrue(ahead.inGrace(at: s("2026-11-20T09:00:00Z")))
     }
 
-    func testAYearlyProsGraceGivesNoNewMonthEither() async {
+    func testAYearlyProsGraceGivesNoNewMonthEither() {
         let cache = ProPassCache(store: InMemoryKeyValueStore())
         told(cache, at: "2027-02-05T00:00:00Z", Self.pro("2026-01-31T00:00:00Z", "2027-02-20T00:00:00Z", renews: "2027-01-31T00:00:00Z", grace: "2027-02-20T00:00:00Z"))
         XCTAssertEqual(cache.month(customer: "a", now: s("2027-02-05T00:00:00Z")), ProMonth(start: s("2026-12-31T00:00:00Z"), end: nil))
     }
 
-    func testARenewalStartsANewMonthOnItsOwnDate() async {
+    func testARenewalStartsANewMonthOnItsOwnDate() {
         let cache = ProPassCache(store: InMemoryKeyValueStore())
         told(cache, at: "2026-11-21T00:00:00Z", Self.pro("2026-11-20T08:00:00Z", "2026-12-20T08:00:00Z"))
         XCTAssertEqual(cache.month(customer: "a", now: s("2026-11-21T00:00:00Z")), ProMonth(start: s("2026-11-20T08:00:00Z"), end: s("2026-12-20T08:00:00Z")))
@@ -80,7 +80,7 @@ final class ProPassTests: XCTestCase {
         XCTAssertGreaterThan(month.end!, s("2026-12-20T09:00:00Z"))
     }
 
-    func testMonthsEndOnTheSameDayOrTheMonthsLast() async throws {
+    func testMonthsEndOnTheSameDayOrTheMonthsLast() throws {
         let pass = try XCTUnwrap(Self.pass(Self.subscriber("2028-04-15T00:00:00Z", Self.pro("2028-01-31T12:00:00Z", "2029-01-31T12:00:00Z", product: "happy_yearly"))))
         XCTAssertEqual(pass.month(at: pass.checkedAt), ProMonth(start: s("2028-03-31T12:00:00Z"), end: s("2028-04-30T12:00:00Z")))
         XCTAssertEqual(pass.month(at: s("2028-02-10T00:00:00Z")), ProMonth(start: s("2028-01-31T12:00:00Z"), end: s("2028-02-29T12:00:00Z")))
@@ -91,7 +91,7 @@ final class ProPassTests: XCTestCase {
         XCTAssertEqual(july.month(at: s("2026-07-31T23:59:59Z")), ProMonth(start: s("2026-07-01T00:00:00Z"), end: s("2026-08-01T00:00:00Z")))
     }
 
-    func testAYearlyOrLifetimeProsHoursAreAMonthsNotAYears() async {
+    func testAYearlyOrLifetimeProIsTwoHoursAMonthNotAYear() {
         let cache = ProPassCache(store: InMemoryKeyValueStore())
         told(cache, at: "2026-03-25T00:00:00Z", Self.pro("2026-01-31T00:00:00Z", "2027-01-31T00:00:00Z", product: "happy_yearly"))
         XCTAssertEqual(cache.month(customer: "a", now: s("2026-03-25T00:00:00Z")), ProMonth(start: s("2026-02-28T00:00:00Z"), end: s("2026-03-31T00:00:00Z")))
@@ -99,14 +99,14 @@ final class ProPassTests: XCTestCase {
         XCTAssertEqual(cache.month(customer: "b", now: s("2027-06-10T00:00:00Z"))?.start, s("2027-05-15T00:00:00Z"))
     }
 
-    func testARefundTakesProAwayOnTheNextAnswer() async throws {
+    func testARefundTakesProAwayOnTheNextAnswer() throws {
         let cache = ProPassCache(store: InMemoryKeyValueStore())
         told(cache, at: "2026-11-05T00:00:00Z", Self.pro("2026-10-20T08:00:00Z", "2026-11-04T12:00:00Z"))
         XCTAssertNil(cache.month(customer: "a", now: s("2026-11-05T00:00:00Z")))
         XCTAssertEqual(ProPass.answer(Self.subscriber("2026-11-05T00:00:00Z", nil)), ProPass.Answer.none)
     }
 
-    func testAMalformedGrantIsNone() async throws {
+    func testAMalformedGrantIsNone() throws {
         func with(_ entitlement: String, _ subscriptions: String = "") throws -> ProPass.Answer? {
             ProPass.answer(try JSONValue.decode(Data("""
             {"request_date":"2026-11-04T10:00:00Z","subscriber":{"entitlements":{"pro":\(entitlement)},"subscriptions":{\(subscriptions)}}}
@@ -126,13 +126,13 @@ final class ProPassTests: XCTestCase {
         XCTAssertEqual(ProPass.date(.string("2026-11-04T10:00:00.250Z")), s("2026-11-04T10:00:00Z") + 0.25)
     }
 
-    func testAFullSubscriberAnswerIsReadAsItIs() async throws {
+    func testAFullSubscriberAnswerIsReadAsItIs() throws {
         let pass = try XCTUnwrap(Self.pass(try JSONValue.decode(Data(Self.full.utf8))))
         XCTAssertEqual(pass, ProPass(purchased: s("2026-11-20T08:00:05Z"), expires: s("2026-12-20T08:00:05Z"), renews: s("2026-12-20T08:00:05Z"), graceUntil: nil, checkedAt: s("2026-11-25T13:14:15Z"), product: "happy"))
         XCTAssertEqual(pass.month(at: pass.checkedAt), ProMonth(start: s("2026-11-20T08:00:05Z"), end: s("2026-12-20T08:00:05Z")))
     }
 
-    func testTheCacheIsKeptADayAtMostAndOnlyForItsCustomer() async {
+    func testTheCacheIsKeptADayAtMostAndOnlyForItsCustomer() {
         let cache = ProPassCache(store: InMemoryKeyValueStore())
         let asked = s("2026-11-04T10:00:00Z")
         XCTAssertNil(cache.month(customer: "a", now: asked))
@@ -149,7 +149,7 @@ final class ProPassTests: XCTestCase {
         XCTAssertFalse(cache.active(customer: "a", now: asked + 3700))
     }
 
-    func testTheCurrentOfferingsMonthlyPackageIsItsAppStoreProduct() async throws {
+    func testTheCurrentOfferingsMonthlyPackageIsItsAppStoreProduct() throws {
         let offerings = try JSONValue.decode(Data("""
         {"current_offering_id":"default","offerings":[
           {"identifier":"old","packages":[{"identifier":"$rc_monthly","platform_product_identifier":"old"}]},
@@ -164,44 +164,61 @@ final class ProPassTests: XCTestCase {
 
     // MARK: The allowance
 
-    // The paid hours are `CallAllowance.paidSeconds`, never written out
-    // here, so a change to the allowance is one line in CallAllowance.
-
-    func testASubscriberHasThePaidHoursInTheirMonthReplacingTheFreeTime() async {
-        let paid = CallAllowance.paidSeconds
+    func testPreviewHasTenHoursWhileOtherBuildsKeepTwoAndUsageSurvivesTheIncrease() {
+        let store = MemoryUsageStore()
         var month: ProMonth? = ProMonth(start: 1_000, end: 2_000_000_000)
-        let allowance = CallAllowance(store: MemoryUsageStore(), period: { month })
-        XCTAssertEqual(allowance.total, paid)
-        XCTAssertEqual(allowance.remaining(at: 1_000), paid)
-        allowance.record(call: "a", from: 1_000, to: 1_000 + paid - 1)
-        XCTAssertEqual(allowance.remaining(at: 1_000 + paid - 1), 1)
-        allowance.record(call: "a", from: 1_000, to: 1_000 + paid)
-        XCTAssertEqual(allowance.remaining(at: 1_000 + paid), 0)
-        XCTAssertEqual(allowance.freeAgain(after: 1_000 + paid), month?.end)
-        allowance.record(call: "a", from: 1_000, to: 1_000 + paid + 1)
-        XCTAssertEqual(allowance.remaining(at: 1_000 + paid + 1), 0)
-        // The next month counts nothing from before it.
-        month = ProMonth(start: 1_000 + paid + 1, end: 2_000_000_000)
-        XCTAssertEqual(allowance.remaining(at: 1_000 + paid + 1), paid)
-        // Without pro, the free 20 minutes, already spent; not on top of the paid hours.
+        let previous = CallAllowance(store: store, variant: .production, period: { month })
+        previous.record(call: "existing", from: 1_000, to: 8_200)
+        for variant in AppVariant.allCases {
+            let allowance = CallAllowance(store: store, variant: variant, period: { month })
+            XCTAssertEqual(allowance.total, variant == .preview ? 36_000 : 7_200)
+            XCTAssertEqual(allowance.remaining(at: 8_200), variant == .preview ? 28_800 : 0)
+            XCTAssertEqual(allowance.freeAgain(after: 8_200), variant == .preview ? 8_200 : month?.end)
+        }
+        let preview = CallAllowance(store: store, variant: .preview, period: { month })
+        preview.record(call: "remaining", from: 8_200, to: 37_000)
+        XCTAssertEqual(preview.remaining(at: 37_000), 0)
+        XCTAssertEqual(preview.freeAgain(after: 37_000), month?.end)
+        month = ProMonth(start: 37_000, end: 3_000_000_000)
+        XCTAssertEqual(preview.remaining(at: 37_000), 36_000)
         month = nil
-        XCTAssertEqual(allowance.total, CallAllowance.freeSeconds)
-        XCTAssertEqual(allowance.remaining(at: 1_000 + paid + 1), 0)
+        XCTAssertEqual(preview.total, 1_200)
+        XCTAssertEqual(preview.remaining(at: 37_000), 0)
     }
 
-    /// All the paid hours spent on a month's first day; on day 45, in grace, that month
+    func testASubscriberHasTwoHoursInTheirMonthReplacingTheFreeTime() {
+        var month: ProMonth? = ProMonth(start: 1_000, end: 2_000_000_000)
+        let allowance = CallAllowance(store: MemoryUsageStore(), period: { month })
+        XCTAssertEqual(allowance.total, 7200)
+        XCTAssertEqual(allowance.remaining(at: 1_000), 7200)
+        allowance.record(call: "a", from: 1_000, to: 1_000 + 7199)
+        XCTAssertEqual(allowance.remaining(at: 1_000 + 7199), 1)
+        allowance.record(call: "a", from: 1_000, to: 1_000 + 7200)
+        XCTAssertEqual(allowance.remaining(at: 1_000 + 7200), 0)
+        XCTAssertEqual(allowance.freeAgain(after: 1_000 + 7200), month?.end)
+        allowance.record(call: "a", from: 1_000, to: 1_000 + 7201)
+        XCTAssertEqual(allowance.remaining(at: 1_000 + 7201), 0)
+        // The next month counts nothing from before it.
+        month = ProMonth(start: 1_000 + 7201, end: 2_000_000_000)
+        XCTAssertEqual(allowance.remaining(at: 1_000 + 7201), 7200)
+        // Without pro, the free 20 minutes, already spent; not on top of the paid hours.
+        month = nil
+        XCTAssertEqual(allowance.total, 1200)
+        XCTAssertEqual(allowance.remaining(at: 1_000 + 7201), 0)
+    }
+
+    /// 2 hours spent on a month's first day; on day 45, in grace, that month
     /// still runs: no hours come back, and none are promised. The spans are
     /// kept for the paid month however long it runs, even through a moment
     /// nothing was known about pro.
-    func testSpentHoursStayCountedThroughGraceAndUnknown() async {
+    func testSpentHoursStayCountedThroughGraceAndUnknown() {
         let start = s("2026-07-01T00:00:00Z")
         var month: ProMonth? = ProMonth(start: start, end: s("2026-08-01T00:00:00Z"))
         let store = MemoryUsageStore()
         let allowance = CallAllowance(store: store, period: { month })
-        let spent = start + 3600 + CallAllowance.paidSeconds
-        allowance.record(call: "day1", from: start + 3600, to: spent)
-        XCTAssertEqual(allowance.remaining(at: spent), 0)
-        XCTAssertEqual(allowance.freeAgain(after: spent), s("2026-08-01T00:00:00Z"))
+        allowance.record(call: "day1", from: start + 3600, to: start + 3 * 3600)
+        XCTAssertEqual(allowance.remaining(at: start + 3 * 3600), 0)
+        XCTAssertEqual(allowance.freeAgain(after: start + 3 * 3600), s("2026-08-01T00:00:00Z"))
         // Unknown for a while (offline past a day): a short free call is counted, nothing forgotten.
         month = nil
         allowance.record(call: "unknown", from: start + 40 * 86_400, to: start + 40 * 86_400 + 60)
@@ -219,7 +236,7 @@ final class ProPassTests: XCTestCase {
 
     /// Calls are kept 62 days, and never from inside the paid month: not
     /// even a month in grace for longer than that.
-    func testNothingFromInsideTheRunningPaidMonthIsForgotten() async {
+    func testNothingFromInsideTheRunningPaidMonthIsForgotten() {
         let store = MemoryUsageStore()
         var month: ProMonth? = nil
         let allowance = CallAllowance(store: store, period: { month })
@@ -235,7 +252,7 @@ final class ProPassTests: XCTestCase {
         XCTAssertEqual(allowance.remaining(at: 200 * 86_400 + 60), CallAllowance.paidSeconds - 3720)
     }
 
-    func testAnAnnualSliceIsAMonthsHours() async throws {
+    func testAnAnnualSliceIsTwoHoursPerMonth() throws {
         let pass = try XCTUnwrap(Self.pass(Self.subscriber("2026-03-25T00:00:00Z", Self.pro("2026-01-31T00:00:00Z", "2027-01-31T00:00:00Z", product: "happy_yearly"))))
         let at = pass.checkedAt
         let allowance = CallAllowance(store: MemoryUsageStore(), period: { pass.month(at: at) })
@@ -243,7 +260,7 @@ final class ProPassTests: XCTestCase {
         allowance.record(call: "feb", from: s("2026-02-10T00:00:00Z"), to: s("2026-02-10T05:00:00Z"))
         XCTAssertEqual(allowance.remaining(at: at), CallAllowance.paidSeconds)
         allowance.record(call: "mar", from: s("2026-03-20T00:00:00Z"), to: s("2026-03-20T01:00:00Z"))
-        XCTAssertEqual(allowance.remaining(at: at), CallAllowance.paidSeconds - 3600)
+        XCTAssertEqual(allowance.remaining(at: at), 3600)
     }
 
     // MARK: Fixtures

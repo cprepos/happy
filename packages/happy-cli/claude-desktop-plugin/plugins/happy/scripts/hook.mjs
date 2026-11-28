@@ -32,27 +32,30 @@ const SHORT_REQUEST_TIMEOUT_MS = 5_000;
 /** Pause before trying a daemon that dropped the inbox wait. */
 const DAEMON_RETRY_MS = 2_000;
 
+/** @typedef {{port: number, token: string}} Daemon */
+
 /**
- * Sends one request to the daemon. Resolves `{status, body}`, or null on any
- * network error or timeout.
- * @param {number} port
+ * Sends one request to the daemon, with its control token. Resolves
+ * `{status, body}`, or null on any network error or timeout.
+ * @param {Daemon} daemon
  * @param {'GET' | 'POST'} method
  * @param {string} path
  * @param {unknown} payload
  * @param {number} timeoutMs
  * @returns {Promise<{status: number, body: string} | null>}
  */
-function daemonRequest(port, method, path, payload, timeoutMs) {
+function daemonRequest(daemon, method, path, payload, timeoutMs) {
     return new Promise((resolve) => {
         const data = payload === undefined ? undefined : JSON.stringify(payload);
         const req = request({
             host: '127.0.0.1',
-            port,
+            port: daemon.port,
             method,
             path,
             agent: false,
             headers: {
                 Connection: 'close',
+                Authorization: `Bearer ${daemon.token}`,
                 ...(data === undefined ? {} : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) }),
             },
         }, (res) => {
@@ -81,12 +84,15 @@ function readStdin() {
     });
 }
 
-/** @returns {number | null} the daemon's control port from daemon.state.json */
-function readDaemonPort() {
+/** @returns {Daemon | null} the daemon's control port and token from daemon.control.json */
+function readDaemon() {
     const configured = process.env.HAPPY_HOME_DIR;
     const homeDir = configured ? configured.replace(/^~(?=\/|$)/, homedir()) : join(homedir(), '.happy');
-    const state = JSON.parse(readFileSync(join(homeDir, 'daemon.state.json'), 'utf8'));
-    return Number.isInteger(state.httpPort) ? state.httpPort : null;
+    const state = JSON.parse(readFileSync(join(homeDir, 'daemon.control.json'), 'utf8'));
+    if (!Number.isInteger(state.httpPort) || typeof state.controlToken !== 'string' || !/^[a-f0-9]{64}$/.test(state.controlToken)) {
+        return null;
+    }
+    return { port: state.httpPort, token: state.controlToken };
 }
 
 /**
@@ -94,19 +100,19 @@ function readDaemonPort() {
  *
  * A dropped connection means the daemon went away (a restart, an upgrade):
  * the wait carries on against whichever daemon comes back, re-reading its
- * port, until the hook's own time is up. Without that, an idle desktop
+ * port and token, until the hook's own time is up. Without that, an idle desktop
  * session could not hear from the phone again until its next turn. A 204 is
  * an answer, not a failure: the wait ran out or a newer hook took over.
- * @param {number} port
+ * @param {Daemon} daemon
  * @param {string} claudeSessionId
  */
-async function waitForMessage(port, claudeSessionId) {
+async function waitForMessage(daemon, claudeSessionId) {
     const deadline = Date.now() + INBOX_WAIT_MS;
-    let currentPort = port;
+    let current = daemon;
     while (Date.now() < deadline) {
         const remaining = deadline - Date.now();
         const res = await daemonRequest(
-            currentPort,
+            current,
             'GET',
             `/desktop/inbox/${encodeURIComponent(claudeSessionId)}?wait=${remaining}`,
             undefined,
@@ -115,9 +121,9 @@ async function waitForMessage(port, claudeSessionId) {
         if (res === null) {
             await new Promise((resolve) => setTimeout(resolve, DAEMON_RETRY_MS));
             try {
-                currentPort = readDaemonPort() ?? currentPort;
+                current = readDaemon() ?? current;
             } catch {
-                // No state file while the daemon restarts; keep the old port.
+                // No state file while the daemon restarts; keep the old one.
             }
             continue;
         }
@@ -138,13 +144,13 @@ async function waitForMessage(port, claudeSessionId) {
 
 /**
  * Posts one lifecycle event. Returns whether the daemon accepted it.
- * @param {number} port
+ * @param {Daemon} daemon
  * @param {string} path
  * @param {unknown} body
  * @returns {Promise<boolean>}
  */
-async function post(port, path, body) {
-    const res = await daemonRequest(port, 'POST', path, body, SHORT_REQUEST_TIMEOUT_MS);
+async function post(daemon, path, body) {
+    const res = await daemonRequest(daemon, 'POST', path, body, SHORT_REQUEST_TIMEOUT_MS);
     return res !== null && res.status >= 200 && res.status < 300;
 }
 
@@ -153,8 +159,8 @@ async function main() {
         return;
     }
     const mode = process.argv[2];
-    const port = readDaemonPort();
-    if (port === null) {
+    const daemon = readDaemon();
+    if (daemon === null) {
         return;
     }
     const input = JSON.parse(await readStdin());
@@ -165,7 +171,7 @@ async function main() {
 
     switch (mode) {
         case 'session-start':
-            await post(port, '/desktop/adopt', {
+            await post(daemon, '/desktop/adopt', {
                 claudeSessionId,
                 transcriptPath: input.transcript_path,
                 cwd: input.cwd,
@@ -173,18 +179,18 @@ async function main() {
             });
             return;
         case 'wait':
-            await waitForMessage(port, claudeSessionId);
+            await waitForMessage(daemon, claudeSessionId);
             return;
         case 'busy':
-            await post(port, '/desktop/busy', { claudeSessionId });
+            await post(daemon, '/desktop/busy', { claudeSessionId });
             return;
         case 'stop':
-            if (await post(port, '/desktop/idle', { claudeSessionId })) {
-                await waitForMessage(port, claudeSessionId);
+            if (await post(daemon, '/desktop/idle', { claudeSessionId })) {
+                await waitForMessage(daemon, claudeSessionId);
             }
             return;
         case 'ended':
-            await post(port, '/desktop/ended', { claudeSessionId });
+            await post(daemon, '/desktop/ended', { claudeSessionId });
             return;
         default:
             return;

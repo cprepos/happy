@@ -65,7 +65,7 @@ public struct Shared: Equatable, Sendable {
     static func of(item: ChatItem) -> Shared {
         var shared = Shared()
         switch item.role {
-        case .collaborator, .failure, .turnEnd, .question, .trace: return shared
+        case .collaborator, .own, .failure, .turnEnd, .question, .trace, .section, .unreadable: return shared
         // A tool call's pieces are what it showed.
         case .user, .agent, .tool: break
         }
@@ -80,7 +80,7 @@ public struct Shared: Equatable, Sendable {
             // The link it was written as.
             case .liveBrowser(_, let url): texts.append(url.absoluteString)
             // Not the computer's yet: it is shared once it is there.
-            case .artifact, .sidebarProposal, .sentFile: break
+            case .artifact, .sidebarProposal, .sentFile, .genUI: break
             }
         }
         shared.add(media: media, texts: texts)

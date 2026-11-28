@@ -30,8 +30,8 @@ private actor DemoComputer: AgentTransport {
     """#
 
     private static func message(_ id: String, _ role: String, _ at: Double, _ text: String) -> JSONValue {
-        .object(["id": .string(id), "role": .string(role), "createdAt": .number(at), "metadata": .object([:]),
-                 "content": .array([.object(["type": .string("text"), "text": .string(text)])])])
+        MessageSchema.withUserFields(.object(["id": .string(id), "role": .string(role), "createdAt": .number(at.rounded()), "metadata": .object([:]),
+                                              "content": .array([.object(["type": .string("text"), "text": .string(text)])])]))
     }
 
     /// With `rounds`, that many more questions and answers after the
@@ -449,6 +449,9 @@ final class SplitAppHarness {
             if arguments.contains("-hideSidebar") {
                 try? await Task.sleep(for: .milliseconds(500))
                 shell.setSidebarHidden(true)
+            }
+            if arguments.contains("-attachPreviewTour") {
+                await AttachPreviewTour.run(window: window, caption: option("-caption") ?? "A caption long enough to wrap onto a second line here")
             }
             if arguments.contains("-resizeLoop") { await Self.resizeLoop(window) }
             if arguments.contains("-lowPowerTour") { await Self.lowPowerTour(window: window, home: home, context: context) }

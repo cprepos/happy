@@ -11,6 +11,9 @@
          A phone without one still installs; the scan then asks for the link. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- The ElevenLabs module's Wi-Fi state permissions would otherwise imply a required Wi-Fi
+         feature, hiding the app on devices without Wi-Fi. Nothing here needs Wi-Fi itself. -->
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
     <!-- The attachment sheet's gallery of recent photos and videos (ui/attach/), asked for as it
          opens; Android 14 may give only some (READ_MEDIA_VISUAL_USER_SELECTED). -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -42,6 +45,7 @@
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:largeHeap="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.Happy">
@@ -53,10 +57,6 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <!-- app.config.js scheme: happy://terminal?<key> (ui/connect/DeepLinks.kt), and
                  happy://oauth/callback, team server sign-in's redirect URI (MainActivity.oauthCallback) -->
             <intent-filter>
@@ -74,6 +74,40 @@
                 <data android:scheme="https" android:host="app.happy.engineering" android:pathPrefix="/bot/invite/" />
             </intent-filter>
         </activity>
+        <!-- The launcher entry. The React Native app's was com.ex3ndr.happy.MainActivity, and
+             home-screen icons store that component: some launchers drop an icon whose
+             component is gone after an update. Never rename or remove this alias. -->
+        <activity-alias
+            android:name="com.ex3ndr.happy.MainActivity"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <!-- Happy Cloud's invite links, https://INVITE/#<token> and the older https://WEB/join#<token>:
+             off until Settings' Happy Cloud switch is on (config/HappyCloudSetting.kt), so they open the
+             browser instead. Each host's /.well-known/assetlinks.json must list the build's package and
+             signing certificate to verify. -->
+        <activity-alias
+            android:name=".HappyCloudLinks"
+            android:enabled="false"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="https" android:host="${happyCloudInviteHost}" android:path="/" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="https" android:host="${happyCloudWebHost}" android:path="/join" />
+            </intent-filter>
+        </activity-alias>
         <!-- Our QR scanner (ui/connect/QrScanner.kt): a full-screen camera, started for a result. -->
         <activity
             android:name=".ui.connect.QrScannerActivity"

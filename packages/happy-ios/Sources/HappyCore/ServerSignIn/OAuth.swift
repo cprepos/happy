@@ -105,7 +105,7 @@ public struct OAuthAudience: Equatable, Sendable {
     }
 
     public func accepts(_ token: String) -> Bool {
-        audiences(token).contains { value in
+        Self.audiences(token).contains { value in
             guard let parts = URLComponents(string: value), OAuthOrigin(parts) == origin else { return false }
             return Self.directory(parts.percentEncodedPath) == path
         }
@@ -114,7 +114,7 @@ public struct OAuthAudience: Equatable, Sendable {
     private static func directory(_ path: String) -> String { path.hasSuffix("/") ? path : path + "/" }
 
     /// The `aud` of a JWT's payload, unverified; none when it isn't one.
-    private func audiences(_ token: String) -> [String] {
+    static func audiences(_ token: String) -> [String] {
         let segments = token.split(separator: ".", omittingEmptySubsequences: false)
         guard segments.count == 3, let payload = Self.base64URL(segments[1]),
               let claims = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return [] }
@@ -175,7 +175,10 @@ public enum OAuthError: Error, Equatable, Sendable {
     case invalidResponse
     /// An RFC 6749 error, from the redirect or the token endpoint.
     case server(code: String, description: String?)
-    /// The token endpoint couldn't be reached.
+    /// The token endpoint couldn't be reached, or answered with a fault of
+    /// its own (any 5xx, `temporarily_unavailable` and `server_error`
+    /// included) or a rate limit (429, which the edge in front of it may
+    /// answer): the grant stands for the next try.
     case network
     /// No refresh URL or token was recorded: sign in again.
     case refreshUnavailable
@@ -353,28 +356,39 @@ public struct OAuthTokenClient: Sendable {
         return try await post(url, form: form, previous: grant)
     }
 
+    /// Exchanges the code from `callback` for an OpenID Connect identity
+    /// token (`scope=openid`): the `id_token` alone, which must name this
+    /// app's client in `aud`. Nothing is kept.
+    public func identity(_ request: OAuthSignInRequest, callback: URL) async throws -> String {
+        let code = try request.code(from: callback)
+        return try IdentityToken.accept(try await exchange(try OAuthURL.secure(request.method.tokenUrl), form: request.exchangeForm(code: code)),
+                                        clientId: request.method.clientId)
+    }
+
     private func post(_ url: URL, form: [(String, String)], previous: OAuthGrant) async throws -> (OAuthAccess, OAuthGrant) {
+        try accept(try await exchange(url, form: form), previous: previous, typed: true)
+    }
+
+    /// One token endpoint request: the answer's body, or why there is none.
+    private func exchange(_ url: URL, form: [(String, String)]) async throws -> Data {
         let request = HTTPRequest(method: "POST", url: url, headers: ["Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"], body: OAuthForm.encode(form))
         let response: HTTPResponse
         do { response = try await http.send(request) }
         catch is CancellationError { throw CancellationError() }
         catch { throw OAuthError.network }
         struct Failure: Decodable { let error: String; let error_description: String? }
-        // A busy or failing authorization server (5xx, 429), or a body that
-        // isn't JSON at all (a proxy's error page, a captive portal), says
-        // nothing about the grant: it is tried again like a network failure.
-        // A redirect is the endpoint's answer, and stays invalid.
-        guard response.status < 500, response.status != 429 else { throw OAuthError.network }
-        if !(300..<400).contains(response.status), !((try? JSONSerialization.jsonObject(with: response.body)) is [String: Any]) {
-            throw OAuthError.network
-        }
+        // A fault on the server's side, a gateway's HTML page or an OAuth
+        // body alike, says nothing about the grant; nor does a rate limit,
+        // which the edge may answer for any request.
+        if response.status >= 500 || response.status == 429 { throw OAuthError.network }
+        try Self.unreadableIsNetwork(response) // OAuth+Addons.swift
         guard (200..<300).contains(response.status) else {
             if let failure = try? JSONDecoder().decode(Failure.self, from: response.body), !failure.error.isEmpty {
                 throw OAuthError.server(code: failure.error, description: failure.error_description)
             }
             throw OAuthError.invalidResponse
         }
-        return try accept(response.body, previous: previous, typed: true)
+        return response.body
     }
 
     /// The tokens in a successful answer, held to the same rules wherever
@@ -393,5 +407,19 @@ public struct OAuthTokenClient: Sendable {
         var grant = previous
         if let refresh = tokens.refresh_token { grant.refreshToken = refresh }
         return (OAuthAccess(token: tokens.access_token, expiresAt: tokens.expires_in.map { now().addingTimeInterval($0) }), grant)
+    }
+}
+
+/// An OpenID Connect identity token (`{ id_token, expires_in }`), as the
+/// accounts service answers a sign-in. It is only handed on, so its
+/// signature isn't checked here, but one whose `aud` isn't this app's
+/// client is dropped before it goes anywhere.
+enum IdentityToken {
+    static func accept(_ body: Data, clientId: String) throws -> String {
+        struct Answer: Decodable { let id_token: String }
+        guard let answer = try? JSONDecoder().decode(Answer.self, from: body), !answer.id_token.isEmpty, answer.id_token.count <= 16384
+        else { throw OAuthError.invalidResponse }
+        guard OAuthAudience.audiences(answer.id_token).contains(clientId) else { throw OAuthError.wrongAudience }
+        return answer.id_token
     }
 }

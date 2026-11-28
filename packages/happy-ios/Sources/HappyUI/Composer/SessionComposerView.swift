@@ -57,16 +57,6 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
             self.agentInputCard(self.card, didSelect: key, in: .permission)
         }
     }
-    /// The chat's red live-browser line's text, measured; nil while it
-    /// is hidden. The screen draws the line on the card
-    /// (`LegacyChatScreenLayout.browser`); the status row keeps room for it.
-    var liveBrowserText: CGSize? {
-        didSet {
-            guard liveBrowserText != oldValue else { return }
-            setNeedsLayout()
-            composerDelegate?.composerDidInvalidateHeight(self)
-        }
-    }
     private let weekButton = UIButton(type: .custom)
     private let weekLabel = UILabel()
     private let contextButton = ContextUsageControl()

@@ -54,7 +54,7 @@ data class ToolUse(
     val failed: Boolean get() = status == "failed"
 
     /** A file edit, presented media or an artifact is a result to open: it stays when its turn folds. */
-    val isResult: Boolean get() = presentation is Presentation.FileDiff || presentation is Presentation.Media || presentation is Presentation.Artifact
+    val isResult: Boolean get() = presentation is Presentation.FileDiff || presentation is Presentation.Media || presentation is Presentation.Artifact || presentation is Presentation.GenUi
 }
 
 /**
@@ -112,6 +112,19 @@ sealed interface ConversationRow {
         val status: String get() = tool.status
     }
 
+    /**
+     * A run of tool calls between two pieces of the agent's words, as one
+     * line (desktop's `AgentToolSection`, under Group tool calls,
+     * [ToolSections]): while [live] its latest call, once over what it was
+     * made of and how long it took ([durationMs]; a run of one call stays
+     * that call's line). Keyed by the run's first call, so it is one row
+     * from its first call on.
+     */
+    data class Section(override val key: String, val calls: List<ToolUse>, val live: Boolean, val durationMs: Long?) : ConversationRow {
+        /** The call the line shows while it is one call's line. */
+        val latest: ToolUse get() = calls.last()
+    }
+
     /** A picture inline in a message. */
     data class Picture(override val key: String, val image: Block.Image) : ConversationRow
 
@@ -120,6 +133,9 @@ sealed interface ConversationRow {
      * as the tool asked (0: justified rows), under the [tool]'s line.
      */
     data class Media(override val key: String, val items: List<MediaRef>, val columns: Int = 0, val tool: ToolUse? = null) : ConversationRow
+
+    /** Direct message content, measured by the native renderer without a catalog lookup. */
+    data class GenUi(override val key: String, val document: com.slopus.happy.genui.RenderDocument, val tool: ToolUse) : ConversationRow
 
     /**
      * An artifact a tool made or changed, under the [tool]'s line; `shows: "latest"` follows it, else it opens [version].
@@ -173,7 +189,20 @@ sealed interface ConversationRow {
      * is pinned to the transcript's end; answered, it stays in its turn where
      * it was asked, saying what was answered.
      */
-    data class Ask(override val key: String, val question: Question, val phase: AskPhase) : ConversationRow
+    data class Ask(
+        override val key: String,
+        val question: Question,
+        val phase: AskPhase,
+        /** Answered before this conversation showed it, under Group tool calls: one grey line, not the card. */
+        val line: Boolean = false,
+    ) : ConversationRow
+
+    /**
+     * A message that couldn't be shown: the computer sent something the
+     * protocol doesn't allow, or its rows couldn't be built. [problem] is
+     * the short reason, for a bug report; nothing else of it is kept.
+     */
+    data class Undisplayable(override val key: String, val messageId: String, val problem: String) : ConversationRow
 
     /** One line of housekeeping worth showing (a compaction). */
     data class Notice(override val key: String, val kind: NoticeKind) : ConversationRow
@@ -210,6 +239,24 @@ sealed interface ConversationRow {
 }
 
 enum class NoticeKind { Compacting, Compacted, CompactionFailed }
+
+/** Each message that couldn't be shown, logged once a process: the agent, the message and why, never what it held. */
+object UndisplayableLog {
+    private val told = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** Where the lines go; tests read them here. */
+    var write: (String) -> Unit = { line ->
+        try {
+            android.util.Log.w("Conversation", line)
+        } catch (_: RuntimeException) {
+            // A JVM test's android.jar has no log.
+        }
+    }
+
+    fun once(agentId: String, row: ConversationRow.Undisplayable) {
+        if (told.add("$agentId/${row.messageId}/${row.problem}")) write("Message ${UndisplayableReport.shown(row.messageId)} of agent ${UndisplayableReport.shown(agentId)} failed to display: ${row.problem}")
+    }
+}
 
 /** Where a question's answer stands. */
 @Immutable
@@ -266,7 +313,13 @@ class ConversationRowBuilder(
         val references = references
         cache[message.id]?.let { if (!streaming && !it.streaming && it.message == message && (!it.names || it.references === references)) return it.rows }
         val here = here
-        val rows = build(message, agentId, parentAgentId, streaming, if (streaming) ::live else null, references, hasPage, here)
+        // Rows that can't be built are the message's placeholder, never a broken chat.
+        val rows = try {
+            build(message, agentId, parentAgentId, streaming, if (streaming) ::live else null, references, hasPage, here)
+        } catch (e: Exception) {
+            listOf(undisplayable(message.id, "rows: ${e.javaClass.simpleName}"))
+        }
+        rows.firstOrNull { it is ConversationRow.Undisplayable }?.let { UndisplayableLog.once(agentId, it as ConversationRow.Undisplayable) }
         val shown = message.content.mapNotNull { block -> (block as? Block.ToolCall)?.presentation?.let(::inlineCandidate) }
         val names = shown.isNotEmpty() || message.content.any { it is Block.Text && References.mayHold(it.text) }
         if (names) named?.let { tell -> message.content.forEach { if (it is Block.Text) tell(HappyReferences.linkTags(it.text, here)) } }
@@ -338,6 +391,7 @@ class ConversationRowBuilder(
             here: ((String) -> Boolean)? = null,
         ): List<ConversationRow> {
             val id = message.id
+            message.undisplayable?.let { return listOf(undisplayable(id, it)) }
             if (message.role == "service") {
                 failureOf(message)?.let { return listOf(it) }
                 val compaction = message.content.filterIsInstance<Block.Compaction>().firstOrNull() ?: return emptyList()
@@ -416,6 +470,7 @@ class ConversationRowBuilder(
             val skill = if (call.name == Conversation.READ_SKILL) (call.arguments as? JsonObject)?.get("name").str else null
             val tool = ToolUse(call.name, call.status, call.presentation, skill, call.id, ToolHint.of(call), ToolSummary.of(call.name, call.arguments))
             return when (val p = call.presentation) {
+                is Presentation.GenUi -> listOf(ConversationRow.GenUi(key, com.slopus.happy.genui.GenUiMessage.document(p.document), tool))
                 is Presentation.Media -> if (call.id == null || p.items.isEmpty()) {
                     listOf(ConversationRow.Tool(key, call.id, tool))
                 } else {
@@ -445,6 +500,9 @@ class ConversationRowBuilder(
         /** [text] with its tags as words and everything else, links among it, as written: what is copied and read aloud. */
         internal fun plain(text: String, references: References?): String =
             if (references == null || !References.mayHold(text)) text else HappyReferences.plain(text, references)
+
+        /** Message [id]'s placeholder, and why it is one. */
+        fun undisplayable(id: String, problem: String) = ConversationRow.Undisplayable("$id:undisplayable", id, problem)
 
         /** A question's row, one key waiting at the end or settled in its turn, so it moves rather than swaps. */
         fun askKey(questionId: String): String = "ask:$questionId"

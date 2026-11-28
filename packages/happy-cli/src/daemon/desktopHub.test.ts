@@ -54,14 +54,19 @@ async function startHarness(): Promise<Harness> {
         desktopHub: harness.hub,
     });
     harness.port = server.port;
+    controlTokens.set(server.port, server.controlToken);
     harness.stop = server.stop;
     return harness;
 }
 
+/** Each control server's token, by port: the desktop routes need it like the rest. */
+const controlTokens = new Map<number, string>();
+const authorization = (port: number) => ({ authorization: `Bearer ${controlTokens.get(port)}` });
+
 async function post(port: number, path: string, body: unknown): Promise<{ status: number; body: any }> {
     const response = await fetch(`http://127.0.0.1:${port}${path}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...authorization(port) },
         body: JSON.stringify(body),
     });
     const text = await response.text();
@@ -70,7 +75,7 @@ async function post(port: number, path: string, body: unknown): Promise<{ status
 
 async function get(port: number, path: string): Promise<{ status: number; body: any; elapsedMs: number }> {
     const startedAt = Date.now();
-    const response = await fetch(`http://127.0.0.1:${port}${path}`);
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { headers: authorization(port) });
     const text = await response.text();
     return { status: response.status, body: text ? JSON.parse(text) : null, elapsedMs: Date.now() - startedAt };
 }
@@ -91,6 +96,15 @@ describe('desktop hub over the control server', () => {
 
     afterEach(async () => {
         await h.stop();
+    });
+
+    it('refuses a desktop route without the control token', async () => {
+        const response = await fetch(`http://127.0.0.1:${h.port}/desktop/busy`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ claudeSessionId: 'claude-A' }),
+        });
+        expect(response.status).toBe(401);
     });
 
     it('adopts once per claudeSessionId, even when SessionStart races itself', async () => {
@@ -331,7 +345,7 @@ const resume = args.indexOf('--resume');
 if (args.includes('--desktop') && resume !== -1) {
     fetch('http://127.0.0.1:' + process.env.FAKE_DAEMON_PORT + '/desktop/adopt', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + process.env.FAKE_DAEMON_TOKEN },
         body: JSON.stringify({ claudeSessionId: args[resume + 1], transcriptPath: '/tmp/t.jsonl', cwd: process.cwd(), pid: 4242 }),
     }).then(() => process.exit(0), () => process.exit(9));
 }
@@ -352,7 +366,7 @@ if (args.includes('--desktop') && resume !== -1) {
             directory: dir,
             claudeCommand: [process.execPath, fakeClaude],
             ttyWrapper,
-            env: { ...process.env, FAKE_CLAUDE_LOG: callLog, FAKE_DAEMON_PORT: String(h.port), HAPPY_MANAGED: '1' },
+            env: { ...process.env, FAKE_CLAUDE_LOG: callLog, FAKE_DAEMON_PORT: String(h.port), FAKE_DAEMON_TOKEN: controlTokens.get(h.port), HAPPY_MANAGED: '1' },
             runCommand: runDesktopCommand,
             adoptTimeoutMs: 10_000,
         });
@@ -375,7 +389,7 @@ if (args.includes('--desktop') && resume !== -1) {
             directory: dir,
             claudeCommand: [process.execPath, fakeClaude],
             ttyWrapper,
-            env: { ...process.env, FAKE_CLAUDE_LOG: callLog, FAKE_DAEMON_PORT: String(h.port), HAPPY_MANAGED: '1' },
+            env: { ...process.env, FAKE_CLAUDE_LOG: callLog, FAKE_DAEMON_PORT: String(h.port), FAKE_DAEMON_TOKEN: controlTokens.get(h.port), HAPPY_MANAGED: '1' },
             runCommand: runDesktopCommand,
             adoptTimeoutMs: 10_000,
         });

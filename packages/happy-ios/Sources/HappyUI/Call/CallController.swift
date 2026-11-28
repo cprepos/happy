@@ -46,7 +46,7 @@ final class CallController {
         CallAgent.hostedAgentId.map { PublicAgentCallGrants(agentId: $0) } ?? UnconfiguredCallGrants()
     }
 
-    /// 20 free minutes in 30 days, or the subscription's 5 hours a month.
+    /// 20 free minutes in 30 days, or the subscription's 2 hours a month.
     private let allowance = CallServer.allowance(period: { Offers.shared.month() })
     private let offers = Offers.shared
 
@@ -149,17 +149,10 @@ final class CallController {
                 await MainActor.run { call?.requestRestart() } ?? CallToolResult(text: #"{"ok":false,"reason":"The call has ended."}"#, isError: true)
             }
         }
-        // A read of a conversation that wasn't current: the agent answers from it first, then
-        // what is new comes as a cue, or a line of context when nothing is.
+        // What a read's refresh found after the read answered: context, never a cue.
         Task { [weak call] in
-            await context.onReading { reading in
-                Task { @MainActor in
-                    switch reading {
-                    case .refreshing: call?.refreshing()
-                    case .update(let cue): call?.later(cue)
-                    case .context(let line): call?.deliver(CallUpdate(context: [line]))
-                    }
-                }
+            await context.onReading { line in
+                Task { @MainActor in call?.deliver(CallUpdate(context: [line])) }
             }
         }
         self.targets = targets

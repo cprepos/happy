@@ -73,11 +73,15 @@ final class HarnessSceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var chatHeader: ChatHeaderHarness?
     private var avatarSpeeds: AvatarSpeedHarness?
     private var agentChat: AgentChatHarness?
+    private var toolSections: ToolSectionsHarness?
     private var genUIChat: GenUIChatHarness?
     private var agentFeed: AgentFeedHarness?
     private var cluster: ClusterHarness?
     private var cloud: CloudHarness?
     private var people: PeopleHarness?
+    private var viewers: ViewersHarness?
+    private var mentions: MentionsHarness?
+    private var providerSignIn: ProviderSignInHarness?
     private var realFeed: RealFeedHarness?
     private var realVault: RealVaultHarness?
     private var agentTools: AgentToolsHarness?
@@ -166,6 +170,10 @@ final class HarnessSceneDelegate: UIResponder, UIWindowSceneDelegate {
             agentChat = AgentChatHarness(window: window, arguments: arguments)
             return
         }
+        if let index = arguments.firstIndex(of: "-screen"), arguments.indices.contains(index + 1), arguments[index + 1] == "toolSections" {
+            toolSections = ToolSectionsHarness(window: window, arguments: arguments)
+            return
+        }
         if let index = arguments.firstIndex(of: "-screen"), arguments.indices.contains(index + 1), arguments[index + 1] == "genuiChat" {
             genUIChat = GenUIChatHarness(window: window, arguments: arguments)
             return
@@ -191,6 +199,18 @@ final class HarnessSceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         if let index = arguments.firstIndex(of: "-screen"), arguments.indices.contains(index + 1), arguments[index + 1] == "people" {
             people = PeopleHarness(window: window, arguments: arguments)
+            return
+        }
+        if let index = arguments.firstIndex(of: "-screen"), arguments.indices.contains(index + 1), arguments[index + 1] == "viewers" {
+            viewers = ViewersHarness(window: window, arguments: arguments)
+            return
+        }
+        if let index = arguments.firstIndex(of: "-screen"), arguments.indices.contains(index + 1), arguments[index + 1] == "mentions" {
+            mentions = MentionsHarness(window: window, arguments: arguments)
+            return
+        }
+        if let index = arguments.firstIndex(of: "-screen"), arguments.indices.contains(index + 1), arguments[index + 1] == "providerSignIn" {
+            providerSignIn = ProviderSignInHarness(window: window, arguments: arguments)
             return
         }
         if let index = arguments.firstIndex(of: "-screen"), arguments.indices.contains(index + 1), arguments[index + 1] == "appMode" {

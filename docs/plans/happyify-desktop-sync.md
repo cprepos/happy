@@ -101,8 +101,11 @@ The script exits 0 and prints nothing unless all three hold:
 `CLAUDE_CODE_ENTRYPOINT === 'claude-desktop'`, `HAPPY_MANAGED` is unset, and
 the daemon answers.
 
-The daemon port is `httpPort` in `$HAPPY_HOME_DIR/daemon.state.json`, where
-`HAPPY_HOME_DIR` defaults to `~/.happy`. Every request goes to `127.0.0.1`.
+The daemon port is `httpPort` and its token `controlToken` in
+`$HAPPY_HOME_DIR/daemon.control.json`, where `HAPPY_HOME_DIR` defaults to
+`~/.happy`. Every request goes to `127.0.0.1` with
+`Authorization: Bearer <controlToken>`; the routes live in
+`src/addons/desktopRoutes.ts`, inside the control server's authenticated scope.
 
 ### Daemon routes (existing control server; JSON bodies)
 

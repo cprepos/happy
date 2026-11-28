@@ -11,6 +11,11 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
         /// not the one that manages it: one compact row naming the sender,
         /// opened to read what it said (happy-desktop's `agentMessage` activity).
         case collaborator(agentId: String, explanation: String?)
+        /// The agent's message to itself, which no person wrote: a goal's
+        /// continuation, a message it scheduled for itself, a pipeline's
+        /// result. The same compact row, opened to read it (desktop #156),
+        /// or with `pipelineRun` the run it tells of, which a tap opens.
+        case own(explanation: String?, pipelineRun: AgentWire.PipelineRunNotice?)
         /// A turn that failed: desktop's failure card, its reason the item's
         /// text, with Retry or a switch to the composer's model.
         case failure(Failure)
@@ -23,6 +28,24 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
         case question(Ask)
         /// A finished turn's fold control, placed by `TurnFold`.
         case trace(Trace)
+        /// A run of tool calls drawn as one line (Group tool calls),
+        /// placed by `ToolSections`.
+        case section(Section)
+        /// A message that doesn't match the protocol schema
+        /// (`AgentWire.Message.unreadable`): one line saying so, and a way
+        /// to report it.
+        case unreadable(Unreadable)
+    }
+
+    /// The message that failed and why, for its bug report.
+    public struct Unreadable: Equatable, Sendable {
+        public var messageId: String
+        public var problem: String
+
+        public init(messageId: String, problem: String) {
+            self.messageId = messageId
+            self.problem = problem
+        }
     }
 
     public enum Delivery: Equatable, Sendable {
@@ -53,6 +76,8 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
         case file(Media)
         /// An artifact a tool made or changed, as a card that opens it.
         case artifact(Artifact)
+        /// A compiled document carried by the tool call itself; no artifact or files.
+        case genUI(toolCallId: String, document: GenUIRenderDocument)
         /// A sidebar Prioritizing proposed (a `sidebar_proposal` artifact),
         /// drawn by the sidebar's own rows and answered where it stands.
         case sidebarProposal(artifactId: String)
@@ -96,8 +121,12 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
     /// On a team's computer, the member who wrote a person's message, by
     /// their user ID; nil for one still on its way and outside a team.
     public var author: String? { didSet { revision = 0 } }
+    /// When the agent's message it came from was made, in ms: what a tool
+    /// section's duration is read from (`ToolSections`). Nil for a
+    /// person's message and anything not made from one of the agent's.
+    public var madeAt: Double? { didSet { revision = 0 } }
 
-    public init(id: String, role: Role, pieces: [Piece], delivery: Delivery, turn: String? = nil, time: Double? = nil, author: String? = nil) {
+    public init(id: String, role: Role, pieces: [Piece], delivery: Delivery, turn: String? = nil, time: Double? = nil, author: String? = nil, madeAt: Double? = nil) {
         self.id = id
         self.role = role
         self.pieces = pieces
@@ -105,6 +134,7 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
         self.turn = turn
         self.time = time
         self.author = author
+        self.madeAt = madeAt
     }
 
     /// This item stamped as a making of its own.
@@ -127,7 +157,7 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
 
     public static func == (lhs: ChatItem, rhs: ChatItem) -> Bool {
         if lhs.revision != 0, lhs.revision == rhs.revision { return true }
-        return lhs.id == rhs.id && lhs.role == rhs.role && lhs.pieces == rhs.pieces && lhs.delivery == rhs.delivery && lhs.turn == rhs.turn && lhs.time == rhs.time && lhs.author == rhs.author
+        return lhs.id == rhs.id && lhs.role == rhs.role && lhs.pieces == rhs.pieces && lhs.delivery == rhs.delivery && lhs.turn == rhs.turn && lhs.time == rhs.time && lhs.author == rhs.author && lhs.madeAt == rhs.madeAt
     }
 
     /// Stamps unique across the app, so items of two conversations are never
@@ -408,7 +438,23 @@ public actor Conversation {
         var slashCommands: [AgentWire.SlashCommand]?
         /// When the computer's history was last read in full, in ms; absent in what was kept before it was.
         var syncedAt: Double?
+        /// `KeptConversation.schema` when it was kept. Kept by a build
+        /// before messages were checked against the schema (absent), its
+        /// history is read again in full once (`refreshesInFull`).
+        var schema: Int?
+
+        static let schema = 1
+
+        /// Its messages as they were kept, placeholders included, unchecked.
+        static func decode(_ data: Data) throws -> KeptConversation {
+            let decoder = JSONDecoder()
+            decoder.userInfo[AgentWire.Message.stored] = true
+            return try decoder.decode(KeptConversation.self, from: data)
+        }
     }
+    /// What was kept came from a build that read history unchecked: the
+    /// next read is the newest page alone, nothing kept beside it.
+    private var refreshesInFull = false
     var agentId: String { didSet { itemContext += 1 } }
     private let continuation: AsyncStream<ChatSnapshot>.Continuation
     public nonisolated let updates: AsyncStream<ChatSnapshot>
@@ -789,7 +835,7 @@ public actor Conversation {
         anchoring = false
         reading = Task {
             var failures = 0
-            var anchored = anchors
+            var anchored = anchors && !refreshesInFull
             while true {
                 if heldEvents == nil { heldEvents = [] }
                 let after = anchored ? anchor() : nil
@@ -830,19 +876,25 @@ public actor Conversation {
         reads += 1
         snapshot.synced = false
         snapshot.error = Store.describe(error)
-        Happenings.errorShown(.conversationLoad, error)
         snapshot.loaded = true
         let held = heldEvents ?? []
         heldEvents = nil
         for event in held { receive(event, publishes: false) }
+        // Kept rows show over a failed read, which is asked again by
+        // itself; only an empty chat on screen is one seen to fail.
+        if visible, transcript.runs.isEmpty, transcript.pending.isEmpty, outgoing.isEmpty {
+            Happenings.errorShown(.conversationLoad, error)
+        }
         publish()
     }
 
     /// The newest run held here that has finished, and its last message,
-    /// which a read after brings every run since.
+    /// which a read after brings every run since. A placeholder's own ID
+    /// (`AgentWire.Message.isLocal`) is unknown to the server: such a run
+    /// is passed over.
     private func anchor() -> (run: String, message: String)? {
         for run in transcript.runs.reversed() where transcript.times[run.id]?.endedAt != nil {
-            if let last = run.messageIds.last { return (run.id, last) }
+            if let last = run.messageIds.last, !AgentWire.Message.isLocal(last) { return (run.id, last) }
         }
         return nil
     }
@@ -865,7 +917,9 @@ public actor Conversation {
         var runs: [Transcript.Run] = []
         var messages: [String: AgentWire.Message] = [:]
         var times = transcript.times
-        if let since, let index = transcript.runs.firstIndex(where: { $0.id == since }) {
+        if refreshesInFull {
+            refreshesInFull = false
+        } else if let since, let index = transcript.runs.firstIndex(where: { $0.id == since }) {
             runs = transcript.runs[...index].filter { !refreshed.contains($0.id) }
         } else if persistence != nil && history.hasMore {
             runs = transcript.runs.filter { !refreshed.contains($0.id) }
@@ -978,7 +1032,7 @@ public actor Conversation {
         let payload = event["payload"] ?? .null
         switch type {
         case "message.created", "message.updated":
-            guard let message = payload["message"].flatMap(Self.decodeMessage) else { return }
+            guard let message = payload["message"].flatMap({ Self.decodeMessage($0, cursor: event["cursor"]?.stringValue) }) else { return }
             transcript.set(message)
             behind[message.id] = nil
             attachmentCleanup.insert(message.id)
@@ -990,9 +1044,10 @@ public actor Conversation {
                 transcript.wait(message.id)
             }
         case "message.delta":
-            guard let id = payload["messageId"]?.stringValue, let index = payload["blockIndex"]?.numberValue,
-                  let offset = payload["offset"]?.numberValue, let append = payload["append"]?.stringValue else { return }
-            guard let growth = transcript.growth(ofBlock: Int(index), in: id, offset: Int(offset), append: append) else {
+            // A number no Int holds is as malformed as a missing one: Int(_:) would trap on it.
+            guard let id = payload["messageId"]?.stringValue, let index = payload["blockIndex"]?.numberValue.flatMap(Int.init(exactly:)),
+                  let offset = payload["offset"]?.numberValue.flatMap(Int.init(exactly:)), let append = payload["append"]?.stringValue else { return }
+            guard let growth = transcript.growth(ofBlock: index, in: id, offset: offset, append: append) else {
                 if let since = behind[id] {
                     // Read for since it broke: the next whole message mends it.
                     if reads > since { return }
@@ -1003,7 +1058,7 @@ public actor Conversation {
                 return
             }
             // A word already applied, replayed: nothing moves.
-            if case .append(let suffix) = growth { transcript.append(suffix, toBlock: Int(index), of: id) }
+            if case .append(let suffix) = growth { transcript.append(suffix, toBlock: index, of: id) }
             if let runId = payload["runId"]?.stringValue { transcript.place(id, in: runId) }
         case "message.deleted":
             guard let id = payload["messageId"]?.stringValue else { return }
@@ -1051,7 +1106,7 @@ public actor Conversation {
                 question = value.stringValue != nil
                 waitsOn(value.stringValue)
             }
-            if let running = changes["subagents"]?["running"]?.numberValue { subagentsRunning = Int(running) }
+            if let running = changes["subagents"]?["running"]?.numberValue.flatMap(Int.init(exactly:)) { subagentsRunning = running }
             if let value = changes["title"] { snapshot.title = value.stringValue }
             if agentState == before { return }
         case "agent.draft.updated":
@@ -1105,9 +1160,12 @@ public actor Conversation {
         if publishes { publish() }
     }
 
-    static func decodeMessage(_ value: JSONValue) -> AgentWire.Message? {
-        guard let data = try? JSONEncoder().encode(value) else { return nil }
-        return try? JSONDecoder().decode(AgentWire.Message.self, from: data)
+    /// An event's message; a placeholder without an ID of its own is named
+    /// by the event's `cursor`, or a fresh one without.
+    static func decodeMessage(_ value: JSONValue, cursor: String? = nil) -> AgentWire.Message? {
+        guard let data = try? JSONEncoder().encode(value),
+              let message = try? JSONDecoder().decode(AgentWire.Message.self, from: data) else { return nil }
+        return AgentWire.Message.localIds([message], at: "event:\(cursor ?? UUID().uuidString)")[0]
     }
 
     /// `message.delta` applied exactly as the API says, or nil where the
@@ -1432,7 +1490,8 @@ public actor Conversation {
 
     private func restoreConversation() async {
         guard let persistence, let value = try? await persistence.keptConversation("conversation:\(agentId)"),
-              let kept = try? JSONDecoder().decode(KeptConversation.self, from: value) else { return }
+              let kept = try? KeptConversation.decode(value) else { return }
+        refreshesInFull = kept.schema != KeptConversation.schema
         transcript.replace(runs: kept.runs.map { .init(id: $0.id, messageIds: $0.messageIds) }, messages: kept.messages, pending: kept.pending,
                            times: Dictionary(kept.runs.compactMap { run in run.time.map { (run.id, $0) } }, uniquingKeysWith: { _, last in last }))
         forgetUnheld()
@@ -1510,7 +1569,8 @@ public actor Conversation {
         let window = Self.kept(runs: transcript.runs.map { ($0.id, $0.messageIds) }, messages: transcript.messages, pending: transcript.pending)
         var kept = KeptConversation(runs: window.runs.map { .init(id: $0.id, messageIds: $0.messageIds, time: transcript.times[$0.id]) }, messages: window.messages, pending: transcript.pending,
             outgoing: outgoing.filter({ held[$0.id] == nil }).map { .init(id: $0.id, text: $0.text, pictures: $0.pictures.map { .init(mimeType: $0.mimeType, data: $0.data) }, accepted: $0.accepted, failure: $0.failure, mode: outgoingModes[$0.id], files: outgoingFiles[$0.id], at: outgoingTimes[$0.id],
-                toolRequest: outgoingTools[$0.id]) }, mode: mode, hasMore: snapshot.hasMore || window.trimmed, slashCommands: snapshot.slashCommands, syncedAt: snapshot.syncedAt)
+                toolRequest: outgoingTools[$0.id]) }, mode: mode, hasMore: snapshot.hasMore || window.trimmed, slashCommands: snapshot.slashCommands, syncedAt: snapshot.syncedAt,
+            schema: KeptConversation.schema)
         // When it was last read rides along with what changed, never a write of its own.
         kept.modePicked = picked != nil ? true : nil
         var compared = kept
@@ -1844,7 +1904,9 @@ public actor Conversation {
     /// `mode` moved to that model and continued there. The card shows what
     /// was done at once; the continued run comes as events.
     public func resolveFailure(_ messageId: String, switchTo mode: AgentWire.Mode? = nil) async throws {
-        let message = try await client.resolveFailure(agentId, messageId: messageId, switchTo: mode, mutationId: ClientID.make())
+        guard !AgentWire.Message.isLocal(messageId) else { return }
+        let answered = try await client.resolveFailure(agentId, messageId: messageId, switchTo: mode, mutationId: ClientID.make())
+        let message = AgentWire.Message.localIds([answered], at: "failure:\(UUID().uuidString)")[0]
         transcript.set(message)
         // Moved there: the next message goes with it too, here and where
         // the draft is read again.
@@ -2316,6 +2378,10 @@ public actor Conversation {
     /// word arriving makes again only the row it lands in.
     private func items(_ message: AgentWire.Message, old: MadeMessage?, made: inout MadeMessage, shown: inout [String: Media]) {
         let turn = made.turn
+        if let problem = message.unreadable {
+            made.items = [ChatItem(id: message.id, role: .unreadable(ChatItem.Unreadable(messageId: message.id, problem: problem)), pieces: [], delivery: .sent, turn: turn).stamped()]
+            return
+        }
         if message.role == "service" {
             // A compaction is a step of its run, as desktop's projection
             // makes it a `compact` call.
@@ -2323,13 +2389,22 @@ public actor Conversation {
                 guard case .compaction(let compaction) = block else { return nil }
                 return compaction
             }.enumerated().map { index, compaction in
-                ChatItem(id: index == 0 ? message.id : "\(message.id)/\(index)", role: .tool(Self.compactionTool(compaction)), pieces: [], delivery: .sent, turn: turn).stamped()
+                ChatItem(id: index == 0 ? message.id : "\(message.id)/\(index)", role: .tool(Self.compactionTool(compaction)), pieces: [], delivery: .sent, turn: turn, madeAt: message.createdAt).stamped()
             }
             if !compactions.isEmpty { made.items = compactions; return }
             // Only a failure is shown, as desktop's card; other service
             // messages are the daemon's housekeeping.
             guard let failure = Failure.of(message) else { return }
-            made.items = [ChatItem(id: message.id, role: .failure(failure), pieces: [.text(failure.reason)], delivery: .sent, turn: turn).stamped()]
+            made.items = [ChatItem(id: message.id, role: .failure(failure), pieces: [.text(failure.reason)], delivery: .sent, turn: turn, madeAt: message.createdAt).stamped()]
+            return
+        }
+        if message.role == "user", message.metadata?.senderAgentId == agentId {
+            // Stamped with this agent as its sender: never the person's words.
+            let text = message.content.compactMap { block -> String? in if case .text(let text) = block { text } else { nil } }.joined(separator: "\n")
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let explanation = message.metadata?.senderAgentExplanation.flatMap { $0.isEmpty ? nil : $0 }
+            made.items = [ChatItem(id: message.id, role: .own(explanation: explanation, pipelineRun: message.metadata?.pipelineRun),
+                                   pieces: trimmed.isEmpty ? [] : [.text(trimmed)], delivery: .sent, turn: turn, madeAt: message.createdAt).stamped()]
             return
         }
         if message.role == "user" || message.role == "agent", let sender = Self.collaborator(message, agentId: agentId, parentAgentId: parentAgentId) {
@@ -2338,7 +2413,7 @@ public actor Conversation {
             let text = message.content.compactMap { block -> String? in if case .text(let text) = block { text } else { nil } }.joined(separator: "\n")
             let body = message.role == "agent" ? Self.inboundText(text, agentId: sender.agentId) : text
             let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
-            made.items = [ChatItem(id: message.id, role: .collaborator(agentId: sender.agentId, explanation: sender.explanation), pieces: trimmed.isEmpty ? [] : [.text(trimmed)], delivery: .sent, turn: turn).stamped()]
+            made.items = [ChatItem(id: message.id, role: .collaborator(agentId: sender.agentId, explanation: sender.explanation), pieces: trimmed.isEmpty ? [] : [.text(trimmed)], delivery: .sent, turn: turn, madeAt: message.createdAt).stamped()]
             return
         }
         // The agent that manages this one gives it its work: desktop reads
@@ -2370,7 +2445,7 @@ public actor Conversation {
                 if !segmentLayout, let kept = old?.segments[segment], kept.key == key {
                     item = kept.item
                 } else {
-                    let made = ChatItem(id: segment, role: role, pieces: pieces, delivery: delivery, turn: turn, time: time, author: author)
+                    let made = ChatItem(id: segment, role: role, pieces: pieces, delivery: delivery, turn: turn, time: time, author: author, madeAt: agentRole ? message.createdAt : nil)
                     item = made.stamped()
                 }
                 // Made from shown media, which may move: made again each time.
@@ -2399,7 +2474,7 @@ public actor Conversation {
                 return nil
             }
             block.decided = true
-            block.row = (ChatItem(id: block.callId, role: role, pieces: showing, delivery: .sent, turn: turn).stamped(), showing)
+            block.row = (ChatItem(id: block.callId, role: role, pieces: showing, delivery: .sent, turn: turn, madeAt: message.createdAt).stamped(), showing)
             return block.row?.item
         }
         for (index, block) in message.content.enumerated() {
@@ -2506,6 +2581,9 @@ public actor Conversation {
     /// and files, an artifact's card, a sidebar proposal. Nil for
     /// a call that showed nothing, which is a tool row.
     private static func shows(_ presentation: AgentWire.Presentation, toolCallId id: String, shown: inout [String: Media]) -> [ChatItem.Piece]? {
+        if presentation.type == "gen_ui" {
+            return [.genUI(toolCallId: id, document: GenUIMessage.document(presentation.document))]
+        }
         if presentation.type == "artifact", let artifactId = presentation.artifactId, presentation.artifactType == "sidebar_proposal" {
             return [.sidebarProposal(artifactId: artifactId)]
         }

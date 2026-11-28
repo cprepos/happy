@@ -4,7 +4,7 @@
  *
  * The script runs as a real child process against a real local HTTP server
  * that stands in for the daemon's control server, with a throwaway
- * HAPPY_HOME_DIR holding its daemon.state.json.
+ * HAPPY_HOME_DIR holding its daemon.control.json.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -17,6 +17,9 @@ import type { AddressInfo } from 'node:net';
 import { projectPath } from '@/projectPath';
 
 const hookScript = resolve(projectPath(), 'claude-desktop-plugin', 'plugins', 'happy', 'scripts', 'hook.mjs');
+
+const TOKEN = 'ab'.repeat(32);
+const stateFile = (port: number) => JSON.stringify({ pid: process.pid, httpPort: port, controlToken: TOKEN });
 
 interface RecordedRequest {
     method: string;
@@ -61,11 +64,13 @@ describe('claude desktop hook.mjs', () => {
     let server: Server;
     let port: number;
     let requests: RecordedRequest[];
+    let authorizations: (string | undefined)[];
     let handler: Handler;
 
     beforeEach(async () => {
         homeDir = mkdtempSync(join(tmpdir(), 'happy-desktop-hook-'));
         requests = [];
+        authorizations = [];
         handler = (_req, res) => {
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: true }));
@@ -80,12 +85,13 @@ describe('claude desktop hook.mjs', () => {
                     body: raw.length > 0 ? JSON.parse(raw) : undefined,
                 };
                 requests.push(recorded);
+                authorizations.push(req.headers.authorization);
                 handler(recorded, res);
             });
         });
         await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
         port = (server.address() as AddressInfo).port;
-        writeFileSync(join(homeDir, 'daemon.state.json'), JSON.stringify({ pid: process.pid, httpPort: port }));
+        writeFileSync(join(homeDir, 'daemon.control.json'), stateFile(port));
     });
 
     afterEach(async () => {
@@ -121,7 +127,7 @@ describe('claude desktop hook.mjs', () => {
     });
 
     it('exits 0 silently when there is no daemon state file', async () => {
-        rmSync(join(homeDir, 'daemon.state.json'));
+        rmSync(join(homeDir, 'daemon.control.json'));
         const result = await runHook('session-start', desktopEnv());
         expect(result).toMatchObject({ code: 0, stdout: '', stderr: '' });
         expect(requests).toEqual([]);
@@ -145,6 +151,18 @@ describe('claude desktop hook.mjs', () => {
                 pid: process.pid,
             },
         }]);
+    });
+
+    it('sends the daemon control token', async () => {
+        expect((await runHook('busy', desktopEnv())).code).toBe(0);
+        expect(authorizations).toEqual([`Bearer ${TOKEN}`]);
+    });
+
+    it('does nothing when the state file has no control token', async () => {
+        writeFileSync(join(homeDir, 'daemon.control.json'), JSON.stringify({ pid: process.pid, httpPort: port }));
+        const result = await runHook('busy', desktopEnv());
+        expect(result).toMatchObject({ code: 0, stdout: '', stderr: '' });
+        expect(requests).toEqual([]);
     });
 
     it('busy and ended post the session id', async () => {
@@ -201,7 +219,7 @@ describe('claude desktop hook.mjs', () => {
         const restartedPort = (restarted.address() as AddressInfo).port;
         // The old daemon drops the long-poll as it goes away.
         handler = (_req, res) => {
-            writeFileSync(join(homeDir, 'daemon.state.json'), JSON.stringify({ pid: process.pid, httpPort: restartedPort }));
+            writeFileSync(join(homeDir, 'daemon.control.json'), stateFile(restartedPort));
             res.socket?.destroy();
         };
         try {

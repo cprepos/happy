@@ -535,21 +535,26 @@ class CallContextTest {
 
     // Reading current state
 
-    /** Each [CallReading] the context hands on, in order. */
-    private suspend fun readings(context: CallContext): MutableList<CallReading> {
-        val all = java.util.Collections.synchronizedList(ArrayList<CallReading>())
+    /** Each line of context the context hands on after a read, in order. */
+    private suspend fun readings(context: CallContext): MutableList<String> {
+        val all = java.util.Collections.synchronizedList(ArrayList<String>())
         context.onReading { all += it }
         return all
     }
 
     private suspend fun waitFor(condition: () -> Boolean) = withTimeout(5_000) { while (!condition()) delay(5) }
 
-    private fun cue(reading: CallReading?): JsonObject = obj((reading as CallReading.Update).cue.text)
-    private fun line(reading: CallReading?): JsonObject = obj((reading as CallReading.Context).line)
+    private fun line(reading: String?): JsonObject = obj(reading!!)
 
     /** Backend as this phone kept it, not current: last read 29 minutes ago. */
     private fun kept(targets: FakeCallTargets) {
         targets.states["a"] = targets.states["a"]!!.copy(fresh = false, checkedAt = 1_700_000_000_000 - 29 * 60_000)
+    }
+
+    /** Backend as the computer has it now: the waiting message answered. */
+    private fun answered(targets: FakeCallTargets): CallTargetState {
+        val kept = targets.states["a"]!!
+        return kept.copy(turns = kept.turns + CallTurn("r5", "still waiting", "Done: the cache is fixed."), unanswered = null)
     }
 
     /** A conversation that is current answers at once, as it is: no marker, no refresh, no wait, and nothing follows. */
@@ -571,9 +576,34 @@ class CallContextTest {
         assertTrue(targets.refreshes.isEmpty())
     }
 
-    /** One that isn't current answers at once too, with what the phone has, marked `refreshing` with when it was last current; the refresh goes on behind it. */
+    /** One that isn't current waits for the computer, and what it has within 700 ms is the read: one answer, current, nothing marked and nothing after it. */
     @Test
-    fun aConversationNotCurrentIsReadAtOnceMarkedRefreshing() = runBlocking {
+    fun aConversationMadeCurrentInTimeIsOneFreshRead() = runBlocking {
+        val targets = backend(focus = null)
+        kept(targets)
+        targets.refresh["a"] = FakeCallTargets.Refresh.To(answered(targets), 150)
+        val context = CallContext(targets, now = { 1_700_000_000_000 })
+        val all = readings(context)
+        context.initial()
+        val started = System.nanoTime()
+        val result = context.tool("readConversation", """{"ref":"s1"}""")
+        assertTrue((System.nanoTime() - started) / 1_000_000 < CallContext.Limits.FRESH_WAIT_MS)
+        assertFalse(result.isError)
+        val read = obj(result.text)
+        assertNull(read["refreshing"])
+        assertNull(read["checked"])
+        assertNull(read["note"])
+        assertEquals("Done: the cache is fixed.", read.turns().last().str("assistant"))
+        assertNull(read["pendingUserMessage"])
+        delay(300)
+        assertTrue(all.isEmpty())
+        assertEquals(listOf("a"), targets.refreshes.toList())
+        context.close()
+    }
+
+    /** The computer slower than 700 ms: the read answers with what the phone has, marked `refreshing` with when it was last current, and the refresh goes on behind it. */
+    @Test
+    fun aConversationNotCurrentInTimeIsReadMarkedRefreshing() = runBlocking {
         val targets = backend(focus = null)
         kept(targets)
         targets.refresh["a"] = FakeCallTargets.Refresh.After(5_000)
@@ -582,7 +612,8 @@ class CallContextTest {
         context.initial()
         val started = System.nanoTime()
         val result = context.tool("readConversation", """{"ref":"s1"}""")
-        assertTrue((System.nanoTime() - started) / 1_000_000 < 200)
+        val waited = (System.nanoTime() - started) / 1_000_000
+        assertTrue("waited $waited ms", waited >= CallContext.Limits.FRESH_WAIT_MS && waited < CallContext.Limits.FRESH_WAIT_MS + 400)
         assertFalse(result.isError)
         val read = obj(result.text)
         assertEquals(true, read["refreshing"]!!.jsonPrimitive.boolean)
@@ -591,57 +622,56 @@ class CallContextTest {
         assertEquals(3, read.turns().size)
         assertEquals(CallContext.REFRESHING_NOTE, read.str("note"))
         assertNull(read["status"])
-        waitFor { all.size == 1 }
-        assertEquals(listOf<CallReading>(CallReading.Refreshing), all.toList())
+        assertTrue(all.isEmpty())
         context.close()
     }
 
-    /** The refresh finds more: one `conversation_update` cue, with the turns new or changed since the read (the waiting message answered), as a read gives them. */
+    /** What the refresh finds new after the read answered: one line of context, `conversation_update`, with the turns new or changed since the read (the waiting message answered), as a read gives them. */
     @Test
-    fun whatTheRefreshFindsNewComesAsOneCue() = runBlocking {
+    fun whatTheRefreshFindsNewAfterTheReadIsOneLineOfContext() = runBlocking {
         val targets = backend(focus = null)
         kept(targets)
-        targets.refresh["a"] = FakeCallTargets.Refresh.After(150)
-        val context = CallContext(targets, refreshMillis = 2_000)
+        targets.refresh["a"] = FakeCallTargets.Refresh.After(400)
+        val context = CallContext(targets, refreshMillis = 2_000, freshWaitMillis = 50)
         val all = readings(context)
         context.initial()
-        context.tool("readConversation", """{"ref":"s1"}""")
+        assertEquals(true, obj(context.tool("readConversation", """{"ref":"s1"}""").text)["refreshing"]!!.jsonPrimitive.boolean)
         // Meanwhile on the computer: the waiting message is answered.
-        val kept = targets.states["a"]!!
-        targets.states["a"] = kept.copy(turns = kept.turns + CallTurn("r5", "still waiting", "Done: the cache is fixed."), unanswered = null)
-        waitFor { all.size == 2 }
+        targets.states["a"] = answered(targets)
+        waitFor { all.size == 1 }
         delay(50)
-        assertEquals(2, all.size)
-        val cue = cue(all.last())
-        assertEquals("conversation_update", cue.str("event"))
-        assertEquals("s1", cue.str("ref"))
-        assertEquals("Backend", cue.str("title"))
-        assertEquals(listOf("Done: the cache is fixed."), cue.turns().map { it.str("assistant") })
-        assertEquals("t:r5", cue.turns().first().str("ref"))
-        assertNull(cue["pendingUserMessage"])
-        assertNull(cue["refreshing"])
-        assertEquals("t:r3", cue.str("continueFrom"))
-        assertEquals(false, cue["working"]!!.jsonPrimitive.boolean)
+        assertEquals(1, all.size)
+        val line = line(all.last())
+        assertEquals("conversation_update", line.str("event"))
+        assertEquals("s1", line.str("ref"))
+        assertEquals("Backend", line.str("title"))
+        assertEquals(CallContext.UPDATE_NOTE, line.str("note"))
+        assertEquals(listOf("Done: the cache is fixed."), line.turns().map { it.str("assistant") })
+        assertEquals("t:r5", line.turns().first().str("ref"))
+        assertNull(line["pendingUserMessage"])
+        assertNull(line["refreshing"])
+        assertEquals("t:r3", line.str("continueFrom"))
+        assertEquals(false, line["working"]!!.jsonPrimitive.boolean)
     }
 
-    /** The refresh finds nothing new: no cue, only a line of context. */
+    /** The refresh finds nothing new: a line of context that says so. */
     @Test
     fun aRefreshThatFindsNothingNewSaysSoSilently() = runBlocking {
         val targets = backend(focus = null)
         kept(targets)
-        targets.refresh["a"] = FakeCallTargets.Refresh.After(100)
-        val context = CallContext(targets, refreshMillis = 2_000)
+        targets.refresh["a"] = FakeCallTargets.Refresh.After(300)
+        val context = CallContext(targets, refreshMillis = 2_000, freshWaitMillis = 20)
         val all = readings(context)
         context.initial()
         context.tool("readConversation", """{"ref":"s1"}""")
-        waitFor { all.size == 2 }
+        waitFor { all.size == 1 }
         val line = line(all.last())
         assertEquals("conversation_current", line.str("event"))
         assertEquals("s1", line.str("ref"))
         assertNull(line["turns"])
     }
 
-    /** One the computer doesn't make current in time: no cue, a line of context that it may be out of date, with when it was last current. */
+    /** One the computer doesn't make current, let go while the read waited: the read is what the phone has, and a line of context follows that it may be out of date, with when it was last current. */
     @Test
     fun aRefreshThatTimesOutIsASilentUnconfirmedLine() = runBlocking {
         val targets = backend(focus = null)
@@ -650,42 +680,42 @@ class CallContextTest {
         val context = CallContext(targets, now = { 1_700_000_000_000 }, refreshMillis = 150)
         val all = readings(context)
         context.initial()
-        context.tool("readConversation", """{"ref":"s1"}""")
-        waitFor { all.size == 2 }
+        assertEquals(true, obj(context.tool("readConversation", """{"ref":"s1"}""").text)["refreshing"]!!.jsonPrimitive.boolean)
+        waitFor { all.size == 1 }
         val line = line(all.last())
         assertEquals("conversation_unconfirmed", line.str("event"))
         assertEquals("29 minutes ago", line["checked"]!!.jsonObject.str("ago"))
     }
 
-    /** Asked again while the first refresh is on its way, the read joins it: both answered at once, one refresh, one update. */
+    /** Asked again while the first refresh is on its way, the read joins it: one refresh, one update. */
     @Test
     fun readsOfOneConversationOnTheirWayAreOne() = runBlocking {
         val targets = backend(focus = null)
         kept(targets)
-        targets.refresh["a"] = FakeCallTargets.Refresh.After(200)
-        val context = CallContext(targets, refreshMillis = 2_000)
+        targets.refresh["a"] = FakeCallTargets.Refresh.After(400)
+        val context = CallContext(targets, refreshMillis = 2_000, freshWaitMillis = 20)
         val all = readings(context)
         context.initial()
         assertEquals(true, obj(context.tool("readConversation", """{"ref":"s1"}""").text)["refreshing"]!!.jsonPrimitive.boolean)
         assertEquals(true, obj(context.tool("readConversation", """{"ref":"s1","from":1}""").text)["refreshing"]!!.jsonPrimitive.boolean)
         targets.states["a"] = targets.states["a"]!!.copy(working = true)
-        waitFor { all.any { it is CallReading.Update } }
+        waitFor { all.isNotEmpty() }
         delay(100)
-        assertEquals(1, all.count { it is CallReading.Update })
-        assertEquals(2, all.count { it == CallReading.Refreshing })
-        val cue = cue(all.last())
-        assertEquals(true, cue["working"]!!.jsonPrimitive.boolean)
-        assertEquals(0, cue.turns().size)
+        assertEquals(1, all.size)
+        val line = line(all.last())
+        assertEquals("conversation_update", line.str("event"))
+        assertEquals(true, line["working"]!!.jsonPrimitive.boolean)
+        assertEquals(0, line.turns().size)
         assertEquals(listOf("a"), targets.refreshes.toList())
     }
 
-    /** One the phone keeps nothing of yet answers at once all the same, as the directory has it with no turns, marked `refreshing`; its turns come with the update, the newest five. */
+    /** One the phone keeps nothing of yet answers all the same, as the directory has it with no turns, marked `refreshing`; its turns come with the update, the newest five. */
     @Test
-    fun aConversationThePhoneHasNothingOfAnswersAtOnceAndItsTurnsFollow() = runBlocking {
+    fun aConversationThePhoneHasNothingOfAnswersAndItsTurnsFollow() = runBlocking {
         val targets = backend(focus = null)
         targets.stateDelay = 3_000
         targets.refresh["a"] = FakeCallTargets.Refresh.After(800)
-        val context = CallContext(targets, refreshMillis = 2_000)
+        val context = CallContext(targets, refreshMillis = 2_000, freshWaitMillis = 100)
         val all = readings(context)
         context.initial()
         targets.stateDelay = 3_000
@@ -697,18 +727,60 @@ class CallContextTest {
         assertNull(read["turns"])
         assertNull(read["olderTurns"])
         assertEquals(CallContext.REFRESHING_EMPTY_NOTE, read.str("note"))
-        waitFor { all.size == 2 }
-        val cue = cue(all.last())
-        assertEquals(3, cue.turns().size)
-        assertEquals("still waiting", cue["pendingUserMessage"]!!.jsonObject.str("text"))
+        waitFor { all.size == 1 }
+        val update = line(all.last())
+        assertEquals("conversation_update", update.str("event"))
+        assertEquals(3, update.turns().size)
+        assertEquals("still waiting", update["pendingUserMessage"]!!.jsonObject.str("text"))
         // Read again, the phone still slow: what that refresh found, marked, and nothing new after.
-        targets.refresh["a"] = FakeCallTargets.Refresh.After(100)
+        targets.refresh["a"] = FakeCallTargets.Refresh.After(300)
         val again = obj(context.tool("readConversation", """{"ref":"s1"}""").text)
         assertEquals(true, again["refreshing"]!!.jsonPrimitive.boolean)
         assertEquals(3, again.turns().size)
         assertTrue(again["checked"] != null)
-        waitFor { all.size == 4 }
+        waitFor { all.size == 2 }
         assertEquals("conversation_current", line(all.last()).str("event"))
+        context.close()
+    }
+
+    /** A read its deadline cut off while it waited: what the refresh finds goes on as a line of context, never lost. */
+    @Test
+    fun aReadPastItsDeadlineLeavesWhatTheRefreshFindsToContext() = runBlocking {
+        val targets = backend(focus = null)
+        kept(targets)
+        targets.refresh["a"] = FakeCallTargets.Refresh.To(answered(targets), 200)
+        val context = CallContext(targets, toolDeadlineMillis = 100, refreshMillis = 2_000, freshWaitMillis = 400)
+        val all = readings(context)
+        context.initial()
+        assertTrue(context.tool("readConversation", """{"ref":"s1"}""").isError)
+        waitFor { all.isNotEmpty() }
+        delay(100)
+        assertEquals(1, all.size)
+        val line = line(all.first())
+        assertEquals("conversation_update", line.str("event"))
+        assertEquals("Done: the cache is fixed.", line.turns().last().str("assistant"))
+        context.close()
+    }
+
+    /** An update as long as a read could be goes within what the call keeps waiting: the older turns give way, so it is never let go. */
+    @Test
+    fun anUpdateFitsWhatTheCallKeeps() = runBlocking {
+        val targets = backend(focus = null)
+        kept(targets)
+        val newer = targets.states["a"]!!.copy(turns = (1..5).map { CallTurn("l$it", thousandWords, thousandWords) }, unanswered = null)
+        targets.refresh["a"] = FakeCallTargets.Refresh.To(newer, 100)
+        val context = CallContext(targets, refreshMillis = 2_000, freshWaitMillis = 20)
+        val all = readings(context)
+        context.initial()
+        context.tool("readConversation", """{"ref":"s1","words":5000}""")
+        waitFor { all.isNotEmpty() }
+        val text = all.first()
+        assertTrue("${text.toByteArray().size}", text.toByteArray().size <= CallContext.Limits.UPDATE_BYTES)
+        assertTrue(CallContext.Limits.UPDATE_BYTES < CallSession.PENDING_BYTES)
+        val line = line(text)
+        assertEquals("conversation_update", line.str("event"))
+        assertTrue("${line.turns().size}", line.turns().size in 1 until 5)
+        assertTrue(line["continueFrom"] != null)
         context.close()
     }
 
@@ -718,13 +790,13 @@ class CallContextTest {
         val targets = backend(focus = null)
         kept(targets)
         targets.refresh["a"] = FakeCallTargets.Refresh.After(300)
-        val context = CallContext(targets, refreshMillis = 2_000)
+        val context = CallContext(targets, refreshMillis = 2_000, freshWaitMillis = 50)
         val all = readings(context)
         context.initial()
         context.tool("readConversation", """{"ref":"s1"}""")
         context.close()
         delay(600)
-        assertEquals(listOf<CallReading>(CallReading.Refreshing), all.toList())
+        assertTrue(all.isEmpty())
     }
 
     @Test
@@ -1633,6 +1705,64 @@ class CallContextTest {
         // Titles from home carry no control characters at all.
         assertEquals("a b c\u200Dd", CallTarget.clean("a\u0001b\nc\u200Dd"))
     }
+
+    // A Happy CLI account
+
+    /** Backend on a Happy CLI account, where [starts] says whether a computer with Happy Agent can start new work. */
+    private fun cli(starts: Boolean = true) = backend().also {
+        it.account = CallAccount.HappyCli
+        it.starts = starts
+    }
+
+    @Test
+    fun aHappyCliCallOffersNewWorkOnlyWhereAComputerCanStartIt() = runBlocking {
+        val able = CallContext(cli()).initial()
+        assertTrue(able.contains(CallContext.CLI_NEW_WORK_BLOCK))
+        assertFalse(able.contains(CallContext.NEW_WORK_TEXT))
+        val unable = CallContext(cli(starts = false)).initial()
+        assertTrue(unable.contains(CallContext.CLI_NEW_WORK_TEXT))
+        assertFalse(unable.contains(CallContext.CLI_NEW_WORK_BLOCK))
+        // An agent connection's call says what it always did.
+        assertTrue(CallContext(backend()).initial().contains(CallContext.NEW_WORK_TEXT))
+    }
+
+    @Test
+    fun newWorkTheAccountRefusesIsNeverDrafted() = runBlocking {
+        val targets = cli()
+        targets.refusal = { kind, name -> if (kind == CallTarget.Kind.Bot && name.isBlank()) CallContext.CLI_BOT_NAME else null }
+        val context = CallContext(targets)
+        context.initial()
+        val unnamed = context.tool("message", """{"to":"new-bot","text":"Watch the release"}""")
+        assertTrue(unnamed.isError)
+        assertEquals(CallContext.CLI_BOT_NAME, obj(unnamed.text).str("reason"))
+        assertTrue(targets.made.isEmpty())
+        assertTrue(targets.sends.isEmpty())
+        // Named, it starts.
+        assertEquals("queued", obj(context.tool("message", """{"to":"new-bot:Release helper","text":"Watch the release"}""").text).str("status"))
+        assertEquals(listOf(CallTarget.Kind.Bot to "Release helper"), targets.made.toList())
+        // No computer can: refused with why, nothing drafted.
+        targets.refusal = { _, _ -> CallContext.CLI_NEW_WORK_REFUSED }
+        val task = context.tool("message", """{"to":"new-task","text":"Find papers"}""")
+        assertEquals(CallContext.CLI_NEW_WORK_REFUSED, obj(task.text).str("reason"))
+        assertEquals(1, targets.made.size)
+    }
+
+    @Test
+    fun aLockedModelOrEffortIsRefusedAndTheRestStillChanges() = runBlocking {
+        val targets = modelled()
+        targets.states["b"] = targets.states.getValue("b").copy(modelLocked = true)
+        val context = CallContext(targets)
+        context.initial()
+        val model = context.tool("message", """{"to":"s2","text":"go","model":"sonnet"}""")
+        assertTrue(model.isError)
+        assertEquals(CallContext.MODEL_LOCKED + " Nothing was sent.", obj(model.text).str("reason"))
+        // The effort isn't locked: it changes.
+        assertEquals("low", obj(context.tool("message", """{"to":"s2","text":"go","effort":"low"}""").text).str("effort"))
+        targets.states["b"] = targets.states.getValue("b").copy(modelLocked = false, effortLocked = true)
+        assertTrue(context.tool("message", """{"to":"s2","text":"again","effort":"max"}""").isError)
+        assertEquals(listOf(FakeCallTargets.Sent("b", "go", targets.sends.single().id, CallModeChange(effort = "low"))), targets.sends.toList())
+    }
+
 }
 
 /** Conversations as a call reaches them, in memory. */
@@ -1641,6 +1771,13 @@ class FakeCallTargets(
     val states: MutableMap<String, CallTargetState>,
     private val focus: String?,
 ) : CallTargets {
+    /** The account the call is on, and what it says of new work there ([CallTargets.newWorkRefusal], [CallTargets.startsWork]). */
+    @Volatile override var account: CallAccount = CallAccount.Agent
+    @Volatile var refusal: (CallTarget.Kind, String) -> String? = { _, _ -> null }
+    @Volatile var starts = true
+    override suspend fun newWorkRefusal(kind: CallTarget.Kind, name: String) = refusal(kind, name)
+    override suspend fun startsWork() = starts
+
     data class Sent(val agentId: String, val text: String, val id: String, val change: CallModeChange? = null)
 
     private val lock = Mutex()
@@ -1664,6 +1801,8 @@ class FakeCallTargets(
     /** How [refreshed] goes for a conversation: at once as it is (absent, the default), current after a wait, or never current within its limit. */
     sealed interface Refresh {
         data class After(val millis: Long) : Refresh
+        /** Current after [millis], as [state] has it. */
+        data class To(val state: CallTargetState, val millis: Long) : Refresh
         data object Never : Refresh
     }
     val refresh = java.util.concurrent.ConcurrentHashMap<String, Refresh>()
@@ -1673,6 +1812,7 @@ class FakeCallTargets(
         return when (val how = refresh[agentId]) {
             null -> state(agentId)
             is Refresh.After -> { delay(how.millis); lock.withLock { states[agentId] }?.copy(fresh = true) }
+            is Refresh.To -> { delay(how.millis); how.state.copy(fresh = true).also { lock.withLock { states[agentId] = it } } }
             Refresh.Never -> { delay(limitMillis); lock.withLock { states[agentId] }?.copy(fresh = false) }
         }
     }

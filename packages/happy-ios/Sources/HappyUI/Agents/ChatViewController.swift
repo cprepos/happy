@@ -103,6 +103,10 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     let card = AgentInputCardView(configuration: AgentInputCardConfiguration(placeholder: Strings.Composer.inputPlaceholder))
     /// The agent's slash commands over the card, while the draft is one.
     private lazy var slash = SlashPalette(images: session.images)
+    /// The teammates an `@` at the caret offers, over the card.
+    private lazy var mentions = MentionPalette(images: session.images)
+    /// The links of the mentions the composer shows, by their "@Name".
+    private var mentionLinks: [String: String] = [:]
     /// New work's `/` before its agent is made: the connection's enabled,
     /// ready global skills, read as the screen opens and again on each
     /// `skills.updated`.
@@ -143,6 +147,11 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// Finished turns opened on their work ("View traces"), by run, for
     /// this screen's life: every other finished turn is folded.
     private var expandedTurns = Set<String>()
+    /// Settings › Appearance › Group tool calls, as this screen last read it.
+    private lazy var groupsToolCalls = session.localSettings.groupsToolCalls
+    /// The tool sections this screen saw end and the questions it saw
+    /// waiting (`ToolSections`): what a row shows, never how tall it is.
+    private var sections = ToolSections.Memory()
     /// A turn was opened or folded: the next apply moves rows in place,
     /// the rows the reader sees staying where they are.
     private var foldMoved = false
@@ -240,6 +249,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// on a glass capsule between the bar's own glass buttons.
     private let header = ChatHeaderView()
     private var titleView: ChatTitleView { header.titleView }
+    /// Who else has this conversation open, left of Compose; a new task
+    /// gets it once the computer has made it.
+    private var viewersItem: ViewersBarItem?
 
     init(session: Session, agentId: String, title: String, spaceId: String?, intro: Intro?, newTask: NewTask? = nil, prefill: ChatPrefill? = nil, saying: String? = nil, previewing: Bool = false) {
         self.session = session
@@ -249,7 +261,8 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         self.previewing = previewing
         self.prefill = previewing ? nil : prefill
         self.newTask = newTask
-        newWorkPanel = newTask == nil || previewing ? nil : NewWorkPanel(mode: .work)
+        // A Happy Cloud server's bots come from its admin bot: new work is a task.
+        newWorkPanel = newTask == nil || previewing ? nil : NewWorkPanel(mode: .work, offersBot: !(session.isCloud || session.home.botKinds))
         opensFocused = newTask != nil
         // An ask typed in for the person brings the keyboard up too, so
         // they only have to finish the sentence.
@@ -277,6 +290,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         header.resize()
         navigationItem.titleView = header
         navigationItem.largeTitleDisplayMode = .never
+        if newTask == nil, !previewing {
+            viewersItem = ViewersBarItem(session: session, target: .agent(agentId), ground: UIColor(Palette.surface))
+        }
         // A new task's media is under the ID the computer gives it, once
         // its first message has made it; from then on its row on home
         // names this screen, as the task names itself.
@@ -286,6 +302,10 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
                 guard let id = try? await newTask.made() else { return }
                 self?.media.agentId = id
                 self?.creating = false
+                if let self {
+                    viewersItem = ViewersBarItem(session: session, target: .agent(id), ground: UIColor(Palette.surface))
+                    showHeader(animated: true)
+                }
                 self?.skillsFollow?.cancel()
                 for await home in await engine.snapshots() {
                     guard let self, !Task.isCancelled else { return }
@@ -369,6 +389,8 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         if newWorkPanel != nil { followGlobalSkills() }
         if let newWorkPanel, let newTask {
             newWorkPanel.choice = newTask.choice
+            // A bot chosen where none is offered is a task.
+            if !newWorkPanel.offersBot, newTask.choice.kind == .bot { newTask.choice = NewTask.Choice(kind: .task) }
             newWorkPanel.onChange = { [newTask] choice in newTask.choice = choice }
             newWorkPanel.onReturn = { [weak self] in self?.card.focus() }
             view.addSubview(newWorkPanel)
@@ -383,6 +405,11 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         slash.onPick = { [weak self] command in self?.picked(command) }
         slash.onChange = { [weak self] in self?.placeSlash() }
         view.addSubview(slash.list)
+        mentions.onPick = { [weak self] person in self?.mentioned(person) }
+        mentions.onChange = { [weak self] in self?.placeMentions() }
+        mentions.onStart = { [weak self] in self?.readTeammates() }
+        view.addSubview(mentions.list)
+        readTeammates()
         meter.isHidden = true
         view.addSubview(meter)
         header.onOpen = { [weak self] in self?.headerTapped() }
@@ -448,6 +475,8 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             headerState = state
             updateHeaderStatus()
         }
+        // Left scrolled up: it opens where the reader was.
+        if !previewing { ultra.opensAt = session.scrollPlaces[shownAgentId] }
         if let warm {
             // Read ahead: what it has shows on the first frame.
             session.warm.watch(warm.chat, token: warm.token) { [weak self] snapshot in self?.apply(snapshot) }
@@ -469,7 +498,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             Task { await conversation.useDrafts(drafts) }
         }
         // A failure card names the models it offers from the catalog.
-        modelsWatch = session.models.watch { [weak self] in self?.updateChips(); self?.replan() }
+        modelsWatch = session.models.watch { [weak self] in self?.reconcileSpeed(); self?.updateChips(); self?.replan() }
         session.models.load()
         updateChips()
     }
@@ -485,6 +514,11 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         // went unheard: down, unless it is still this composer's.
         fingerOnKeyboard = false
         if !ownsKeyboard { keyboardTop = .greatestFiniteMagnitude }
+        // Group tool calls turned on or off on a screen over this one.
+        if session.localSettings.groupsToolCalls != groupsToolCalls {
+            groupsToolCalls = session.localSettings.groupsToolCalls
+            replan()
+        }
         ultraKeyboard?.activate()
         // Back from a screen over this one, or a swipe back let go of.
         updateBar(animated: animated)
@@ -551,6 +585,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             let conversation = conversation
             Task { await conversation.flushDraft() }
         }
+        // Where the reader is, to open on again. One still to open on, its
+        // rows never shown, stays as it was kept.
+        if !previewing, !creating, ultra.opensAt == nil { session.scrollPlaces[shownAgentId] = ultra.place }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -705,7 +742,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     }
 
     /// What rides the keyboard: placed from its top, so carried with it.
-    private var keyboardRiders: [UIView] { [card, meter, jump, composerScrim, slash.list] + (newWorkPanel.map { [$0] } ?? []) + liveDockRiders }
+    private var keyboardRiders: [UIView] { [card, meter, jump, composerScrim, slash.list, mentions.list] + (newWorkPanel.map { [$0] } ?? []) + liveDockRiders }
 
     /// The list's keyboard moved: the screen takes its new layout at once,
     /// the list's inset moving on `change`, and what rides the keyboard is
@@ -865,7 +902,8 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// (`ConversationHeader`); every other conversation's has its name and
     /// Compose.
     private func showHeader(animated: Bool) {
-        ConversationHeader.show(newTask == nil || newWorkPanelGone, title: header, items: mayWrite == true ? composeItems : [], on: navigationItem, animated: animated)
+        let items = (mayWrite == true ? composeItems : []) + (viewersItem.map { [$0] } ?? [])
+        ConversationHeader.show(newTask == nil || newWorkPanelGone, title: header, items: items, on: navigationItem, animated: animated)
     }
 
     /// Nothing typed or picked.
@@ -945,7 +983,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         }
         let agentId = media.agentId
         let spaceId = spaceId
-        guard let row = home.allRows.first(where: { row in spaceId.map { row.spaceId == $0 } ?? (row.agentId == agentId && row.depth == 0) }),
+        let matches = { (row: Row) in spaceId.map { row.spaceId == $0 } ?? (row.agentId == agentId && row.depth == 0) }
+        // A document's or todo list's chat is named as its row would be.
+        guard let row = home.allRows.first(where: matches) ?? home.sectionedRows.first(where: matches),
               rowName.map({ $0.label != row.label || $0.titled != row.titled }) ?? true else { return }
         rowName = (row.label, row.titled)
         applyTitle()
@@ -1146,6 +1186,19 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         card.focus()
     }
 
+    /// The catalog changed: a speed picked here, or new work's, that its
+    /// account no longer offers goes back to the default, as desktop's
+    /// draft drops it, so the chip and what is sent agree.
+    private func reconcileSpeed() {
+        guard picked != nil || (opensFocused && chat.items.isEmpty),
+              let catalog = session.models.catalog, let mode else { return }
+        let next = catalog.reconcileSpeed(mode)
+        guard next != mode else { return }
+        picked = next
+        let conversation = conversation
+        Task { await conversation.setMode(next) }
+    }
+
     /// A pick from the model control or the "+" sheet's permission.
     private func choose(_ key: String) {
         let conversation = conversation
@@ -1202,8 +1255,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         }
     }
 
-    /// The conversation as the transcript shows it: each finished turn
-    /// folded unless opened, a waiting question with what is ticked.
+    /// The conversation as the transcript shows it: each run of tool calls
+    /// one line under Group tool calls, each finished turn folded unless
+    /// opened, a waiting question with what is ticked.
     private var shownItems: [ChatItem] {
         var items = chat.items
         if !picks.isEmpty {
@@ -1213,7 +1267,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
                 items[index].role = .question(ask)
             }
         }
-        return TurnFold.fold(items, expanded: expandedTurns)
+        return TurnFold.shown(items, working: chat.working, queued: chat.queued, grouped: groupsToolCalls, expanded: expandedTurns, memory: &sections)
     }
 
     /// The question waiting on the person, with what is ticked.
@@ -1547,6 +1601,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             readOnlyNote.frame = CGRect(x: inset.minX, y: screen.card.maxY - height - 12, width: inset.width, height: height)
         }
         placeSlash()
+        placeMentions()
         meter.isHidden = screen.meter == nil
         if let frame = screen.meter { meter.setLayoutFrame(frame) }
         layoutNewWorkPanel(above: screen.card)
@@ -1788,7 +1843,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
 
     private func send() {
         guard !acceptingSend else { return }
-        let text = card.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let typed = card.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The mentions shown as "@Name" go as their links.
+        let text = Mentions.markdown(typed, links: mentionLinks)
         // Pictures still being read go as their thumbnails, and the message
         // waits for them (`PreviewAttachment`).
         let ready = pictures.images.filter { !$0.preparing }
@@ -1855,7 +1912,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             if !accepted, !newWorkPanelGone { newWorkPanel?.isLocked = false }
             if accepted {
                 sent()
-                if card.text.trimmingCharacters(in: .whitespacesAndNewlines) == text {
+                if card.text.trimmingCharacters(in: .whitespacesAndNewlines) == typed {
                     card.setText("", selection: NSRange(location: 0, length: 0))
                 }
                 staged.removeSent(pickedIDs)
@@ -1878,6 +1935,36 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
                 present(alert, animated: true)
             }
         }
+    }
+
+    // MARK: Mentions
+
+    private func updateMentions() {
+        mentions.update(units: card.textUnits, selection: card.selectedRange)
+    }
+
+    /// The team as the computer's newest bootstrap named them; none
+    /// outside a team, where there is no one to mention.
+    private func readTeammates() {
+        let engine = session.engine
+        Task { [weak self] in
+            let teammates = await engine.teammates()
+            guard let self else { return }
+            mentions.update(teammates: Array(teammates.values), me: session.home.userId)
+        }
+    }
+
+    private func placeMentions() {
+        mentions.place(card: card.frame, top: view.safeAreaInsets.top + SlashPaletteLayout.gap, scale: traitCollection.displayScale)
+    }
+
+    /// A person picked for the `@` word at the caret: it shows as "@Name"
+    /// and is saved and sent as their link.
+    private func mentioned(_ person: ComposerSuggestion) {
+        let shown = Mentions.shown(person)
+        mentionLinks[shown.text] = shown.link
+        let result = Mentions.apply(person, to: card.text, selection: card.selectedRange)
+        card.setText(result.text, selection: NSRange(location: result.cursor, length: 0))
     }
 
     // MARK: Slash commands
@@ -1992,7 +2079,10 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// A draft from elsewhere (the computer, the person's other device,
     /// what this phone kept) in the composer, the caret at its end; never
     /// over a word being composed.
-    private func showDraft(_ text: String) {
+    private func showDraft(_ markdown: String) {
+        let draft = Mentions.shown(markdown)
+        mentionLinks.merge(draft.links) { _, new in new }
+        let text = draft.text
         if let editor, editor.presentingViewController != nil {
             editor.show(text)
         }
@@ -2084,6 +2174,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             case .file(let content):
                 let viewer = WorkspaceFileViewController(session: session, file: file, content: content)
                 navigationController?.pushViewController(viewer, animated: true)
+            case .media(let kind, let bytes):
+                let viewer = WorkspaceFileViewController(session: session, file: file, media: kind, bytes: bytes)
+                navigationController?.pushViewController(viewer, animated: true)
             case .forbidden:
                 Alerts.show(Strings.FileLinks.noAccessTitle, Strings.FileLinks.noAccess, on: self)
             case .unavailable:
@@ -2131,6 +2224,12 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             if media.isDownloaded(key) { open(key) } else { media.toggleDownload(key) }
         case .openArtifact(let artifact):
             openArtifact(artifact, session: session)
+        case .openPipelineRun(let runId, let pipelineName):
+            // The run page says so when the run can't be read. Pipelines
+            // uninstalled for the account open nowhere.
+            guard !previewing, PipelinesGate.open(session) else { return }
+            card.blur()
+            navigationController?.pushViewController(PipelineRunViewController(session: session, runId: runId, pipelineName: pipelineName), animated: true)
         case .toggleTool(let messageId):
             toggle(messageId)
         case .openMessage(let itemId):
@@ -2188,6 +2287,7 @@ extension ChatViewController: AgentInputCardDelegate {
     func agentInputCardDidChangeText(_ card: AgentInputCardView) {
         updatePrimary()
         updateSlash()
+        updateMentions()
         guard !showingDraft else { return }
         draftEdited(card.text)
     }
@@ -2199,7 +2299,8 @@ extension ChatViewController: AgentInputCardDelegate {
         let at = max((Date().timeIntervalSince1970 * 1000).rounded(), lastDraftEdit + 1)
         lastDraftEdit = at
         let conversation = conversation
-        Task { await conversation.setDraft(text, at: at) }
+        let draft = Mentions.markdown(text, links: mentionLinks)
+        Task { await conversation.setDraft(draft, at: at) }
     }
 
     /// The text full screen, the caret where it was; collapsed, it comes
@@ -2250,8 +2351,10 @@ extension ChatViewController: AgentInputCardDelegate {
     func agentInputCardDidPressSend(_ card: AgentInputCardView) { send() }
 
     /// Return and a hardware keyboard's Tab pick from an open palette.
-    func agentInputCardShouldInsertNewline(_ card: AgentInputCardView) -> Bool { !slash.pickOnKey() }
-    func agentInputCardShouldInsertTab(_ card: AgentInputCardView) -> Bool { !slash.pickOnKey() }
+    func agentInputCardShouldInsertNewline(_ card: AgentInputCardView) -> Bool { !slash.pickOnKey() && !mentions.pickOnKey() }
+    func agentInputCardShouldInsertTab(_ card: AgentInputCardView) -> Bool { !slash.pickOnKey() && !mentions.pickOnKey() }
+
+    func agentInputCardDidChangeSelection(_ card: AgentInputCardView) { updateMentions() }
 
     /// The add button opens the "+" menu: the library, the camera and files.
     func agentInputCardDidPressAdd(_ card: AgentInputCardView) {
@@ -2304,6 +2407,19 @@ extension ChatViewController: PageHosting {
         guard pageHeights[artifactId].map({ abs($0 - height) >= 1 }) ?? (height != ChatPlanner.pageHeight) else { return }
         pageHeights[artifactId] = height
         replan()
+    }
+}
+
+extension ChatViewController: GenUIMessageActing {
+    func genUIMessage(run action: GenUIAction, agentId: String) {
+        guard agentId == media.agentId, !previewing, GenUIMessage.enables(action) else { return }
+        if GenUIActionRunner.run(action, session: session, from: self, agentId: agentId) { return }
+        guard case .message(let text) = action else { return }
+        Haptics.play(.send)
+        followsNewest = true
+        ultra.revealNextSend(animated: true)
+        let conversation = conversation
+        Task { await conversation.send(text: text) }
     }
 }
 

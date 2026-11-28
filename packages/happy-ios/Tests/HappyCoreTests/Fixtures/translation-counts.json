@@ -9,6 +9,7 @@
     "ChatQuestions.swift": {"strings":8,"functions":2},
     "Composer.swift": {"strings":25,"functions":11},
     "DesktopMigration.swift": {"strings":13,"functions":0},
+    "Drawer.swift": {"strings":1,"functions":0},
     "GenUI.swift": {"strings":100,"functions":5},
     "Home.swift": {"strings":36,"functions":1},
     "LowPowerShimmer.swift": {"strings":2,"functions":0},
@@ -21,6 +22,6 @@
     "SupportUs.swift": {"strings":3,"functions":0},
     "Tablet.swift": {"strings":1,"functions":0},
     "TerminalLink.swift": {"strings":0,"functions":1},
-    "Voice.swift": {"strings":40,"functions":2}
+    "ToolSections.swift": {"strings":2,"functions":0}
   }
 }

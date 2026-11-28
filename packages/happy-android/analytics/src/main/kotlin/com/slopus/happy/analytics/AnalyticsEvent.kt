@@ -65,9 +65,52 @@ sealed interface AnalyticsEvent {
         override val properties get() = mapOf("area" to area.wire, "code" to code.wire)
     }
 
-    data class AppCrashed(val process: CrashProcess, val reason: CrashReason, val crashedVersion: String?) : AnalyticsEvent {
+    /**
+     * A process that died ([AppExits]). A JVM crash also carries what its
+     * uncaught-exception handler wrote down ([CrashSignature]); a native
+     * crash, its signal. Each is left out when there is none.
+     */
+    data class AppCrashed(
+        val process: CrashProcess,
+        val reason: CrashReason,
+        val crashedVersion: String?,
+        val signature: CrashSignature? = null,
+        val signal: Int? = null,
+    ) : AnalyticsEvent {
         override val name get() = "app_crashed"
-        override val properties get() = mapOf("process" to process.wire, "reason" to reason.wire, "crashed_version" to crashedVersion)
+        override val properties get() = buildMap {
+            put("process", process.wire)
+            put("reason", reason.wire)
+            put("crashed_version", crashedVersion)
+            signature?.let {
+                put("exception_class", it.exceptionClass)
+                it.causeClass?.let { cause -> put("cause_class", cause) }
+                it.frames?.let { frames -> put("crash_frames", frames) }
+            }
+            signal?.let { put("signal", it) }
+        }
+    }
+
+    /**
+     * The React Native app's account, found on this phone at a start, that
+     * couldn't be opened here, at a start where it is the account the person
+     * would open: the account stays, and another opens in its place or the
+     * unlock screen shows. Or, once, its server couldn't be trusted. Only why, and for a read that threw the platform
+     * class of the exception and of its root cause ([AnalyticsSchema.platformClass]);
+     * never a message, a trace, the item, its key or its server.
+     */
+    data class RnImportFailed(val reason: RnImportError, val errorClass: String? = null, val errorCauseClass: String? = null) : AnalyticsEvent {
+        override val name get() = "rn_import_failed"
+        override val properties get() = mapOf("reason" to reason.wire, "error_class" to errorClass, "error_cause_class" to errorCauseClass)
+
+        companion object {
+            /** For [error], after every try; the root cause's class only where it differs. */
+            fun of(reason: RnImportError, error: Throwable): RnImportFailed {
+                val root = generateSequence(error) { it.cause?.takeIf { cause -> cause !== it } }.take(16).last()
+                val errorClass = AnalyticsSchema.platformClass(error.javaClass)
+                return RnImportFailed(reason, errorClass, AnalyticsSchema.platformClass(root.javaClass)?.takeIf { it != errorClass })
+            }
+        }
     }
 
     /** How a phone pairing ended: linked, failed with a reason, or left. */
@@ -303,6 +346,26 @@ enum class CrashReason(override val wire: String) : Wire {
     LaunchFailed("launch_failed"), Integrity("integrity"), Unknown("unknown"),
 }
 
+/** Why the React Native app's account wasn't carried over ([AnalyticsEvent.RnImportFailed]). */
+enum class RnImportError(override val wire: String) : Wire {
+    /** No Keystore key for the item (data restored without it): only the secret key brings the account back. */
+    KeyMissing("key_missing"),
+    KeyInvalidated("key_invalidated"),
+    /** The key doesn't open the item. */
+    DecryptFailed("decrypt_failed"),
+    AuthRequired("auth_required"),
+    /** The item isn't expo-secure-store's envelope. */
+    MalformedItem("malformed_item"),
+    /** The Keystore (or decrypting) failed another way, every try; a retry or later start may open it. */
+    Keystore("keystore"),
+    /** The item opens, but isn't `{token, secret}` with a 32-byte secret. */
+    InvalidCredentials("invalid_credentials"),
+    /** Signed in, but the React Native server setting couldn't be read safely: nothing is sent until the person confirms it. Told once. */
+    ServerUnconfirmed("server_unconfirmed"),
+    /** The accounts couldn't be reconciled at all. */
+    Unknown("unknown"),
+}
+
 enum class PairingMethod(override val wire: String) : Wire { Relay("relay"), Direct("direct") }
 
 /** How the code reached the phone. */
@@ -320,7 +383,8 @@ enum class SignInMethod(override val wire: String) : Wire { RelayCreate("relay_c
 enum class SignInError(override val wire: String) : Wire {
     InvalidAddress("invalid_address"), NoSignIn("no_sign_in"), EdgeBlocked("edge_blocked"), Unreachable("unreachable"),
     Denied("denied"), Expired("expired"), InvalidToken("invalid_token"), Rejected("rejected"),
-    ProfileRequired("profile_required"), WrongServer("wrong_server"), Unknown("unknown"),
+    ProfileRequired("profile_required"), WrongServer("wrong_server"), RateLimited("rate_limited"),
+    ServerError("server_error"), InvalidResponse("invalid_response"), StorageFailed("storage_failed"), Unknown("unknown"),
 }
 
 enum class VoiceError(override val wire: String) : Wire {

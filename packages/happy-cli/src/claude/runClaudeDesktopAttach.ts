@@ -133,7 +133,10 @@ async function daemonRequest(method: 'GET' | 'POST', path: string, timeoutMs: nu
     }
     const response = await fetch(`http://127.0.0.1:${state.httpPort}${path}`, {
         method,
-        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        headers: {
+            ...(state.controlToken && { Authorization: `Bearer ${state.controlToken}` }),
+            ...(body !== undefined && { 'Content-Type': 'application/json' }),
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
     });
