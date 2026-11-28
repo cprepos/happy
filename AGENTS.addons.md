@@ -15,6 +15,16 @@ the `main` a release must match is **`fork/main`**: read `origin/main` as
 `fork/main` wherever the release skill says it. The Expo preflight script that
 used to enforce this went with the Expo app; nothing checks it for you now.
 
+Notes for `.agents/skills/release/SKILL.md`, which is kept as upstream's text:
+
+- Read `origin/main` as `fork/main` in its Step 0, and push to `fork`, never
+  `origin`. Where Step 0 says to push first (`AGENTS.md` "Sync To Main"), use
+  the "Sync To Main" section of this file.
+- Its `gh workflow run ... --repo slopus/happy`, TeamCity and store steps are
+  upstream's; ask the user before using any of them from here.
+- Installing the native iOS app on the user's devices is
+  `.agents/skills/happy-ios-ota/SKILL.md`, not the release skill.
+
 ## iOS Device Builds Go Through `make`
 
 Any iOS build that will be signed or installed on a phone or iPad goes only
@@ -36,7 +46,9 @@ This repo has two push remotes:
 
 - `fork` -> `git@github.com:cprepos/happy.git` -- **ours. Every push goes here.**
 - `origin` -> `https://github.com/slopus/happy` -- the shared upstream we forked.
-  **Never push to it**, on any branch.
+  **Never push to it**, on any branch or tag. Tags go to `fork` as well, for
+  example the Tauri release tag in `docs/plans/tauri-desktop-packaging.md`:
+  `git push fork --tags`.
 
 `origin/main` advances on its own (in one recent window, 36 of 37 new commits
 were a single upstream maintainer's), while our work sits on long-lived branches

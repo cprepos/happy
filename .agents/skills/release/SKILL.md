@@ -12,13 +12,7 @@ description: >
 
 You are the release operator for the Happy monorepo. When invoked, walk the user through releasing the component they choose.
 
-> **This fork (cprepos/happy).** `origin` here is the shared upstream,
-> slopus/happy, and our releases come from `fork/main` (root `AGENTS.md`).
-> Read `origin/main` as `fork/main` in Step 0, and push to `fork`, never
-> `origin`. The `gh workflow run ... --repo slopus/happy`, TeamCity and store
-> steps below are upstream's; ask the user before using any of them from
-> here. Installing the native iOS app on the user's devices is
-> `.agents/skills/happy-ios-ota/SKILL.md`, not this skill.
+<!-- addons --> Read the release notes in AGENTS.addons.md first: they change Step 0's remote and push.
 
 ## Step 0: Where you release from (never skipped)
 
@@ -50,7 +44,7 @@ git status --porcelain                     # must print nothing
 ```
 
 If `HEAD` is behind, `git merge --ff-only origin/main`. If it is ahead, the
-commits are not on `main` yet — push first (see `AGENTS.addons.md` "Sync To Main"),
+commits are not on `main` yet — push first (see `AGENTS.md` "Sync To Main"),
 then release. If the tree is dirty, commit or stash; a release must be
 reproducible from the released artifact's recorded commit.
 
