@@ -97,7 +97,7 @@ Idle memory: ~2.3 GB. Requires macOS 14+ and an M1 or later.
 On the server, `make elevenlabs-server` (`elevenlabs.mk`) starts the token server.
 It signs LiveKit tokens with `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` from `.env`;
 the same pair goes in the Mac's `~/.config/livekit/keys.yaml` and the worker's
-`agent-el.env`, and in `.env.voice` for the tests. Then:
+`agent-el.env`; the voice tests read it from `.env` too. Then:
 
 ```sh
 make voice-status         # LiveKit, STT, TTS, the worker job and the LLM
@@ -108,16 +108,11 @@ make elevenlabs-server-e2e
 See `mac-voice/README.md` for setup, benchmarks and tuning, and `VOICE_SERVICES.md`
 for the full contract (endpoints, protocols, latency numbers).
 
-`compose.voice.yml` (`make voice-up`) still holds CUDA copies of STT and TTS for a
-GPU Linux box; they are not on the call path.
-
 #### Kokoro TTS details
 
 Kokoro is a lightweight (82M parameter) text-to-speech model that produces
-natural-sounding speech. It runs on both CUDA and Apple Silicon (via MLX).
+natural-sounding speech. It runs on Apple Silicon (via MLX).
 
-- **GPU path**: runs as a Docker container via `ghcr.io/remsky/kokoro-fastapi-gpu:v0.9.0`.
-  First byte in ~100-165 ms, RTF ~0.013. Needs ~1.5 GB VRAM.
 - **Mac path**: runs as a Python server using `mlx-audio`. First byte in ~236-390 ms,
   RTF ~0.12-0.15. Needs ~0.3 GB MLX memory idle, up to 3.5 GB peak.
 - **API**: OpenAI-compatible (`POST /v1/audio/speech`), supports PCM, WAV, MP3, FLAC, Opus
@@ -131,10 +126,8 @@ natural-sounding speech. It runs on both CUDA and Apple Silicon (via MLX).
 NVIDIA Nemotron 0.6B is a cache-aware streaming speech-to-text model. It
 produces cased, punctuated transcripts with very low latency.
 
-- **GPU path**: Docker container built from `selfhost/stt/`. ~1.6 GB VRAM (bf16).
-  Partial lag ~43 ms, final after flush ~95 ms. WER 2.2%.
 - **Mac path**: Python server using MLX. ~1.24 GB MLX memory.
-  Partial lag ~44-55 ms, final ~100-149 ms. Same WER.
+  Partial lag ~44-55 ms, final ~100-149 ms. WER 2.2%.
 - **API**: WebSocket at `/v1/stream` (raw PCM16 in, JSON partials/finals out),
   plus OpenAI-compatible `POST /v1/audio/transcriptions` for file uploads.
 - **Config**: `STT_RIGHT_CONTEXT` (latency/accuracy tradeoff), `STT_DTYPE`, `STT_PORT`.
@@ -151,8 +144,7 @@ air, is described in `.agents/skills/happy-ios-ota/SKILL.md`.
 
 | File | Purpose | Template |
 |---|---|---|
-| `selfhost/.env` | Server secrets, Postgres, public URL, LiveKit keys (elevenlabs-server) | `.env.example` |
-| `selfhost/.env.voice` | Voice test and smoke config: LiveKit keys, STT/TTS/LLM URLs; GPU compose settings | `.env.voice.example` |
+| `selfhost/.env` | Server secrets, Postgres, public URL, LiveKit keys (elevenlabs-server; the voice tests read the LiveKit pair from it) | `.env.example` |
 
 ## Directory structure
 
@@ -160,7 +152,6 @@ air, is described in `.agents/skills/happy-ios-ota/SKILL.md`.
 selfhost/
 ├── README.md              ← you are here
 ├── docker-compose.yml     ← happy-server + Postgres
-├── compose.voice.yml      ← CUDA STT/TTS (optional, not on the call path)
 ├── compose.elevenlabs.yml ← elevenlabs-server (voice token server)
 ├── Makefile               ← make up/down/status/logs + includes below
 ├── voice.mk               ← make voice-status/voice-smoke/voice-agent-e2e-el/...
@@ -168,20 +159,17 @@ selfhost/
 ├── cli.mk                 ← make cli-install/cli-status/...
 ├── VOICE_SERVICES.md      ← full voice contract (endpoints, protocols, latencies)
 ├── .env.example
-├── .env.voice.example
 ├── scripts/               ← voice-smoke.sh, check-no-public-livekit.sh
-├── stt/                   ← Nemotron STT Docker build context
-├── mac-voice/             ← Kokoro TTS + Nemotron STT, LiveKit and the voice agent on Apple Silicon
-│   ├── README.md          ← setup, benchmarks, tuning
-│   ├── livekit.yaml       ← LiveKit server config
-│   ├── livekit/           ← com.happy.livekit installer
-│   ├── agent/             ← com.happy.voice-agent-el installer and wrapper
-│   ├── run.sh             ← setup/start/stop/status
-│   ├── install-service.sh ← launchd + pf firewall
-│   ├── tts_server.py
-│   ├── stt_server.py
-│   └── requirements.txt
-└── voice-test/            ← browser test page (make voice-try)
+└── mac-voice/             ← Kokoro TTS + Nemotron STT, LiveKit and the voice agent on Apple Silicon
+    ├── README.md          ← setup, benchmarks, tuning
+    ├── livekit.yaml       ← LiveKit server config
+    ├── livekit/           ← com.happy.livekit installer
+    ├── agent/             ← com.happy.voice-agent-el installer and wrapper
+    ├── run.sh             ← setup/start/stop/status
+    ├── install-service.sh ← launchd + pf firewall
+    ├── tts_server.py
+    ├── stt_server.py
+    └── requirements.txt
 ```
 
 ## Multiple machines

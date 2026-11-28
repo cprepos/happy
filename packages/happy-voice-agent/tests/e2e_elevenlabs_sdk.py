@@ -51,10 +51,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from e2e_common import SPEECH_RMS, Checks, Mic, load_env, norm_words, similarity, synthesize  # noqa: E402
+from e2e_common import DEFAULT_ENV, SPEECH_RMS, Checks, Mic, load_env, norm_words, similarity, synthesize  # noqa: E402
 from happy_voice import elevenlabs_protocol as el  # noqa: E402
 
-DEFAULT_ENV = HERE.parents[2] / "selfhost" / ".env.voice"
 AGENT_READY_TIMEOUT = 3.0  # ConversationStartupConfiguration.agentReadyTimeout default
 SDK_VERSION = "3.4.0"
 
@@ -299,7 +298,9 @@ async def main() -> int:
         args.livekit = livekit_url_for(args.token_url)
     args.livekit = args.livekit or env.get("LIVEKIT_URL") or os.environ.get("LIVEKIT_URL") or "ws://127.0.0.1:7880"
     args.tts = args.tts or env.get("TTS_URL") or os.environ.get("TTS_URL") or "http://127.0.0.1:8880/v1"
-    key, secret = env["LIVEKIT_API_KEY"], env["LIVEKIT_API_SECRET"]
+    key, secret = env.get("LIVEKIT_API_KEY"), env.get("LIVEKIT_API_SECRET")
+    if not key or not secret:
+        raise SystemExit(f"LIVEKIT_API_KEY/LIVEKIT_API_SECRET are not set in {args.env}")
     room_name = f"voice-el-e2e-{uuid.uuid4().hex[:8]}"
     identity = "user-el-e2e"
     checks = Checks()

@@ -24,11 +24,12 @@ make voice-agent-e2e-el VOICE_AGENT_E2E_EL_ARGS="--livekit ws://192.168.2.56:788
                            # a conversation with the running worker, acting as the Swift SDK
 make elevenlabs-server-e2e # the same through elevenlabs-server and Caddy (elevenlabs.mk)
 make voice-agent-test      # the worker's unit tests, no services needed
-make voice-try             # browser test page on http://127.0.0.1:8897
 ```
 
-Tests and `voice-smoke` read their config and secrets from `selfhost/.env.voice` (gitignored;
-template `.env.voice.example`). The worker on prep-air reads `~/.config/happy-voice-agent/agent-el.env`.
+Tests and `voice-smoke` take the LiveKit key pair from elevenlabs-server's `selfhost/.env`
+(`VOICE_ENV` to use another file; only `LIVEKIT_*` is read) and the service URLs from `voice.mk`
+(`TTS_URL`, `STT_URL`, `VOICE_SMOKE_LIVEKIT`, `VOICE_LLM_BASE_URL`, `VOICE_LLM_MODEL`; prep-air's
+by default). The worker on prep-air reads `~/.config/happy-voice-agent/agent-el.env`.
 
 ## Service map
 
@@ -40,11 +41,6 @@ template `.env.voice.example`). The worker on prep-air reads `~/.config/happy-vo
 | Voice agent | prep-air, launchd `com.happy.voice-agent-el` | `127.0.0.1:8792` (health) | `packages/happy-voice-agent/agent_el.py` (LiveKit Agents 1.8.9) |
 | LLM | prep-ml host coder stack (systemd, not managed here) | `192.168.2.72:8904` (agentgateway LAN listener, per-Mac key) | `coder-voice`; see the LLM section |
 | Token server | prep-ml, container `elevenlabs-server` | `127.0.0.1:3015`, public through Caddy at `/elevenlabs/` | `packages/elevenlabs-server` |
-
-The prep-ml GPU copies of STT and TTS (`selfhost/compose.voice.yml`, Compose project
-`happy-voice`, `make voice-up`) and the opt-in local LLM (profile `local-llm`) are not on the call
-path. Their API is the same as prep-air's, which is why the STT and TTS sections below still
-describe both.
 
 LiveKit has no public endpoint. The app reaches it only through elevenlabs-server's proxy.
 
@@ -72,7 +68,7 @@ as `happy-voice-el`; elevenlabs-server dispatches it by that name (`ELEVENLABS_A
 ## LiveKit
 
 - API key/secret: `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`, the same pair in `selfhost/.env`
-  (elevenlabs-server), `selfhost/.env.voice` (tests) and the worker's `agent-el.env`.
+  (elevenlabs-server, also read by the tests) and the worker's `agent-el.env`.
 - Worker URL (same host): `ws://127.0.0.1:7880`. From prep-ml: `ws://192.168.2.56:7880`. No client URL.
 - Health: `GET http://192.168.2.56:7880/` -> `OK`.
 - Token: a standard LiveKit JWT (`livekit-api` `AccessToken(...).with_grants(VideoGrants(room_join=True, room=...))`).
@@ -81,11 +77,11 @@ as `happy-voice-el`; elevenlabs-server dispatches it by that name (`ELEVENLABS_A
 ## STT: Nemotron streaming (`http://127.0.0.1:8090`)
 
 No LiveKit plugin speaks to Nemotron directly, so this is a small custom server
-(`selfhost/stt/server.py`). The worker needs a thin `stt.STT` subclass with `streaming=True`
+(`selfhost/mac-voice/stt_server.py`, MLX). The worker needs a thin `stt.STT` subclass with `streaming=True`
 that relays audio frames to the websocket below.
 
 ### `GET /health`
-`200 {"status":"ok","model":"nvidia/nemotron-speech-streaming-en-0.6b","sample_rate":16000,"chunk_ms":160,"att_context_size":[70,1],"device":"cuda","dtype":"bf16"}`; `503 {"status":"loading"}` while the model loads.
+`200 {"status":"ok","model":"nvidia/nemotron-speech-streaming-en-0.6b","chunk_ms":160,"att_context_size":[70,1],"dtype":"fp16",...}`; `503 {"status":"loading"}` while the model loads.
 
 ### `WS /v1/stream?sample_rate=16000[&endpoint_ms=0][&interim_results=true]`
 - **In, binary:** raw PCM16 little-endian, mono, 16 kHz, any frame size (20 ms = 640 bytes is typical). Resample LiveKit's 48 kHz frames before sending (`rtc.AudioResampler`).
@@ -99,7 +95,7 @@ that relays audio frames to the websocket below.
   - `{"type":"final","segment_id":0,"text":"...","audio_ms":4960,"flush_ms":81.4}` after `flush`, after `close`, or after an endpoint.
   - `{"type":"error","message":"..."}`.
 - `endpoint_ms` > 0 turns on a simple server-side endpoint: a `final` is sent after the transcript has not changed for that many ms of audio. Leave it at 0 when the worker has Silero VAD and the turn detector, and use `flush` instead.
-- Output is cased and punctuated. Each socket has its own decoder state; GPU steps from all sockets share one lock, and each step takes about 10-20 ms.
+- Output is cased and punctuated. Each socket has its own decoder state; model steps from all sockets share one lock.
 - Latency setting: `STT_RIGHT_CONTEXT` (0 = 80 ms chunks, 1 = 160 ms [default], 6 = 560 ms, 13 = 1120 ms).
   A 90-clip benchmark (3 voices, 3 SNRs) found 1/6/13 within noise of each other -- WER 5.39 / 5.23 /
   5.10 %, median 0.00 % at all three, and 6 *worse* than 1 at 10 dB -- so 1 takes the ~400 ms that 6
@@ -109,22 +105,17 @@ that relays audio frames to the websocket below.
   many frames have arrived, so 6 adds ~400 ms and 13 ~960 ms before the turn detector even sees
   the transcript.
 
-  Measured here (90 clips, 3 voices, clean/20 dB/10 dB, each streamed in real time through its own
-  STT container): WER mean 5.39% at rc=1, 5.23% at rc=6, 5.10% at rc=13 — median 0.00% at all three,
+  Measured on the former prep-ml GPU server, same model (90 clips, 3 voices, clean/20 dB/10 dB,
+  each streamed in real time): WER mean 5.39% at rc=1, 5.23% at rc=6, 5.10% at rc=13 — median 0.00% at all three,
   and the per-SNR split shows the spread is noise (rc=13 ties rc=1 at 20 dB; rc=6 is worse than rc=1
   at 10 dB). What is left at every setting is acoustic substitution, not truncation: "push it to main"
   → "push it to Maine", "stop for a second" → "stop the second". No first- or last-word loss at any
-  setting, because `_finish()` in `stt/server.py` pads the tail by one full chunk — which is also why
+  setting, because the server pads the tail with silence on a final — which is also why
   NeMo issue #16310 (cache-aware streaming dropping a short final chunk) does not reach us.
 
   So accuracy is not the reason for the default; 6 is set deliberately, and 1 is the setting to go
   back to if the added latency is felt in conversation.
-- Precision: `STT_DTYPE` (`bf16` [default] or `fp32`). bf16 runs the conformer encoder in bfloat16; the
-  mel preprocessor and the RNNT decoder + joint stay in fp32. VRAM per process (nvidia-smi): about
-  1.6 GB in bf16 against 2.8 GB in fp32 (5.1 GB before the model was loaded on the CPU first and the
-  allocator was set to `expandable_segments`), unchanged with two concurrent streams. On 24 Kokoro clips
-  (12 coding sentences, 6 voices, 134 s) bf16 and fp32 give word-for-word identical transcripts
-  (2.2% WER streaming and file) with the same latency.
+- Precision: `STT_DTYPE` (`fp16` [default], `bf16` or `fp32`).
 
 ### `POST /v1/audio/transcriptions` (OpenAI-style)
 multipart `file` (any format libsndfile reads; resampled to 16 kHz), optional `response_format=text`.
@@ -169,9 +160,9 @@ voice-agnostic and costs nothing once that happens.
 ## LLM: vLLM (`LLM_BASE_URL`)
 
 The worker on prep-air uses `LLM_BASE_URL=http://192.168.2.72:8904/v1` (the gateway's LAN
-listener, prep-air's key) and `LLM_MODEL=coder-voice`. On prep-ml, `voice-smoke` and `voice-try`
-read `VOICE_LLM_BASE_URL` / `VOICE_LLM_MODEL` from `.env.voice` (default the loopback gateway,
-`http://127.0.0.1:8903/v1`, model `coder`). The tier notes below were measured on prep-ml.
+listener, prep-air's key) and `LLM_MODEL=coder-voice`. On prep-ml, `voice-status` and `voice-smoke`
+use `VOICE_LLM_BASE_URL` / `VOICE_LLM_MODEL` (`voice.mk`; default the loopback gateway,
+`http://127.0.0.1:8903/v1`, model `coder-voice`). The tier notes below were measured on prep-ml.
 
 OpenAI Chat Completions. The host's coder stack was split into two tiers behind a gateway on
 2026-10-28:
@@ -203,18 +194,13 @@ worker uses 250). Three things follow from pointing at 8903 rather than a tier p
 `The model 'coder' does not exist` and the user reports "STT not working", this is why -- the STT is
 fine and the agent simply has no LLM to answer with.
 
-On prep-ml, `voice-status` and `voice-smoke` read `VOICE_LLM_BASE_URL` / `VOICE_LLM_MODEL` from
-`.env.voice`. `.env.voice`'s plain `LLM_MODEL` / `LLM_SERVED_NAME` belong to the
-opt-in `local-llm` container and the agent ignores them. Always send
-`"chat_template_kwargs":{"enable_thinking":false}`. The notes below describe the optional local
-`voice-llm` (`http://127.0.0.1:8000/v1`); tool calling and thinking work the same way on the coder
-tiers.
+Always send `"chat_template_kwargs":{"enable_thinking":false}`.
 Both Qwen chat templates reject a system message that is not first, so the worker folds later system
 context into user messages.
 
 - Tool calling: `--enable-auto-tool-choice --tool-call-parser qwen3_coder`. Pass `tools` in the standard OpenAI format and get back standard `tool_calls` deltas when streaming.
-- Thinking is **off** by default (`--default-chat-template-kwargs '{"enable_thinking": false}'`, with `--reasoning-parser qwen3`). To turn it on for one request, send `"chat_template_kwargs":{"enable_thinking":true}`; any reasoning is then split out of `content` into the reasoning field (`reasoning_content`/`reasoning`, depending on the vLLM version).
-- Context: 32768 tokens (`LLM_MAX_MODEL_LEN`). Prefix caching is on, so keep the system prompt stable.
+- Thinking: to turn it on for one request, send `"chat_template_kwargs":{"enable_thinking":true}`; any reasoning is then split out of `content` into the reasoning field (`reasoning_content`/`reasoning`, depending on the vLLM version).
+- Prefix caching is on, so keep the system prompt stable.
 - Health: `GET /health`, `GET /v1/models`.
 
 Tool schema used by the smoke test (copy for the agent):
@@ -228,7 +214,7 @@ Tool schema used by the smoke test (copy for the agent):
 ```
 Result: `sendMessageToSession({"sessionId":"sess_42","message":"List the files in the src directory."})`.
 
-## Measured latencies (2026-10-25, the prep-ml services, single request)
+## Measured latencies (2026-10-25, the former prep-ml GPU services, single request)
 
 | Stage | Result |
 |---|---|
@@ -254,16 +240,8 @@ audio 1959 ms over four turns (`coder-dense` the same day: 2083 ms).
 Full conversation through that fake-app e2e (Kokoro speech in, end of user speech -> first agent
 audio, including VAD silence 0.5 s and the turn detector): p50 1.84-2.11 s, max 2.46 s over 3 runs
 on `coder` (tool turns ~1.7-1.9 s because the app's scripted tool replies are spoken without a
-second LLM call). On the old local `voice-llm` it was p50 ~1.4 s with VAD silence 0.35 s.
+second LLM call). On the former local `voice-llm` it was p50 ~1.4 s with VAD silence 0.35 s.
 
 So the expected service time from end of speech to first audio is roughly STT final (~100 ms) +
 LLM time to the first sentence (~150-300 ms) + TTS first byte (~140 ms), plus the turn detector's
-end-of-turn delay. The `make voice-try` page's Chat section measures this end to end in a browser.
-
-## Test page (`make voice-try`)
-
-`selfhost/voice-test/` is an aiohttp server bound to **127.0.0.1:8897 only** (`VOICE_TRY_PORT`; it
-was 8899 until the host's agentgateway took that port). It serves `index.html` and proxies
-`/api/tts/voices`, `/api/tts/speech`, `/api/stt/health`, `/api/stt/stream` (WS) and `/api/llm/chat`
-so a single tunnel is enough: `ssh -L 8897:127.0.0.1:8897 prep@<host>`, then open `http://localhost:8897`
-(localhost counts as a secure context, so the microphone works).
+end-of-turn delay.

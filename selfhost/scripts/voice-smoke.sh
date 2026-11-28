@@ -11,9 +11,15 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="${VOICE_ENV_FILE:-$HERE/.env.voice}"
-[ -f "$ENV_FILE" ] || { echo "missing $ENV_FILE (run: make voice-keys)"; exit 1; }
-set -a; . "$ENV_FILE"; set +a
+# The LiveKit key pair comes from elevenlabs-server's env file; nothing else in it is read.
+# Service URLs come from the environment (voice.mk exports prep-air's defaults).
+ENV_FILE="${VOICE_ENV_FILE:-$HERE/.env}"
+[ -f "$ENV_FILE" ] || { echo "missing $ENV_FILE: need LIVEKIT_API_KEY/LIVEKIT_API_SECRET (elevenlabs-server's selfhost/.env), or set VOICE_ENV_FILE"; exit 1; }
+for k in LIVEKIT_API_KEY LIVEKIT_API_SECRET; do
+  v="$(grep -E "^$k=" "$ENV_FILE" | tail -n 1 | cut -d= -f2- | sed -e 's/^["'\'']//' -e 's/["'\'']$//')"
+  [ -n "$v" ] || { echo "$k is not set in $ENV_FILE"; exit 1; }
+  export "$k=$v"
+done
 
 VENV="${VOICE_SMOKE_VENV:-$HOME/.cache/happy-voice-smoke-venv}"
 if [ ! -x "$VENV/bin/python" ]; then

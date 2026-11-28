@@ -1,8 +1,8 @@
 # mac-voice: local STT and TTS on Apple Silicon
 
-Speech-to-text and text-to-speech services for an M-series Mac. They use the same models and API
-shapes as the selfhost GPU services (`selfhost/stt`, Kokoro-FastAPI), so a client can point at
-either one. MLX does all the work on the Mac. Nothing here runs an LLM.
+Speech-to-text and text-to-speech services for an M-series Mac. The API shapes are the ones in
+`../VOICE_SERVICES.md` (the STT protocol; Kokoro-FastAPI's for TTS). MLX does all the work on the
+Mac. Nothing here runs an LLM.
 
 | Service | Port | Model | Endpoints |
 |---|---|---|---|

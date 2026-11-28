@@ -1,6 +1,6 @@
 """Shared helpers for the voice agent end-to-end tests (e2e_elevenlabs_sdk.py, tts_lead_sweep.py).
 
-A paced microphone track, Kokoro synthesis of test utterances, the .env.voice reader, transcript
+A paced microphone track, Kokoro synthesis of test utterances, the env file reader, transcript
 similarity and a PASS/FAIL tally.
 """
 
@@ -17,7 +17,9 @@ import numpy as np
 from livekit import rtc
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_ENV = HERE.parents[2] / "selfhost" / ".env.voice"
+# elevenlabs-server's env file: the tests take the LiveKit key pair from it (same pair as the worker).
+# Service URLs come from flags or the environment (selfhost/voice.mk exports prep-air's).
+DEFAULT_ENV = HERE.parents[2] / "selfhost" / ".env"
 
 SR_IN = 24000  # Kokoro PCM rate; published as is
 FRAME_MS = 10
@@ -27,6 +29,11 @@ SPEECH_RMS = 400  # int16 RMS above which a received agent frame counts as speec
 
 
 def load_env(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        raise SystemExit(
+            f"missing env file {path}: it must hold LIVEKIT_API_KEY/LIVEKIT_API_SECRET "
+            "(elevenlabs-server's selfhost/.env); pass --env to use another"
+        )
     env: dict[str, str] = {}
     for line in path.read_text().splitlines():
         line = line.strip()
