@@ -233,12 +233,8 @@ public struct ChatSnapshotFacts: Equatable, Sendable {
     /// What the activity bar's panel lists. A finished subagent's last
     /// numbers change nothing here, so they cause no apply.
     public var runningSubagents: [SubagentInfo]
-    /// The chat's one live view: the newest live browser the agent linked
-    /// (`LiveBrowserLink.latest`), in the messages loaded.
-    public var liveBrowser: LiveBrowserLink?
-    /// The newest navigate in the messages loaded (`LiveBrowserNavigate`):
-    /// a new one brings the red line up.
-    public var liveNavigate: LiveBrowserNavigate?
+    public var liveBrowser: LiveBrowserLink? // addons: ChatRows+Addons
+    public var liveNavigate: LiveBrowserNavigate? // addons
 
     public init(_ snapshot: LegacyChatSnapshot) {
         isLoaded = snapshot.isLoaded
@@ -251,39 +247,19 @@ public struct ChatSnapshotFacts: Equatable, Sendable {
         runningSubagents = SubagentInfo.running(snapshot.subagents)
         var pendingQuestion = false
         var stored = Set<String>()
-        var live: LiveBrowserLink?
-        var newestLive = Int64.min
-        var navigate: LiveBrowserNavigate?
-        var newestNavigate = Int64.min
         for message in snapshot.messages {
             switch message {
             case .toolCall(let call):
                 if !pendingQuestion, ChatToolDisplay.isInteractiveQuestion(call.tool.name), call.tool.state == .running {
                     pendingQuestion = true
                 }
-                // The bridge puts a session's live link in every browser tool's result.
-                let at = call.tool.completedAt ?? call.tool.createdAt
-                if at >= newestLive, let link = LiveBrowserLink.latest(inResult: call.tool.result) {
-                    newestLive = at
-                    live = link
-                }
-                if at >= newestNavigate, let found = LiveBrowserNavigate(id: call.tool.callId ?? call.id, tool: call.tool.name, input: call.tool.input, result: call.tool.result) {
-                    newestNavigate = at
-                    navigate = found
-                }
             case .userText(let user):
                 if let localId = user.localId { stored.insert(localId) }
-            case .agentText(let text) where !text.isThinking:
-                if text.createdAt >= newestLive, LiveBrowserLink.mayContainLink(text.text), let link = LiveBrowserLink.latest(in: [text.text]) {
-                    newestLive = text.createdAt
-                    live = link
-                }
             default:
                 break
             }
         }
-        liveBrowser = live
-        liveNavigate = navigate
+        (liveBrowser, liveNavigate) = ChatSnapshotFacts.liveBrowserFacts(in: snapshot.messages) // addons
         hasPendingQuestion = pendingQuestion
         storedLocalIds = stored
     }
