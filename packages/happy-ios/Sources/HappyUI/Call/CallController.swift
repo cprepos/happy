@@ -47,7 +47,7 @@ final class CallController {
     }
 
     /// 20 free minutes in 30 days, or the subscription's 2 hours a month.
-    private let allowance = CallServer.allowance(period: { Offers.shared.month() })
+    private let allowance = CallServer.allowance(period: { Offers.shared.month() }) // addons
     private let offers = Offers.shared
 
     private init() {
@@ -139,7 +139,7 @@ final class CallController {
         connectionID = binding
         let call = CallSession(grants: Self.grants, allowance: allowance, permission: {
             await AVAudioApplication.requestRecordPermission()
-        }, history: history) { grant, request, events in
+        }, history: history, timing: CallServer.timing) { grant, request, events in // addons
             try await ElevenLabsCallConnection.connect(grant: grant, request: request, events: events)
         }
         // Not the person's own end, nor the agent's goodbye: those were heard coming.

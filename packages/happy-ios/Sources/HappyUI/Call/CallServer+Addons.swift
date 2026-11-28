@@ -107,6 +107,32 @@ public enum CallServer {
         return url
     }
 
+    // MARK: No limit on one call's length
+
+    /// Ten years, in seconds: far past any call, so a limit set to it never comes.
+    public static let forever: Double = 10 * 365 * 24 * 3600
+
+    /// The call's cue timing (`CallCues`): with our server (`configuredEndpoints`)
+    /// no call ends by its length or by silence, and the agent is never told it
+    /// will, since our agent has neither ElevenLabs' one-hour
+    /// `max_duration_seconds` nor its silence timeout. A stock build keeps
+    /// upstream's default.
+    public static var timing: CallCues.Timing {
+        timing(server: configuredEndpoints)
+    }
+
+    static func timing(server: Endpoints?) -> CallCues.Timing {
+        var timing = CallCues.Timing()
+        guard server != nil else { return timing }
+        // The silence warning only says the call will end: neither comes.
+        timing.silenceWarning = forever
+        timing.silenceEnd = forever
+        // The one-call limit, its "start a new call" offer before it, and the
+        // drop it would explain (`CallSession.dropped`) all follow `callLimit`.
+        timing.callLimit = forever
+        return timing
+    }
+
     // MARK: The call goes on with the phone locked
 
     /// Whether a live call keeps going when the app leaves the screen

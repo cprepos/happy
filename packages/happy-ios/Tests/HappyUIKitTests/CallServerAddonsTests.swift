@@ -23,6 +23,23 @@ final class CallServerAddonsTests: XCTestCase {
         XCTAssertEqual(endpoints.liveKitURL, "ws://192.168.2.56:7880")
     }
 
+    func testOurServerHasNoCallLengthOrSilenceLimit() throws {
+        let server = try XCTUnwrap(CallServer.endpoints(tokenURL: token, liveKitURL: liveKit))
+        let timing = CallServer.timing(server: server)
+        XCTAssertEqual(timing.callLimit, CallServer.forever)
+        XCTAssertEqual(timing.silenceWarning, CallServer.forever)
+        XCTAssertEqual(timing.silenceEnd, CallServer.forever)
+        // A day of quiet, minute by minute: no warning, no end, no fresh-call offer.
+        var cues = CallCues(timing: timing, since: 0)
+        for minute in 1...(24 * 60) {
+            XCTAssertNil(cues.next(CallCues.Moment(now: Double(minute) * 60)), "minute \(minute)")
+        }
+    }
+
+    func testAStockBuildKeepsUpstreamTiming() {
+        XCTAssertEqual(CallServer.timing(server: nil), CallCues.Timing())
+    }
+
     func testEitherMissingKeepsElevenLabs() {
         XCTAssertNil(CallServer.endpoints(tokenURL: nil, liveKitURL: nil))
         XCTAssertNil(CallServer.endpoints(tokenURL: token, liveKitURL: nil))
