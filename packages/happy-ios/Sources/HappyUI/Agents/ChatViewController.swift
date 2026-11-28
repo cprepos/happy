@@ -25,8 +25,8 @@ import UniformTypeIdentifiers
 final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed {
     typealias Intro = IntroView.Mark
 
-    let session: Session
-    let conversation: Conversation
+    let session: Session // addons: read by +Addons
+    let conversation: Conversation // addons: read by +Addons
     /// A conversation read ahead (`WarmChats`), held while this
     /// screen shows it; nil for new work, which has its own.
     private let warm: (chat: WarmChats.Chat, token: UUID)?
@@ -51,29 +51,23 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     private var prefilled = false
     /// A new task on its way to the screen from this one's compose.
     private var composing = false
-    let previewing: Bool
+    let previewing: Bool // addons: read by +Addons
     private let previewPill = GlassCapsuleView()
     /// The card's ground over the messages above the list, fading out under the capsule.
     private let previewFade = PreviewFadeView()
     private let previewTitle = UILabel()
     private var intro: Intro?
     private let planner: ChatPlanner
-    let media: MediaLoader
-    let pictures: ComposerImagePicker
+    let media: MediaLoader // addons: read by +Addons
+    let pictures: ComposerImagePicker // addons: read by +Addons
     private var acceptingSend = false
 
     /// The transcript, on UltraList: the rows the library keeps near the
     /// screen, each drawn from its plan. A preview reads it too, from the
     /// start of the newest message.
-    let ultra = AgentChatUltraList()
+    let ultra = AgentChatUltraList() // addons: read by +Addons
     private lazy var transcriptHeaderScrim = HeaderScrimView()
     private let introView = IntroView()
-    /// The read failed with nothing to show: the session chat's Retry, in
-    /// the transcript's place.
-    lazy var loadFailure = ChatPlaceholderView()
-    let slowRead = SlowReadWatch()
-    /// Older pages on their way; a pull waits for none.
-    var olderLoads = 0
     /// New work's Task or Bot and name, until its first message shows.
     private let newWorkPanel: NewWorkPanel?
     /// The panel has gone, or is going, for good.
@@ -121,7 +115,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// what rides it follow. None in a preview.
     private(set) var ultraKeyboard: ChatUltraKeyboard?
 
-    var chat = ChatSnapshot()
+    private(set) var chat = ChatSnapshot() // addons: read by +Addons
     /// The tool calls opened from here (`AgentToolViewController`).
     private let toolScreens = NSHashTable<AgentToolViewController>.weakObjects()
     private var following: Task<Void, Never>?
@@ -202,7 +196,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     private let readOnlyNote = UILabel()
     /// Whether the composer shows: nil until the gate is first read.
     private var mayWrite: Bool?
-    var headerState: Strings.HeaderStatus.State = .connecting
+    private(set) var headerState: Strings.HeaderStatus.State = .connecting // addons: read by +Addons
     private var copied: (id: String, until: Task<Void, Never>)?
     /// The newest row is in view: what arrives keeps it there.
     private var followsNewest = true {
@@ -265,7 +259,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             planner = previewing ? ChatPlanner(syntax: session.syntax) : held.chat.planner
         } else {
             warm = nil
-            conversation = Conversation(client: session.client, store: session.store, agentId: agentId, newTask: newTask, startingMode: session.newWorkMode, persistence: session.engine)
+            conversation = Conversation(client: session.client, store: session.store, agentId: agentId, newTask: newTask, startingMode: session.newWorkMode, persistence: session.engine) // addons: the new work's mode as a start, not a pin
             planner = ChatPlanner(syntax: session.syntax)
         }
         tappedAt = previewing ? nil : session.warm.takeTap(agentId)
@@ -316,9 +310,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         ultra.host = self
         ultra.onReachedOldest = { [weak self] in self?.loadOlder() }
         ultra.onRowShown = { [weak self] id in self?.reportFailure(id) }
-        installPullToRefresh()
+        installPullToRefresh() // addons
         view.addSubview(ultra)
-        installLoadFailure()
+        installLoadFailure() // addons
         if !previewing {
             // The header's own edge: the ground at the top, easing out
             // through the bar's foot (`HeaderScrim`).
@@ -401,7 +395,8 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         readTeammates()
         meter.isHidden = true
         view.addSubview(meter)
-        header.onOpen = { [weak self] in self?.headerTapped() }
+        header.onOpen = { [weak self] in self?.openDetail() }
+        refreshOnHeaderTap(header) // addons
 
         keyboardTracker.isHidden = true
         keyboardTracker.isUserInteractionEnabled = false
@@ -469,7 +464,8 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         if let warm {
             // Read ahead: what it has shows on the first frame.
             session.warm.watch(warm.chat, token: warm.token) { [weak self] snapshot in self?.apply(snapshot) }
-            if warm.chat.snapshot.loaded || warm.chat.snapshot.error != nil { apply(warm.chat.snapshot) }
+            if warm.chat.snapshot.loaded { apply(warm.chat.snapshot) }
+            else if warm.chat.snapshot.error != nil { apply(warm.chat.snapshot) } // addons: a failed read shows its Retry
         } else {
             let updates = conversation.updates
             following = Task { [weak self] in
@@ -628,7 +624,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
 
     /// The conversation's detail, over it: its numbers, its family and its
     /// activity, and its rename. New work has none until the daemon made it.
-    func openDetail() {
+    private func openDetail() {
         guard !previewing, !creating, !media.agentId.isEmpty else { return }
         let agentId = media.agentId
         card.blur()
@@ -678,7 +674,13 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0.25
         let curve = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 7
         let local = view.convert(end, from: screen.coordinateSpace)
-        keyboardTop = coveredTop(local)
+        // An undocked keyboard (an iPad's floating or split one) covers
+        // nothing, as the layout guide reads it with
+        // `followsUndockedKeyboard` off.
+        let docked = local.maxY >= view.bounds.maxY - 1
+        let top = !docked || local.minY >= view.bounds.maxY || local.isEmpty ? CGFloat.greatestFiniteMagnitude : local.minY
+        keyboardTop = top
+        keyboardTop = coveredTop(local) // addons
         fingerOnKeyboard = false
         guard duration > 0 else {
             updateBar(animated: false)
@@ -1019,14 +1021,15 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// conversation has it, while history is read or its rows are first
     /// planned. A send into an empty one keeps it up.
     private func showIntro() {
-        introView.isHidden = intro == nil || reading(chat) || failed || (!chat.items.isEmpty && !planShown)
+        introView.isHidden = intro == nil || reading(chat) || (!chat.items.isEmpty && !planShown)
+        if failed { introView.isHidden = true } // addons
     }
 
     /// A task its first message makes, which hasn't been sent yet: it has
     /// no detail to open.
     private var creating = false
     /// The task this conversation's first message makes, when it is one.
-    let newTask: NewTask?
+    let newTask: NewTask? // addons: read by +Addons
     /// Words said into home's microphone for new work, sent as it opens.
     private var saying: String?
     /// The microphone in the composer (`RecordButton`).
@@ -1077,7 +1080,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         updateHeaderStatus()
         if wasSettled != settled(snapshot), let intro { introView.configure(intro, settled: settled(snapshot)) }
         showIntro()
-        updateLoadFailure()
+        updateLoadFailure() // addons
         if !snapshot.items.isEmpty { dismissNewWorkPanel() }
         updateLiveBrowser(snapshot) // addons
         updatePrimary()
@@ -1125,7 +1128,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     }
 
     private func updateChips() {
-        if chipsWait(reading(chat) && picked == nil) { waitForChips { [weak self] in self?.updateChips() }
+        if chipsWait(reading(chat) && picked == nil) { waitForChips { [weak self] in self?.updateChips() } // addons
             card.configuration.model = nil
             card.configuration.effort = nil
         } else {
@@ -1582,7 +1585,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         ) { [card] width in card.height(fitting: width) }
         transcriptHeaderScrim.setLayoutFrame(screen.headerScrim)
         card.setLayoutFrame(screen.card)
-        layoutLoadFailure(screen)
+        layoutLoadFailure(screen) // addons
         if !readOnlyNote.isHidden {
             let inset = screen.card.insetBy(dx: 24, dy: 0)
             let height = readOnlyNote.sizeThatFits(CGSize(width: inset.width, height: .greatestFiniteMagnitude)).height
@@ -2129,14 +2132,10 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         openReference(reference, references: references, rows: sidebarRows, session: session)
     }
 
-    func loadOlder() {
+    func loadOlder() { // addons: called by +Addons
         guard chat.hasMore else { return }
         let conversation = conversation
-        olderLoads += 1
-        Task { [weak self] in
-            await conversation.loadOlder()
-            self?.olderLoads -= 1
-        }
+        countOlderLoad { await conversation.loadOlder() } // addons
     }
 
     /// A link in a row: a Happy link in the app, else the web.
@@ -2299,7 +2298,7 @@ extension ChatViewController: AgentInputCardDelegate {
             keyboardTop: keyboardTop < view.bounds.maxY ? view.convert(CGPoint(x: 0, y: keyboardTop), to: nil).y : nil
         )
         editor.onChange = { [weak self] text in self?.draftEdited(text) }
-        wireSendShortcut(editor)
+        wireSendShortcut(editor) // addons
         editor.onClose = { [weak self] text, selection, focused in
             guard let self else { return }
             self.showingDraft = true
@@ -2355,7 +2354,7 @@ extension ChatViewController: AgentInputCardDelegate {
 
     /// A chip opens its list; with no models yet, they are asked for again.
     func agentInputCard(_ card: AgentInputCardView, didPress chip: AgentInputChip) {
-        guard let menus, !chipsWait(reading(chat) && picked == nil) else { return session.models.load() }
+        guard let menus, !chipsWait(reading(chat) && picked == nil) else { return session.models.load() } // addons
         picker?.close(animated: false)
         let picker = PickerPresenter(list: chip == .effort ? .effort : .model, card: card, menus: menus, usage: session.models.usage) { [weak self] key in
             self?.choose(key)

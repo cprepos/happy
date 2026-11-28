@@ -127,6 +127,37 @@ extension ChatViewController {
         return cover?.top ?? .greatestFiniteMagnitude
     }
 
+    // MARK: State
+
+    private static var agentChatAddonsKey: UInt8 = 0
+
+    /// What our additions keep per screen; an extension can't hold it.
+    var agentChatAddons: AgentChatAddons {
+        if let kept = objc_getAssociatedObject(self, &Self.agentChatAddonsKey) as? AgentChatAddons { return kept }
+        let made = AgentChatAddons()
+        objc_setAssociatedObject(self, &Self.agentChatAddonsKey, made, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return made
+    }
+
+    /// The read failed with nothing to show: the session chat's Retry, in
+    /// the transcript's place.
+    var loadFailure: ChatPlaceholderView { agentChatAddons.loadFailure }
+    var slowRead: SlowReadWatch { agentChatAddons.slowRead }
+
+    // MARK: Older pages
+
+    /// Older pages on their way; a pull waits for none.
+    var olderLoads: Int { agentChatAddons.olderLoads }
+
+    /// An older page read, counted while it is on its way.
+    func countOlderLoad(_ load: @escaping @Sendable () async -> Void) {
+        agentChatAddons.olderLoads += 1
+        Task { [weak self] in
+            await load()
+            self?.agentChatAddons.olderLoads -= 1
+        }
+    }
+
     // MARK: Load failure
 
     func installLoadFailure() {
@@ -199,8 +230,12 @@ extension ChatViewController {
 
     /// The header tapped: while the status says the link is down a tap
     /// refreshes instead of opening the detail.
-    func headerTapped() {
-        if headerState != .online, !previewing { refresh() } else { openDetail() }
+    func refreshOnHeaderTap(_ header: ChatHeaderView) {
+        let open = header.onOpen
+        header.onOpen = { [weak self] in
+            guard let self else { return }
+            if self.headerState != .online, !self.previewing { self.refresh() } else { open?() }
+        }
     }
 }
 
@@ -221,6 +256,14 @@ extension ChatViewController {
     func waitForChips(_ recheck: @escaping @MainActor () -> Void) {
         slowRead.start(recheck)
     }
+}
+
+/// What our additions keep per agent chat screen.
+@MainActor
+final class AgentChatAddons {
+    lazy var loadFailure = ChatPlaceholderView()
+    let slowRead = SlowReadWatch()
+    var olderLoads = 0
 }
 
 /// The read the chips wait on, timed: slow once it has taken longer than a
