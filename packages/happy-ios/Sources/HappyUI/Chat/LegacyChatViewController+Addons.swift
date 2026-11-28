@@ -1,0 +1,169 @@
+#if canImport(UIKit)
+import HappyCore
+import HappyLayout
+import HappyStore
+import UIKit
+
+// Our additions to `LegacyChatViewController`, kept out of the upstream file
+// so upstream merges don't conflict there; the upstream file only calls in,
+// one line per call site marked `// addons`.
+
+/// A Happy CLI chat's live browser: the dock, and what the chat last told
+/// it. An extension can't hold stored properties, so the screen keeps this
+/// one object (`LegacyChatViewController.liveBrowser`).
+@MainActor
+final class LegacyChatLiveBrowser {
+    /// The chat's live browser: its red line standing on the composer's
+    /// card, as on an agent's chat, its player over the dock.
+    let dock: LiveBrowserDock
+    /// The transcript's newest live link.
+    var transcriptLink: LiveBrowserLink?
+    /// The transcript's newest navigate, as given the dock once loaded.
+    var navigate: LiveBrowserNavigate?
+    var navigateLoaded = false
+    /// The paired computers, watched while the chat is shown: a chat routed
+    /// before they were read at launch, or before one was paired, found no
+    /// computer and asked nothing; it routes again when they change.
+    var computersObservation: AccountsObservation?
+
+    init(dock: LiveBrowserDock) {
+        self.dock = dock
+    }
+}
+
+extension LegacyChatViewController: LiveBrowserDockHosting {
+    var liveBrowserDock: LiveBrowserDock? { liveDock }
+}
+
+extension LegacyChatViewController {
+    // MARK: Live browser
+
+    /// Where the screen keeps its `LegacyChatLiveBrowser`.
+    private static var liveBrowserKey: UInt8 = 0
+
+    /// Made on first use, as a lazy property would be: the dock takes the
+    /// chat's id as it is then.
+    var liveBrowser: LegacyChatLiveBrowser {
+        if let kept = objc_getAssociatedObject(self, &Self.liveBrowserKey) as? LegacyChatLiveBrowser { return kept }
+        let dock = LiveBrowserDock(host: self, chatKey: "session.\(chatId)")
+        dock.onLayoutChange = { [weak self] in
+            self?.measureLiveBrowserLine()
+            self?.view.setNeedsLayout()
+        }
+        // A machine whose computer isn't certain: asked as its links ask.
+        dock.askComputer = { [weak self] choices, record, picked in
+            guard let self else { return picked(nil) }
+            self.askLegacyComputer(choices, session: record, machine: nil, settings: self.account.localSettings, picked: picked)
+        }
+        // The full screen's wait bar shows the chat where it is answered.
+        dock.onShowWait = { [weak self] in self?.scrollToNewest() }
+        let made = LegacyChatLiveBrowser(dock: dock)
+        objc_setAssociatedObject(self, &Self.liveBrowserKey, made, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return made
+    }
+
+    var liveDock: LiveBrowserDock { liveBrowser.dock }
+
+    /// The red line's words came, went or changed: measured in the status
+    /// row's style, and the composer keeps room for them.
+    func measureLiveBrowserLine() {
+        guard let session = composer as? SessionComposerView else { return }
+        liveDock.indicator.style = session.statusStyle
+        session.liveBrowserText = liveDock.indicator.textSize
+    }
+
+    /// On screen: the dock follows the chat, and the paired computers are
+    /// watched so the chat routes again when they change.
+    func liveBrowserWillAppear() {
+        liveDock.setOnScreen(true)
+        routeLiveBrowser()
+        if liveBrowser.computersObservation == nil {
+            liveBrowser.computersObservation = context.account.observeAccounts { [weak self] _ in
+                guard let self, self.appeared else { return }
+                self.routeLiveBrowser()
+            }
+        }
+    }
+
+    /// Off screen: the dock stops, and gives control back when closed.
+    func liveBrowserDidDisappear() {
+        liveDock.setOnScreen(false)
+        liveBrowser.computersObservation?.cancel()
+        liveBrowser.computersObservation = nil
+        // Closed, not covered: control taken here goes back.
+        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true { liveDock.hostClosed() }
+    }
+
+    /// What the screen's layout gets of the red line: the composer's card it
+    /// stands on, and its measured text. Only a session composer has one.
+    func liveBrowserCard(_ shown: any ChatComposerView, width: CGFloat) -> CGRect? {
+        (shown as? SessionComposerView)?.cardFrame(fitting: width)
+    }
+
+    func liveBrowserText(_ shown: any ChatComposerView) -> CGSize? {
+        shown is SessionComposerView ? liveDock.indicator.textSize : nil
+    }
+
+    /// The red line where the screen's layout put it, and the player over
+    /// the card of the composer shown.
+    func layoutLiveBrowser(_ line: ChatStatusLineLayout.Row?, composer shown: any ChatComposerView) {
+        liveDock.indicator.place(line)
+        if let session = shown as? SessionComposerView {
+            let anchor = session.liveBrowserAnchor
+            let card = session.convert(anchor.card, to: view)
+            liveDock.layoutPlayer(card: card, anchor: session.convert(CGPoint(x: 0, y: anchor.top), to: view).y)
+        }
+    }
+
+    /// The chat's newest live link in its transcript, read through the
+    /// computer the dock decides for the chat (`route(_:through:)`), and
+    /// its newest navigate once the history has loaded: a navigate in what
+    /// loads as the chat opens is none the dock is told of as new.
+    func updateLiveBrowser(_ facts: ChatSnapshotFacts) {
+        let state = liveBrowser
+        let link = facts.liveBrowser
+        let linkChanged = link != state.transcriptLink
+        let navigateChanged = facts.isLoaded && (!state.navigateLoaded || facts.liveNavigate != state.navigate)
+        guard linkChanged || navigateChanged else { return }
+        state.transcriptLink = link
+        if linkChanged { routeLiveBrowser() }
+        if facts.isLoaded {
+            state.navigateLoaded = true
+            state.navigate = facts.liveNavigate
+            liveDock.update(link: link, navigate: facts.liveNavigate)
+        } else {
+            liveDock.update(link: link)
+        }
+    }
+
+    /// Names the chat to its live browser once its record is read: a bot's
+    /// mirror goes by its bot's workspace, a CLI session by its folder's,
+    /// both through the paired computer its machine is. Also called when a
+    /// record is read after the screen appeared, or one now names another
+    /// machine: the live browser is routed then, not left waiting for the
+    /// transcript's next link.
+    func routeLiveBrowser() {
+        guard !isComposing, let record = session.record else { return }
+        liveDock.route(.session(record), through: .machine(account, context: context))
+    }
+
+    // MARK: Links
+
+    /// A link in the transcript, through the paired computer this session's
+    /// machine is, by name or by the person's pick (`LegacyLinkRoute`). The
+    /// machine is read off the main thread; one the store doesn't have
+    /// leaves the session's own recorded host to name it.
+    func openChatLink(_ url: URL) {
+        let record = session.record
+        let machineId = record.flatMap(LegacyBrowserRoute.machineId)
+        let store = account.store
+        Task { @MainActor [weak self] in
+            let (machine, machines) = await Task.detached(priority: .userInitiated) {
+                (machineId.flatMap { try? store.machine(id: $0) }, (try? store.machines()) ?? [])
+            }.value
+            guard let self else { return }
+            openLegacyLink(url, session: record, machine: machine, machines: machines, settings: account.localSettings, context: context)
+        }
+    }
+}
+#endif

@@ -30,10 +30,9 @@ import UltraView
 /// `ApplyPipeline`). The main thread hands over what it decides (the width,
 /// what the reader opened) and applies only what changed. While a pass
 /// runs, newer snapshots merge into the next one.
-final class LegacyChatViewController: UIViewController, ChatListViewDelegate, ChatComposerDelegate, ComposeHosting, KeyboardPushed, LiveBrowserDockHosting {
-    var liveBrowserDock: LiveBrowserDock? { liveDock }
-    private let context: AppContext
-    private let account: AccountSession
+final class LegacyChatViewController: UIViewController, ChatListViewDelegate, ChatComposerDelegate, ComposeHosting, KeyboardPushed {
+    let context: AppContext // addons: read by +Addons
+    let account: AccountSession // addons: read by +Addons
     /// Read by `AppCoordinator` to skip reopening the chat a tapped
     /// notification names when it is already on top. The tab on screen: a
     /// tab switch shows another in place (`switchChat`).
@@ -66,33 +65,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
     private let gitTask = TaskHolder()
     private var gitStatus: GitStatus?
     private lazy var dock = ChatDockView()
-    private lazy var composer: any ChatComposerView = makeComposer()
-    /// The chat's live browser: its red line standing on the composer's
-    /// card, as on an agent's chat, its player over the dock.
-    private lazy var liveDock: LiveBrowserDock = {
-        let dock = LiveBrowserDock(host: self, chatKey: "session.\(chatId)")
-        dock.onLayoutChange = { [weak self] in
-            self?.measureLiveBrowserLine()
-            self?.view.setNeedsLayout()
-        }
-        // A machine whose computer isn't certain: asked as its links ask.
-        dock.askComputer = { [weak self] choices, record, picked in
-            guard let self else { return picked(nil) }
-            self.askLegacyComputer(choices, session: record, machine: nil, settings: self.account.localSettings, picked: picked)
-        }
-        // The full screen's wait bar shows the chat where it is answered.
-        dock.onShowWait = { [weak self] in self?.scrollToNewest() }
-        return dock
-    }()
-    /// The transcript's newest live link.
-    private var liveTranscriptLink: LiveBrowserLink?
-    /// The transcript's newest navigate, as given the dock once loaded.
-    private var liveNavigate: LiveBrowserNavigate?
-    private var liveNavigateLoaded = false
-    /// The paired computers, watched while the chat is shown: a chat routed
-    /// before they were read at launch, or before one was paired, found no
-    /// computer and asked nothing; it routes again when they change.
-    private var liveComputersObservation: AccountsObservation?
+    private(set) lazy var composer: any ChatComposerView = makeComposer() // addons: read by +Addons
     /// The composer stays hidden until its draft is restored, its taps
     /// caught meanwhile (`ChatComposerReveal`).
     private lazy var composerReveal = ChatComposerReveal(composer: composer)
@@ -124,7 +97,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
     private(set) var ultraKeyboard: ChatUltraKeyboard?
     /// Between appearing and having gone: only then does UltraList's
     /// keyboard work.
-    private var appeared = false
+    private(set) var appeared = false // addons: read by +Addons
     /// Measures each row once per input and width, for the pipeline.
     private let planner = RowPlanner<ChatRowInput, ChatRowPlan> { ChatRowRenderer.plan($0, width: $1) }
     private var rows: ApplyPipeline<ChatRowsInput, ChatRowsApplied, ChatRowsUpdate>?
@@ -208,7 +181,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
 
     /// What the screen reads from the latest snapshot besides its rows.
     private var facts: ChatSnapshotFacts?
-    private var session = ChatSessionState(record: nil, settings: AccountSettings())
+    private(set) var session = ChatSessionState(record: nil, settings: AccountSettings()) // addons: read by +Addons
     /// Pages of history, work groups opened or closed, trips to the
     /// background: carried out by the rows' derivation.
     private var windowRequests = ChatWindowRequests()
@@ -468,19 +441,9 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
     private func installComposer() {
         composer.composerDelegate = self
         dock.addSubview(composer)
-        // In the dock, so it rides the keyboard with the card it stands on.
-        dock.addSubview(liveDock.indicator)
+        dock.addSubview(liveDock.indicator) // addons
         dock.addSubview(composerReveal.catcher)
     }
-
-    /// The red line's words came, went or changed: measured in the status
-    /// row's style, and the composer keeps room for them.
-    private func measureLiveBrowserLine() {
-        guard let session = composer as? SessionComposerView else { return }
-        liveDock.indicator.style = session.statusStyle
-        session.liveBrowserText = liveDock.indicator.textSize
-    }
-
     private func connectContent() {
         contentInstalled = true
         floatingDockChanged()
@@ -542,14 +505,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         appeared = true
-        liveDock.setOnScreen(true)
-        routeLiveBrowser()
-        if liveComputersObservation == nil {
-            liveComputersObservation = context.account.observeAccounts { [weak self] _ in
-                guard let self, self.appeared else { return }
-                self.routeLiveBrowser()
-            }
-        }
+        liveBrowserWillAppear() // addons
         startConstruction()
         // An empty compose has no transcript to stage: built now, its
         // composer can take the keyboard while the push still runs.
@@ -609,11 +565,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         historyPager?.isActive = false
         appeared = false
         account.chatDisappeared(chatId)
-        liveDock.setOnScreen(false)
-        liveComputersObservation?.cancel()
-        liveComputersObservation = nil
-        // Closed, not covered: control taken here goes back.
-        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true { liveDock.hostClosed() }
+        liveBrowserDidDisappear() // addons
         if let keyboard = ultraKeyboard, keyboard.isActive {
             keyboard.deactivate()
             landDockRiders(on: keyboard.list)
@@ -962,7 +914,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         let safeArea = LayoutInsets(view.safeAreaInsets)
         // What reads keeps inside the safe area's sides (`LegacyChatScreenLayout`).
         let band = safeArea.sides(of: size)
-        measureLiveBrowserLine()
+        measureLiveBrowserLine() // addons
         let composerHeight = composer.composerHeight(fitting: band.width)
         // Restored while answering: it shows in this frame, in the place
         // of the tab left's.
@@ -970,7 +922,6 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         composerReveal.heightRead()
         // Until then the tab left's keeps the dock as it was.
         let shownComposer = retiringComposer ?? composer
-        let session = shownComposer as? SessionComposerView
         let screen = LegacyChatScreenLayout(.init(
             size: size,
             safeArea: safeArea,
@@ -980,8 +931,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
             accessories: dockBars.map { $0.inset ? .inset($0.measurable) : .fullWidth($0.measurable) },
             composerHeight: retiringComposer?.composerHeight(fitting: band.width) ?? composerHeight,
             composerCardOffset: shownComposer.cardOffset,
-            composerCard: session?.cardFrame(fitting: band.width),
-            browser: session == nil ? nil : liveDock.indicator.textSize,
+            composerCard: liveBrowserCard(shownComposer, width: band.width), browser: liveBrowserText(shownComposer), // addons
             maxContentWidth: maxContentWidth,
             // TabletBranches: chatFloatingDock and chatInputPaddingH.
             docked: docksList,
@@ -991,9 +941,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
             keyboardMovesInset: ultraKeyboard != nil
         ))
         list.setLayoutFrame(screen.list)
-        // A phone's big live-browser player docks under the bar: the
-        // oldest end clears it too.
-        list.setEdgeInsets(newest: screen.newestEdgeInset, oldest: screen.oldestEdgeInset + liveDock.topInset(in: view), keyboard: keyboard)
+        list.setEdgeInsets(newest: screen.newestEdgeInset, oldest: screen.oldestEdgeInset + liveDock.topInset(in: view), keyboard: keyboard) // addons: clears the phone's docked player
         headerScrim.setLayoutFrame(screen.headerScrim)
         if let frame = screen.headerAccessory, !tabStrip.isHidden {
             tabStrip.maxWidth = ContentWidth.headerMaxWidth
@@ -1027,12 +975,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
             composer.setLayoutFrame(CGRect(origin: screen.composer.origin, size: CGSize(width: screen.composer.width, height: composerHeight)))
         }
         composerReveal.layout(composerFrame: screen.composer)
-        liveDock.indicator.place(screen.browser)
-        if let session {
-            let anchor = session.liveBrowserAnchor
-            let card = session.convert(anchor.card, to: view)
-            liveDock.layoutPlayer(card: card, anchor: session.convert(CGPoint(x: 0, y: anchor.top), to: view).y)
-        }
+        layoutLiveBrowser(screen.browser, composer: shownComposer) // addons
         scrollButton.setLayoutFrame(screen.scrollButton)
         scrim.setLayoutFrame(screen.scrim)
         if let back = screen.backButton { landscapeBack.setLayoutFrame(back) }
@@ -1072,7 +1015,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
     }
 
     /// What rides the dock: placed by the keyboard, so carried with it.
-    private var dockRiders: [UIView] { [dock, scrollButton, scrim, placeholder] + liveDock.riders }
+    private var dockRiders: [UIView] { [dock, scrollButton, scrim, placeholder] + liveDock.riders } // addons
 
     /// UltraList's keyboard moved: the screen takes its new layout at once,
     /// and what rides the dock is carried there from where it is drawn now,
@@ -1165,10 +1108,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
             awaitingRecordTask.task?.cancel()
         }
         sessionApplied = true
-        // A record read after the screen appeared, or one now naming
-        // another machine: the live browser is routed now, not left
-        // waiting for the transcript's next link.
-        routeLiveBrowser()
+        routeLiveBrowser() // addons
         rows?.update { $0.session = state }
         updateHeader()
         updateCliWarning()
@@ -1440,7 +1380,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         awaitingRecord = false
         awaitingRecordTask.task?.cancel()
         resumeWait?.cancel(); resumeProgress = ResumeProgress()
-        liveDock.chatWait = nil
+        liveDock.chatWait = nil // addons
         goalInFlight = nil
         questionSheet?.dismiss(animated: false)
         sessionId = id
@@ -2028,7 +1968,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         }
         goalBar.isHidden = goal == nil
         updateQuestionBanner()
-        liveDock.chatWait = ChatWait.legacy(session.agentState)
+        liveDock.chatWait = ChatWait.legacy(session.agentState) // addons
         rigActivity.show(RigActivityIndicator.indicators(session.metadata), running: facts?.runningSubagents ?? [])
         rigActivity.isHidden = rigActivity.content.isEmpty
 
@@ -2195,7 +2135,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
                 dismissAnsweredQuestions(facts)
                 updatePlaceholder()
                 updateComposer()
-                updateLiveBrowser(facts)
+                updateLiveBrowser(facts) // addons
                 if rigActivity.show(RigActivityIndicator.indicators(session.metadata), running: facts.runningSubagents) { updateDockBars() }
             }
             if let forms = update.questionForms { questionForms = forms }
@@ -2449,50 +2389,9 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         push(.textSelection(text: text), context: context)
     }
 
-    /// The chat's newest live link in its transcript, read through the
-    /// computer the dock decides for the chat (`route(_:through:)`), and
-    /// its newest navigate once the history has loaded: a navigate in what
-    /// loads as the chat opens is none the dock is told of as new.
-    private func updateLiveBrowser(_ facts: ChatSnapshotFacts) {
-        let link = facts.liveBrowser
-        let linkChanged = link != liveTranscriptLink
-        let navigateChanged = facts.isLoaded && (!liveNavigateLoaded || facts.liveNavigate != liveNavigate)
-        guard linkChanged || navigateChanged else { return }
-        liveTranscriptLink = link
-        if linkChanged { routeLiveBrowser() }
-        if facts.isLoaded {
-            liveNavigateLoaded = true
-            liveNavigate = facts.liveNavigate
-            liveDock.update(link: link, navigate: facts.liveNavigate)
-        } else {
-            liveDock.update(link: link)
-        }
-    }
-
-    /// Names the chat to its live browser once its record is read: a bot's
-    /// mirror goes by its bot's workspace, a CLI session by its folder's,
-    /// both through the paired computer its machine is.
-    private func routeLiveBrowser() {
-        guard !isComposing, let record = session.record else { return }
-        liveDock.route(.session(record), through: .machine(account, context: context))
-    }
-
     func chatList(_ list: ChatListView, openLink url: String) {
         guard let url = URL(string: url) else { return }
-        // Through the paired computer this session's machine is, by name or
-        // by the person's pick (`LegacyLinkRoute`). The machine is read off
-        // the main thread; one the store doesn't have leaves the session's
-        // own recorded host to name it.
-        let record = session.record
-        let machineId = record.flatMap(LegacyBrowserRoute.machineId)
-        let store = account.store
-        Task { @MainActor [weak self] in
-            let (machine, machines) = await Task.detached(priority: .userInitiated) {
-                (machineId.flatMap { try? store.machine(id: $0) }, (try? store.machines()) ?? [])
-            }.value
-            guard let self else { return }
-            openLegacyLink(url, session: record, machine: machine, machines: machines, settings: account.localSettings, context: context)
-        }
+        openChatLink(url) // addons
     }
 
     /// Sends a permission answer; the button pulses until it has gone.
@@ -2712,7 +2611,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
 
     // MARK: Actions
 
-    @objc private func scrollToNewest() {
+    @objc func scrollToNewest() { // addons: called by +Addons
         list.scrollToNewest(animated: true)
     }
 
