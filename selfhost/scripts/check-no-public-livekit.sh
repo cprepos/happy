@@ -53,7 +53,7 @@ if ss -H -ltn 2>/dev/null | awk '{print $4}' | grep -qE ':7881$'; then fail "a h
 else pass "no host tcp 7881 listener"; fi
 
 echo "== internal paths (must reach prep-air's LiveKit, $MAC_IP)"
-# LiveKit runs natively on prep-air (selfhost/mac-voice/livekit.yaml, launchd com.openclaw.livekit).
+# LiveKit runs natively on prep-air (selfhost/mac-voice/livekit.yaml, launchd com.happy.livekit).
 out=$(curl -fsS -m 3 "http://$MAC_IP:7880/" 2>&1); [ "$out" = OK ] && pass "prep-ml -> $MAC_IP:7880 OK" || fail "prep-ml -> $MAC_IP:7880: $out"
 # The Rust server image has no curl; bash's /dev/tcp is enough for a GET.
 out=$(docker exec "$SERVER_CTR" bash -c "exec 3<>/dev/tcp/$MAC_IP/7880; printf 'GET / HTTP/1.0\\r\\n\\r\\n' >&3; tail -n1 <&3" 2>&1)
@@ -61,7 +61,7 @@ out=$(docker exec "$SERVER_CTR" bash -c "exec 3<>/dev/tcp/$MAC_IP/7880; printf '
 timeout 3 bash -c "</dev/tcp/$MAC_IP/7881" 2>/dev/null && pass "prep-ml -> $MAC_IP:7881 (ICE/TCP) reachable" || fail "prep-ml -> $MAC_IP:7881 unreachable"
 if [ -n "$MAC_SSH" ]; then
     # operator check over ssh: the live log names the advertised node IP
-    ssh -o BatchMode=yes -o ConnectTimeout=5 "$MAC_SSH" "grep 'starting LiveKit server' /tmp/openclaw-livekit.err | tail -n1" 2>/dev/null \
+    ssh -o BatchMode=yes -o ConnectTimeout=5 "$MAC_SSH" "grep 'starting LiveKit server' ~/happy/selfhost/mac-voice/logs/livekit.log | tail -n1" 2>/dev/null \
         | grep "\"nodeIP\": \"$MAC_IP\"" >/dev/null && pass "LiveKit nodeIP is $MAC_IP" || fail "LiveKit log does not show nodeIP $MAC_IP"
 fi
 

@@ -11,7 +11,7 @@ cloud dependencies. Everything runs on your LAN.
 | **happy-cli** | Agent daemon (Claude, OpenCode, etc.) | Same Linux box or any machine with Claude Code |
 | **Webapp** | Browser client at your server URL | Served by happy-server from `selfhost/webapp/` when present |
 | **iOS app** | Native iPhone and iPad client (`packages/happy-ios`) | Built on a Mac with Xcode |
-| **Voice pipeline** | STT → LLM → TTS, real-time over WebSocket | GPU Linux box (Docker) or Apple Silicon Mac |
+| **Voice pipeline** | LiveKit + voice agent worker, STT → LLM → TTS | Apple Silicon Mac (launchd); token server in Docker |
 
 The server here is the TypeScript one (`packages/happy-server`), built by
 `selfhost/Dockerfile.server`: it carries the addon voice routes, which the
@@ -22,20 +22,23 @@ or S3; its image includes FFmpeg and Python for media processing.
 ## Architecture
 
 ```
-iPhone / Browser
-      │ wss
+iPhone / Browser ──wss──► happy-server ◄─── happy-cli (agent sessions)
+
+iPhone (ElevenLabs Swift SDK)
+      │ https + wss
       ▼
-  happy-server ◄─── happy-cli (agent sessions)
+  elevenlabs-server (token + LiveKit proxy, packages/elevenlabs-server)
       │
       ▼
-  LiveKit room
+  LiveKit room (Mac, launchd com.happy.livekit)
       │
       ▼
-  voice-agent ──► STT (Nemotron) ──► LLM (vLLM / any OpenAI-compat) ──► TTS (Kokoro)
+  voice agent (Mac, launchd com.happy.voice-agent-el)
+      ──► STT (Nemotron) ──► LLM (any OpenAI-compat) ──► TTS (Kokoro)
 ```
 
-Apps never connect to LiveKit directly. They stream audio to happy-server
-(`/v1/voice/stream`), which joins the LiveKit room on their behalf.
+Apps never connect to LiveKit directly. They connect through elevenlabs-server,
+which mints the token, dispatches the voice agent and proxies the LiveKit socket.
 
 ## Quick start
 
@@ -73,70 +76,40 @@ exists. The Expo web build that used to fill that directory (`make webapp`) went
 with upstream's removal of `packages/happy-app`; a build already in
 `selfhost/webapp/` keeps being served, and nothing in this repo replaces it yet.
 
-### 4. Voice (choose one path)
+### 4. Voice
 
-#### Option A: GPU Linux box (recommended for low latency)
-
-Requires an NVIDIA GPU with ≥8 GB VRAM for STT + TTS (a single 3090 works).
-An LLM needs its own GPU(s) or you can point at any OpenAI-compatible endpoint.
-
-```sh
-cd selfhost
-cp .env.voice.example .env.voice   # edit GPU indices, HF cache dir, LLM endpoint
-make voice-keys                     # generates LiveKit API key pair
-# Copy the key pair into both .env and .env.voice (LIVEKIT_API_KEY / LIVEKIT_API_SECRET)
-make voice-up                       # starts LiveKit, STT, TTS, and the voice agent
-make voice-status                   # verify all services
-make voice-smoke                    # end-to-end latency test
-```
-
-Services:
-- **STT**: Nemotron 0.6B streaming (CUDA), port 8090
-- **TTS**: Kokoro-82M via Kokoro-FastAPI (CUDA), port 8880
-- **LiveKit**: room server, port 7880
-- **Voice agent**: LiveKit Agents worker, port 8791
-
-See `VOICE_SERVICES.md` for the full contract (endpoints, protocols, latency numbers).
-
-#### Option B: Apple Silicon Mac (no GPU box needed)
-
-Runs STT and TTS on the Mac's GPU via MLX. Good enough for a single user —
-latency is ~2-3x higher than CUDA but still real-time. You still need an LLM
-somewhere (a cloud API, or a local model on another machine).
+LiveKit, the voice agent worker, STT and TTS run on an Apple Silicon Mac under
+launchd; STT and TTS use the Mac's GPU via MLX. You still need an LLM somewhere
+(a local model on another machine, or any OpenAI-compatible endpoint).
 
 ```sh
 # On the Mac:
 cd selfhost/mac-voice   # runs in place; .venv, logs and bench output are gitignored
 ./run.sh setup      # installs uv, Python 3.12, .venv, dependencies
-./run.sh start      # starts STT (port 8090) and TTS (port 8880)
-./run.sh status     # verify health + memory
+./install-service.sh                 # STT (8090) and TTS (8880) as launchd agents, pf-limited to ALLOW_FROM
+./livekit/install-livekit.sh         # LiveKit (7880) as com.happy.livekit
+./agent/install-agent-el.sh          # the voice agent as com.happy.voice-agent-el (needs agent-el.env)
 ```
 
 Models download on first start: Nemotron 0.6B (2.5 GB) + Kokoro-82M (0.34 GB).
 Idle memory: ~2.3 GB. Requires macOS 14+ and an M1 or later.
 
-By default services bind to 127.0.0.1. To expose on the LAN:
+On the server, `make elevenlabs-server` (`elevenlabs.mk`) starts the token server.
+It signs LiveKit tokens with `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` from `.env`;
+the same pair goes in the Mac's `~/.config/livekit/keys.yaml` and the worker's
+`agent-el.env`, and in `.env.voice` for the tests. Then:
 
 ```sh
-# Option 1: SSH tunnel from your server
-ssh -N -L 8090:127.0.0.1:8090 -L 8880:127.0.0.1:8880 your-mac
-
-# Option 2: launchd services with firewall (recommended for always-on)
-./install-service.sh   # installs launchd agents, binds 0.0.0.0, adds pf rules
+make voice-status         # LiveKit, STT, TTS, the worker job and the LLM
+make voice-smoke          # end-to-end latency test
+make elevenlabs-server-e2e
 ```
 
-The `install-service.sh` script creates launchd user agents with `KeepAlive` and
-a pf firewall rule that only allows connections from a specific IP (`ALLOW_FROM`).
-Edit the script to set your server's IP before running.
+See `mac-voice/README.md` for setup, benchmarks and tuning, and `VOICE_SERVICES.md`
+for the full contract (endpoints, protocols, latency numbers).
 
-Then point your voice agent at the Mac's IP:
-```env
-# In selfhost/.env.voice
-STT_HOST=192.168.x.x   # your Mac's LAN IP
-TTS_HOST=192.168.x.x
-```
-
-See `mac-voice/README.md` for benchmarks, tuning, and troubleshooting.
+`compose.voice.yml` (`make voice-up`) still holds CUDA copies of STT and TTS for a
+GPU Linux box; they are not on the call path.
 
 #### Kokoro TTS details
 
@@ -178,8 +151,8 @@ air, is described in `.agents/skills/happy-ios-ota/SKILL.md`.
 
 | File | Purpose | Template |
 |---|---|---|
-| `selfhost/.env` | Server secrets, Postgres, public URL, LiveKit keys | `.env.example` |
-| `selfhost/.env.voice` | Voice pipeline config: GPU indices, models, LLM endpoint | `.env.voice.example` |
+| `selfhost/.env` | Server secrets, Postgres, public URL, LiveKit keys (elevenlabs-server) | `.env.example` |
+| `selfhost/.env.voice` | Voice test and smoke config: LiveKit keys, STT/TTS/LLM URLs; GPU compose settings | `.env.voice.example` |
 
 ## Directory structure
 
@@ -187,18 +160,22 @@ air, is described in `.agents/skills/happy-ios-ota/SKILL.md`.
 selfhost/
 ├── README.md              ← you are here
 ├── docker-compose.yml     ← happy-server + Postgres
-├── compose.voice.yml      ← voice pipeline (LiveKit, STT, TTS, agent)
+├── compose.voice.yml      ← CUDA STT/TTS (optional, not on the call path)
+├── compose.elevenlabs.yml ← elevenlabs-server (voice token server)
 ├── Makefile               ← make up/down/status/logs + includes below
-├── voice.mk               ← make voice-up/voice-status/voice-smoke/...
+├── voice.mk               ← make voice-status/voice-smoke/voice-agent-e2e-el/...
+├── elevenlabs.mk          ← make elevenlabs-server/elevenlabs-server-e2e/...
 ├── cli.mk                 ← make cli-install/cli-status/...
 ├── VOICE_SERVICES.md      ← full voice contract (endpoints, protocols, latencies)
-├── livekit.yaml            ← LiveKit server config
 ├── .env.example
 ├── .env.voice.example
-├── scripts/               ← voice-smoke.sh, voice-stream-e2e.mjs
+├── scripts/               ← voice-smoke.sh, check-no-public-livekit.sh
 ├── stt/                   ← Nemotron STT Docker build context
-├── mac-voice/             ← Kokoro TTS + Nemotron STT for Apple Silicon
+├── mac-voice/             ← Kokoro TTS + Nemotron STT, LiveKit and the voice agent on Apple Silicon
 │   ├── README.md          ← setup, benchmarks, tuning
+│   ├── livekit.yaml       ← LiveKit server config
+│   ├── livekit/           ← com.happy.livekit installer
+│   ├── agent/             ← com.happy.voice-agent-el installer and wrapper
 │   ├── run.sh             ← setup/start/stop/status
 │   ├── install-service.sh ← launchd + pf firewall
 │   ├── tts_server.py
@@ -220,5 +197,5 @@ use. To add a machine:
 
 `cli-service/install-service.sh` keeps the daemon running across reboots: a launchd agent on macOS, a systemd user service on Linux.
 
-For voice services on a separate Mac, see Option B above — the Mac runs STT/TTS
-and the voice agent on your main server connects to it over the LAN.
+Voice runs on a separate Mac (section 4): the Mac runs LiveKit, the voice agent
+and STT/TTS, and elevenlabs-server on the main server reaches it over the LAN.

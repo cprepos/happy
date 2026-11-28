@@ -1,6 +1,6 @@
-# Shared LiveKit for Happy voice and OpenClaw on prep-air (LAN only).
+# LiveKit for the voice agent on prep-air (LAN only).
 # Keys live outside git in ~/.config/livekit/keys.yaml (chmod 600).
-# launchd label: com.openclaw.livekit (kept for continuity).
+# launchd label: com.happy.livekit (livekit/install-livekit.sh).
 port: 7880
 bind_addresses:
   - ""
