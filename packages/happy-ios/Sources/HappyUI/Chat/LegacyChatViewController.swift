@@ -41,7 +41,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
     /// screen the session it became once the machine answered. The route
     /// keeps the stand-in's id for as long as its tab is shown.
     private(set) var chatId: String
-    private lazy var services = Self.services(account: account, context: context, sessionId: sessionId)
+    private(set) lazy var services = Self.services(account: account, context: context, sessionId: sessionId) // addons: read by +Addons
 
     private lazy var list = ChatListView()
     private lazy var scrim = ChatScrimView()
@@ -192,9 +192,6 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
     /// The chat's history paging (`ChatHistoryPager`): a real chat's, not
     /// a stand-in's or a fixture's.
     private var historyPager: ChatHistoryPager?
-    /// A Claude Desktop chat's own `desktop-load-history` call
-    /// (`DesktopHistoryButtonState`): one at a time.
-    private var desktopHistoryLoad: DesktopHistoryButtonState.Load = .idle
     /// How far the oldest rendered row is past the visible area, and what
     /// it is (`ChatOlderPaging.boundary`).
     private var oldestDistance: CGFloat = .greatestFiniteMagnitude
@@ -322,7 +319,6 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         seedTask = Task.detached(priority: .userInitiated) { seed() }
         list.delegate = self
         list.olderEnd.onAction = { [weak self] in self?.historyPager?.olderAction() }
-        list.olderEnd.onHistoryAction = { [weak self] in self?.loadDesktopHistory() }
         let pull = PullToRefresh(list: list.ultra.list) { [weak self] in
             await self?.refreshChat() ?? .offline
         }
@@ -341,7 +337,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         placeholder.traitOverrides.followsTextSize = true
         placeholder.isHidden = true
         placeholder.onAction = { [weak self] in self?.placeholderAction() }
-        placeholder.onHistoryAction = { [weak self] in self?.loadDesktopHistory() }
+        installDesktopHistory(list.olderEnd, placeholder) { [weak self] in self?.updateOlderEnd(); self?.updatePlaceholder() } // addons
         view.addSubview(placeholder)
         if let compose = composing {
             composeTarget.machine.menu = compose.machineMenu()
@@ -747,33 +743,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
 
     private func updateOlderEnd() {
         list.olderEnd.status = historyPager?.olderStatus(windowReachesOldest: reachesOldest) ?? .idle
-        list.olderEnd.history = DesktopHistoryButtonState.resolve(
-            metadata: session.metadata,
-            reachedOldest: historyPager?.reachedOldest(windowReachesOldest: reachesOldest) ?? false,
-            load: desktopHistoryLoad
-        )
-    }
-
-    /// Load previous history: `desktop-load-history` with no params. A
-    /// spinner while it runs and Retry if it fails; on success the messages
-    /// and the lower `before` arrive by sync, so nothing else is done. The
-    /// same call from the older end and from the empty chat's placeholder.
-    private func loadDesktopHistory() {
-        guard desktopHistoryLoad != .running else { return }
-        let generation = chatGeneration
-        let sessionId = chatId
-        let load = services.loadDesktopHistory
-        desktopHistoryLoad = .running
-        updateOlderEnd()
-        updatePlaceholder()
-        Task { [weak self] in
-            let failed: Bool
-            do { try await load(sessionId); failed = false } catch { failed = true }
-            guard let self, self.chatGeneration == generation else { return }
-            self.desktopHistoryLoad = failed ? .failed : .idle
-            self.updateOlderEnd()
-            self.updatePlaceholder()
-        }
+        list.olderEnd.history = desktopHistory(reachedOldest: historyPager?.reachedOldest(windowReachesOldest: reachesOldest) ?? false) // addons
     }
 
     /// A pull may arm only at the true top: no older page on its way and
@@ -832,8 +802,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         oldestDistance = .greatestFiniteMagnitude
         oldestBoundary = nil
         list.olderEnd.status = .idle
-        desktopHistoryLoad = .idle
-        list.olderEnd.history = .hidden
+        resetDesktopHistory(list.olderEnd) // addons
         observation?.cancel()
         observation = nil
         rowsObservation?.cancel()
@@ -1115,8 +1084,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
         updatePlaceholder()
         updateDockBars()
         updateComposer()
-        // metadata.desktopHistory.before falls as history arrives.
-        updateOlderEnd()
+        updateOlderEnd() // addons: metadata.desktopHistory.before falls as history arrives
         scheduleMeasure()
         opening?.check()
     }
@@ -1908,10 +1876,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
             } else if facts?.isLoaded == true {
                 content = .empty(
                     ChatEmptyState(metadata: record.metadata, createdAt: record.createdAt, now: Int64(Date().timeIntervalSince1970 * 1000)),
-                    historyPager?.emptyStatus ?? .noMessages,
-                    // Nothing in the store: the oldest page is reached once
-                    // the server has nothing either (`ChatEmptyContent`).
-                    history: DesktopHistoryButtonState.resolve(metadata: record.metadata, reachedOldest: true, load: desktopHistoryLoad)
+                    historyPager?.emptyStatus ?? .noMessages
                 )
             } else {
                 content = historyPager?.firstLoadFailed == true ? .loadFailed : .loading
@@ -1930,7 +1895,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
             content = session.dataReady ? .deleted : .loading
             fullScreen = true
         }
-        if let content { placeholder.show(content) }
+        if let content { placeholder.show(withDesktopHistory(content)) } // addons
         placeholder.isHidden = content == nil
         list.isHidden = fullScreen
         if dock.isHidden != fullScreen {
