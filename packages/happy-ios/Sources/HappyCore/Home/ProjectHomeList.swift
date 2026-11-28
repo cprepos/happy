@@ -174,7 +174,8 @@ public struct ProjectHomeData: Equatable, Sendable {
         func section(_ machineId: String?) -> MachineSection {
             if let existing = byMachine[machineId] { return existing }
             let machine = machineId.flatMap { machines[$0] }
-            let name = MachineName.named(machine, among: Array(machines.values)) // addons: MachineName
+            let name = nonEmpty(machine?.metadata?["displayName"]?.stringValue)
+                ?? nonEmpty(machine?.metadata?["host"]?.stringValue)
                 ?? machineId
                 ?? "<\(unknownMachine)>"
             order.append(machineId)

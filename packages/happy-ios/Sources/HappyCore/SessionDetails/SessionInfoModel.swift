@@ -258,10 +258,10 @@ public struct MachineDetailsModel: Equatable, Sendable {
         let metadata = machine.metadata
         let string = { (key: String) in SessionDetails.truthy(metadata?[key]) }
         machineId = machine.id
-        name = MachineName.named(metadata) ?? "unknown machine" // addons
+        name = string("displayName") ?? string("host") ?? "unknown machine"
         online = machine.active
         displayName = string("displayName") ?? ""
-        hostPlaceholder = MachineName.unnamed(metadata) // addons
+        hostPlaceholder = string("host")
 
         if let state = machine.daemonState, state != .null {
             func positive(_ key: String) -> Double? {

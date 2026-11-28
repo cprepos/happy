@@ -62,15 +62,17 @@ public struct MachineChoice: Equatable, Sendable {
 
     /// `displayName || host || 'Unknown machine'`; empty strings fall through.
     public static func machineName(_ machine: MachineRecord) -> String {
-        MachineName.named(machine.metadata) ?? "Unknown machine" // addons: node name before host
+        nonEmpty(machine.metadata?["displayName"]?.stringValue)
+            ?? nonEmpty(machine.metadata?["host"]?.stringValue)
+            ?? "Unknown machine"
     }
 
     /// Happy Agent's display name carries a suffix that only tells it apart
     /// from its sibling, so a computer with only Happy Agent goes by host.
     static func computerName(happy: MachineRecord?, rig: MachineRecord?) -> String {
         guard let named = happy ?? rig else { return "Unknown machine" }
-        if happy == nil, let unnamed = MachineName.unnamed(named.metadata) { // addons: node name, else host
-            return unnamed // addons
+        if happy == nil, let host = nonEmpty(named.metadata?["host"]?.stringValue) {
+            return host
         }
         return machineName(named)
     }
