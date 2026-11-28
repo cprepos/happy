@@ -1,4 +1,5 @@
 import Foundation
+import HappyStore
 import HappyWire
 
 /// Our addons' harnesses in the user-message meta, kept out of
