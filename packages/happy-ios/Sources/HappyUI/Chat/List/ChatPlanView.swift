@@ -75,6 +75,7 @@ final class ChatPlanView: UIView {
     private var deliveries: [ChatDeliveryView] = []
     private var toolLines: [ChatToolLineView] = []
     private let questionFieldPool = QuestionFieldPool() // addons
+    private let agentRequestPool = AgentRequestButtonPool() // addons
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -182,6 +183,7 @@ final class ChatPlanView: UIView {
         var deliveryIndex = 0
         var toolLineIndex = 0
         questionFieldPool.begin() // addons
+        agentRequestPool.begin() // addons
         var order: [UIView] = []
         for item in items {
             switch item {
@@ -338,6 +340,8 @@ final class ChatPlanView: UIView {
                 order.append(view)
             case .embed(.questionField(let field), let frame): // addons
                 order.append(questionFieldPool.place(field, frame: frame, in: self, onAction: questionFieldAction)) // addons
+            case .embed(.agentRequest(let button), let frame): // addons
+                order.append(agentRequestPool.place(button, frame: frame, in: self)) // addons
             }
         }
         for view in boxes[boxIndex...] { view.isHidden = true }
@@ -408,6 +412,7 @@ final class ChatPlanView: UIView {
             view.isHidden = true
         }
         questionFieldPool.hideRest() // addons
+        agentRequestPool.hideRest() // addons
         for view in order {
             view.isHidden = false
             bringSubviewToFront(view)

@@ -18,7 +18,9 @@ enum LiveBrowserViewerSetting {
 /// The native viewer of a held live browser: its VNC socket, through the
 /// workspace proxy, drawn by `LiveBrowserVNCView`, with a bar for the
 /// keyboard, paste and copy, the trackpad and a right click; More
-/// fits the zoomed page back to the screen.
+/// fits the zoomed page back to the screen. Any `VNCViewerTarget` opens in
+/// it: a machine's desktop (`DesktopViewerController`) too, which sets the
+/// hooks below; left alone they keep the browser's behaviour.
 ///
 /// Typing needs no Keyboard button: it is the first responder while it
 /// shows, so a hardware keyboard's keys always reach the browser, and the
@@ -33,12 +35,46 @@ final class LiveBrowserVNCController: UIViewController {
 
     static let attempts = 5
 
-    let target: LiveBrowserVNCTarget
-    private let connect: Connect
+    /// What the status box says; the browser's unless a viewer sets its own.
+    struct Texts {
+        var connecting: String
+        var reconnecting: String
+        var failed: String
+        var wrongPassword: String
+
+        static var browser: Texts {
+            typealias S = Strings.LiveBrowser.Viewer
+            return Texts(connecting: S.connecting, reconnecting: S.reconnecting, failed: S.failed, wrongPassword: S.wrongPassword)
+        }
+    }
+
+    private(set) var target: any VNCViewerTarget
+    private var connect: Connect
     /// The connection is gone for good: the dock drops the control page.
     var onGiveUp: (() -> Void)?
-    /// The bar's More menu: switch to the web viewer.
-    var onUseWebViewer: (() -> Void)?
+    /// The bar's More menu: switch to the web viewer. Nil, it isn't offered.
+    var onUseWebViewer: (() -> Void)? { didSet { if isViewLoaded, (oldValue == nil) != (onUseWebViewer == nil) { configureBar() } } }
+    /// The server refused the password. Set, it is called instead of
+    /// `onGiveUp` (the status says so), so the viewer can ask again and
+    /// `switchTarget` with the new one.
+    var onAuthenticationFailed: (() -> Void)?
+    /// The server's greeting: the framebuffer's size and the desktop's name.
+    var onConnected: ((_ width: Int, _ height: Int, _ name: String) -> Void)?
+    /// A failure no retry will mend, with what the status says; nil retries.
+    var finalFailure: ((any Error) -> String?)?
+    var texts = Texts.browser
+    /// More buttons for the bar, before More (the device secret key).
+    var extraToolbarItems: [UIBarButtonItem] = [] { didSet { if isViewLoaded { configureBar() } } }
+    /// More actions at the top of the More menu.
+    var extraMoreActions: [UIMenuElement] = [] { didSet { if isViewLoaded { configureBar() } } }
+    /// Whether taps, keys and pastes reach the remote screen. Off, the view
+    /// still zooms and pans, and nothing is sent (view only).
+    var inputEnabled = true { didSet { if inputEnabled != oldValue { applyInput() } } }
+    /// The key Paste holds with V, and the key row's ⌘: Ctrl for the
+    /// browser (Linux), Super for a Mac's desktop, whose server reads it as ⌘.
+    var commandKeysym: UInt32 = VNCKeys.control
+    /// The remote framebuffer's size, once connected.
+    private(set) var desktopSize: CGSize?
     /// Reads the state now: whether the page's focus is in a field, nil
     /// when the bridge doesn't say (one before `editable_focused`).
     var readFocus: (@MainActor () async -> Bool?)?
@@ -52,11 +88,13 @@ final class LiveBrowserVNCController: UIViewController {
     private let statusBox = UIView()
     private let toast = UILabel()
     private var toastClear: Task<Void, Never>?
-    private lazy var keyRow = LiveBrowserVNCKeyRow(screen: screen)
+    private lazy var keyRow = LiveBrowserVNCKeyRow(screen: screen, command: commandKeysym)
     private var placedControlsTop: CGFloat?
 
     private var client: VNCClient?
     private var session: Task<Void, Never>?
+    /// Bumped with each target or restart: events from an older client are dropped.
+    private var generation = 0
     private(set) var connected = false
     private(set) var stopped = false
     /// What the browser last put on its clipboard; copied to this device's
@@ -79,10 +117,15 @@ final class LiveBrowserVNCController: UIViewController {
     /// The reads after a tap.
     private var focusCheck: Task<Void, Never>?
 
-    init(target: LiveBrowserVNCTarget, connect: @escaping Connect) {
+    init(target: any VNCViewerTarget, connect: @escaping Connect) {
         self.target = target
         self.connect = connect
         super.init(nibName: nil, bundle: nil)
+    }
+
+    /// The target opened as it opens itself, in `workspaceID` on `client`.
+    convenience init(target: any VNCViewerTarget, client: AgentClient, workspaceID: String) {
+        self.init(target: target) { try await target.connect(client, workspaceID: workspaceID) }
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
@@ -148,17 +191,31 @@ final class LiveBrowserVNCController: UIViewController {
         ])
         view.keyboardLayoutGuide.usesBottomSafeArea = true
 
-        screen.send = { [weak self] events in self?.client?.pointer(events) }
-        screen.sendKey = { [weak self] keysym, modifiers in self?.client?.tap(keysym, modifiers: modifiers) }
-        screen.sendText = { [weak self] text in self?.client?.type(text) }
-        screen.onPaste = { [weak self] in self?.paste() }
+        // Everything the screen sends goes through here, so view only is
+        // decided in one place.
+        screen.send = { [weak self] events in
+            guard let self, self.inputEnabled else { return }
+            self.client?.pointer(events)
+        }
+        screen.sendKey = { [weak self] keysym, modifiers in
+            guard let self, self.inputEnabled else { return }
+            self.client?.tap(keysym, modifiers: modifiers)
+        }
+        screen.sendText = { [weak self] text in
+            guard let self, self.inputEnabled else { return }
+            self.client?.type(text)
+        }
+        screen.onPaste = { [weak self] in
+            guard let self, self.inputEnabled else { return }
+            self.paste()
+        }
         screen.onArmedChange = { [weak self] in self?.keyRow.update() }
         screen.onTap = { [weak self] in self?.screenTapped() }
         screen.onRightClickUsed = { [weak self] in self?.showRightClick(armed: false) }
         screen.onResigned = { [weak self] in self?.keyboardWentDown() }
 
         configureBar()
-        show(status: Strings.LiveBrowser.Viewer.connecting, busy: true)
+        show(status: texts.connecting, busy: true)
         start()
     }
 
@@ -200,7 +257,7 @@ final class LiveBrowserVNCController: UIViewController {
         copyItem.accessibilityLabel = S.copy
         copyItem.accessibilityIdentifier = "live-browser-vnc-copy"
         copyItem.primaryAction = UIAction(title: S.copy, image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in self?.copy() }
-        copyItem.isEnabled = false
+        copyItem.isEnabled = serverClipboard != nil
 
         trackpadItem.image = UIImage(systemName: "rectangle.and.hand.point.up.left")
         trackpadItem.accessibilityLabel = S.trackpad
@@ -220,17 +277,41 @@ final class LiveBrowserVNCController: UIViewController {
         moreItem.image = UIImage(systemName: "ellipsis")
         moreItem.accessibilityLabel = S.more
         moreItem.accessibilityIdentifier = "live-browser-vnc-more"
-        moreItem.menu = UIMenu(children: [
-            // Zoomed in, back out to the whole page.
-            UIAction(title: S.fit, subtitle: S.fitDetail, image: UIImage(systemName: "arrow.down.right.and.arrow.up.left")) { [weak self] _ in
-                self?.screen.fit()
-            },
-            UIAction(title: S.webViewer, image: UIImage(systemName: "globe")) { [weak self] _ in self?.onUseWebViewer?() },
-        ])
+        var more: [UIMenuElement] = extraMoreActions
+        // Zoomed in, back out to the whole page.
+        more.append(UIAction(title: S.fit, subtitle: S.fitDetail, image: UIImage(systemName: "arrow.down.right.and.arrow.up.left")) { [weak self] _ in
+            self?.screen.fit()
+        })
+        if onUseWebViewer != nil {
+            more.append(UIAction(title: S.webViewer, image: UIImage(systemName: "globe")) { [weak self] _ in self?.onUseWebViewer?() })
+        }
+        moreItem.menu = UIMenu(children: more)
 
         let space = { UIBarButtonItem(systemItem: .flexibleSpace) }
-        bar.items = [keyboardItem, space(), pasteItem, space(), copyItem, space(), trackpadItem, space(), rightClickItem, space(), moreItem]
+        var items = [keyboardItem, space(), pasteItem, space(), copyItem, space(), trackpadItem, space(), rightClickItem, space()]
+        for item in extraToolbarItems { items += [item, space()] }
+        items.append(moreItem)
+        bar.items = items
         bar.accessibilityIdentifier = "live-browser-vnc-bar"
+        applyInput()
+    }
+
+    /// The input buttons follow `inputEnabled`; off, the keyboard and an
+    /// armed right click go too.
+    private func applyInput() {
+        guard isViewLoaded else { return }
+        for item in [keyboardItem, pasteItem, trackpadItem, rightClickItem] { item.isEnabled = inputEnabled }
+        guard !inputEnabled else { return }
+        keyboardFollowsFocus = false
+        if screen.isFirstResponder { screen.showsKeyboard = false }
+        if screen.rightClickArmed {
+            screen.rightClickArmed = false
+            showRightClick(armed: false)
+        }
+        if screen.trackpad {
+            screen.setTrackpad(false)
+            trackpadItem.isSelected = false
+        }
     }
 
     /// Right click arms the next tap: it right-clicks where it lands (as
@@ -340,7 +421,7 @@ final class LiveBrowserVNCController: UIViewController {
     /// The keyboard up for a field, down once the focus has left the field
     /// it came up for. Not with a hardware keyboard: it types already.
     private func follow(_ editable: Bool) {
-        guard connected, !stopped else { return }
+        guard connected, !stopped, inputEnabled else { return }
         if editable {
             guard !screen.isFirstResponder, GCKeyboard.coalesced == nil else { return }
             showKeyboard()
@@ -359,27 +440,60 @@ final class LiveBrowserVNCController: UIViewController {
     /// This device's clipboard as the browser's, then Ctrl+V: a paste. Text
     /// the protocol can't carry (beyond Latin-1) is typed instead.
     func paste() {
+        if onBeforePaste?(false) == true { return } // addons: device secret taint and remote clipboard blanking
         guard let text = UIPasteboard.general.string, !text.isEmpty else { return say(Strings.LiveBrowser.Viewer.clipboardEmpty) }
+        sendRemoteClipboard(text)
+    }
+
+    /// The bar's Paste, for a caller (the device secret flow): this
+    /// device's clipboard pasted on the remote screen.
+    func pasteFromPhone() { paste() }
+
+    /// This device's clipboard typed key by key.
+    func typeClipboard() {
+        if onBeforePaste?(true) == true { return } // addons: device secret taint
+        guard let text = UIPasteboard.general.string, !text.isEmpty else { return say(Strings.LiveBrowser.Viewer.clipboardEmpty) }
+        typeText(text)
+    }
+
+    // MARK: Text from the app (RemoteTextTarget)
+
+    // These are the app's own, sent whether or not input is on: a person
+    // asked for each (Paste, the key button). The text is never kept or
+    // logged; it goes only into the RFB stream.
+
+    /// `text` typed as key events: it never sits on the remote clipboard.
+    func typeText(_ text: String) {
+        client?.type(text)
+    }
+
+    /// `text` as the remote clipboard (ClientCutText), then pasted there
+    /// (`commandKeysym` + V). Text the protocol can't carry (beyond
+    /// Latin-1) is typed instead.
+    func sendRemoteClipboard(_ text: String) {
         guard let client else { return }
+        secretsWillSendClipboard(text) // addons: its echo is never taken as the browser's clipboard
         guard RFBMessage.latin1(text) != nil else { return client.type(text) }
         client.clipboard(text)
         // The server sets its selection as the cut text arrives; the paste
         // follows a moment later so it pastes what was just sent.
+        let modifier = commandKeysym
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
-            self?.client?.tap(VNCKeys.keysym(for: "v"), modifiers: [VNCKeys.control])
+            self?.client?.tap(VNCKeys.keysym(for: "v"), modifiers: [modifier])
         }
     }
 
-    /// This device's clipboard typed key by key.
-    func typeClipboard() {
-        guard let text = UIPasteboard.general.string, !text.isEmpty else { return say(Strings.LiveBrowser.Viewer.clipboardEmpty) }
-        client?.type(text)
+    /// Blanks the remote clipboard (an empty ClientCutText).
+    func clearRemoteClipboard() {
+        secretsWillSendClipboard("") // addons: the blanking's echo is dropped too
+        client?.clipboard("")
     }
 
     /// The browser's clipboard to this device's, only when asked.
     func copy() {
         guard let serverClipboard else { return }
+        guard secretsAllowsCopy(serverClipboard) else { return } // addons: never copies text this app just sent
         UIPasteboard.general.string = serverClipboard
         say(Strings.LiveBrowser.Viewer.copied)
     }
@@ -405,11 +519,39 @@ final class LiveBrowserVNCController: UIViewController {
 
     func start() {
         guard session == nil, !stopped else { return }
-        session = Task { [weak self] in await self?.runConnection() }
+        let generation = self.generation
+        session = Task { [weak self] in await self?.runConnection(generation) }
+    }
+
+    /// Opens `target` instead, over `connect` (another display, or the same
+    /// one with a new password): the connection now goes, the screen stays.
+    func switchTarget(_ target: any VNCViewerTarget, connect: @escaping Connect) {
+        guard !stopped else { return }
+        self.target = target
+        self.connect = connect
+        restart()
+    }
+
+    /// The same target again, from nothing (after giving up).
+    func restart() {
+        guard !stopped else { return }
+        generation += 1
+        session?.cancel()
+        session = nil
+        connected = false
+        desktopSize = nil
+        if let client {
+            self.client = nil
+            Task { await client.close() }
+        }
+        guard isViewLoaded else { return }
+        show(status: texts.connecting, busy: true)
+        start()
     }
 
     /// The connection goes, for good: released, or the page left.
     func stop() {
+        secretsViewerStopped() // addons: device secret clipboard hygiene
         stopped = true
         focusCheck?.cancel()
         focusCheck = nil
@@ -423,55 +565,74 @@ final class LiveBrowserVNCController: UIViewController {
         }
     }
 
-    private func runConnection() async {
+    private func runConnection(_ generation: Int) async {
         var failures = 0
-        while !Task.isCancelled, !stopped {
+        while !Task.isCancelled, !stopped, generation == self.generation {
             var reached = false
             do {
                 let stream = try await connect()
-                guard !Task.isCancelled, !stopped else { await stream.close(); return }
-                let client = VNCClient(stream: stream)
+                guard !Task.isCancelled, !stopped, generation == self.generation else { await stream.close(); return }
+                let client = VNCClient(stream: stream, encodings: target.encodingProfile) // addons
                 self.client = client
+                let password = target.password
                 try await withTaskCancellationHandler {
-                    try await client.run(password: target.password) { [weak self] event in
+                    try await client.run(password: password) { [weak self] event in
                         if case .frame(let frame) = event {
                             // Made here, off the main thread; drawn there.
                             guard let image = VNCImage.make(frame) else { return }
-                            await self?.screen.show(image)
+                            await self?.draw(image, generation)
                             return
                         }
-                        await self?.handle(event)
+                        await self?.handle(event, generation)
                     }
                 } onCancel: {
                     Task { await client.close() }
                 }
             } catch {
-                if Task.isCancelled || stopped { return }
+                if Task.isCancelled || stopped || generation != self.generation { return }
                 reached = connected
                 connected = false
                 client = nil
-                if case RFBError.authenticationFailed = error { return giveUp(Strings.LiveBrowser.Viewer.wrongPassword) }
+                if case RFBError.authenticationFailed = error {
+                    if let onAuthenticationFailed {
+                        session = nil
+                        show(status: texts.wrongPassword, busy: false)
+                        return onAuthenticationFailed()
+                    }
+                    return giveUp(texts.wrongPassword)
+                }
                 // The bridge won't have it: not held, gone, expired.
-                if let refusal = error as? TunnelRefusal, [401, 403, 404, 410].contains(refusal.status) { return giveUp(Strings.LiveBrowser.Viewer.failed) }
+                if let refusal = error as? TunnelRefusal, [401, 403, 404, 410].contains(refusal.status) { return giveUp(texts.failed) }
                 // The workspace's proxy refuses tunnels at all.
-                if case BrowserError.tunnelsBlocked = error { return giveUp(Strings.LiveBrowser.Viewer.failed) }
+                if case BrowserError.tunnelsBlocked = error { return giveUp(texts.failed) }
+                if let message = finalFailure?(error) { return giveUp(message) }
             }
+            guard generation == self.generation else { return }
             failures = reached ? 1 : failures + 1
-            if failures >= Self.attempts { return giveUp(Strings.LiveBrowser.Viewer.failed) }
-            show(status: Strings.LiveBrowser.Viewer.reconnecting, busy: true)
+            if failures >= Self.attempts { return giveUp(texts.failed) }
+            show(status: texts.reconnecting, busy: true)
             // 0.5, 1, 2, 4 seconds: inside the bridge's grace for a held
             // link whose socket closed.
             try? await Task.sleep(for: .milliseconds(500 << max(0, failures - 1)))
         }
     }
 
-    private func handle(_ event: VNCEvent) {
+    private func draw(_ image: VNCImage, _ generation: Int) {
+        guard generation == self.generation else { return }
+        screen.show(image)
+    }
+
+    private func handle(_ event: VNCEvent, _ generation: Int) {
+        guard generation == self.generation else { return }
         switch event {
-        case .connected(let width, let height, _):
+        case .connected(let width, let height, let name):
             connected = true
             show(status: nil, busy: false)
             screen.desktop(width: width, height: height)
+            desktopSize = CGSize(width: width, height: height)
+            onConnected?(width, height, name)
         case .clipboard(let text):
+            if secretsIgnoresServerClipboard(text) { return } // addons: our own cut text echoed back
             serverClipboard = text.isEmpty ? nil : text
             copyItem.isEnabled = serverClipboard != nil
         case .bell:
@@ -495,7 +656,7 @@ final class LiveBrowserVNCKeyRow: UIInputView {
     private weak var screen: LiveBrowserVNCView?
     private var modifierButtons: [(UIButton, UInt32)] = []
 
-    init(screen: LiveBrowserVNCView) {
+    init(screen: LiveBrowserVNCView, command: UInt32 = VNCKeys.control) {
         self.screen = screen
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 44), inputViewStyle: .keyboard)
         allowsSelfSizing = true
@@ -506,8 +667,9 @@ final class LiveBrowserVNCKeyRow: UIInputView {
             key(S.tab, label: S.tab, VNCKeys.tab),
             modifier(S.control, label: S.control, VNCKeys.control),
             modifier(S.alt, label: S.alt, VNCKeys.alt),
-            // ⌘ is Ctrl: the remote browser runs on Linux.
-            modifier(S.command, label: S.command, VNCKeys.control),
+            // ⌘ is Ctrl for the remote browser, which runs on Linux; a
+            // Mac's desktop gets Super, its ⌘.
+            modifier(S.command, label: S.command, command),
             key(symbol: "arrow.left", label: S.left, VNCKeys.left),
             key(symbol: "arrow.up", label: S.up, VNCKeys.up),
             key(symbol: "arrow.down", label: S.down, VNCKeys.down),
@@ -577,7 +739,7 @@ final class LiveBrowserVNCKeyRow: UIInputView {
         return made
     }
 
-    /// The modifiers armed show selected (⌘ and Ctrl together: they're one).
+    /// The modifiers armed show selected (⌘ and Ctrl together when they're one).
     func update() {
         let armed = screen?.armed ?? []
         for (button, keysym) in modifierButtons {
@@ -589,4 +751,6 @@ final class LiveBrowserVNCKeyRow: UIInputView {
         }
     }
 }
+
+extension LiveBrowserVNCController: RemoteTextTarget {}
 #endif

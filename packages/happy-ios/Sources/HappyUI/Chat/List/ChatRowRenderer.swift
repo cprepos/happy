@@ -104,6 +104,7 @@ enum ChatRowRenderer {
                 return userText(user, delivery: input.delivery, status: status, outgoing: input.outgoing, time: input.time, diagrams: diagrams, width: width, style: input.style)
             case .agentText(let agent): return agentText(agent, copied: input.copied, diagrams: diagrams, width: width, style: input.style)
             case .toolCall(let call):
+                if let request = AgentRequest.from(call.tool) { return agentRequestCard(call.id, request, width: width, style: input.style) } // addons
                 let views = ChatToolViews(question: input.question, questionLoading: input.questionLoading, diffExpanded: input.diffExpanded, diagrams: diagrams, delivery: input.delivery, liveBrowser: input.liveBrowser) // addons: questionLoading, liveBrowser
                 return toolCall(call, expanded: input.expanded, busy: input.permissionBusy, views: views, width: width, style: input.style)
             case .agentEvent(let event): return agentEvent(event, width: width, style: input.style)

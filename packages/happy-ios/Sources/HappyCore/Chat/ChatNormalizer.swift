@@ -166,6 +166,7 @@ public enum ChatNormalizer {
         guard role == "agent" else {
             return record
         }
+        if type == "event", let blocks = agentRequestBlocks(data) { record.body = .agent(blocks); return record } // addons
         if type == "event", let event = agentEvent(data) {
             record.body = .event(event)
             return record

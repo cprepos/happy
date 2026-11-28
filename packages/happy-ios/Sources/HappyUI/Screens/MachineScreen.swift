@@ -80,7 +80,7 @@ final class MachineViewController: UIViewController {
         notFound?.frame = view.bounds
     }
 
-    private var machine: MachineRecord? {
+    var machine: MachineRecord? { // addons: read by +Addons
         content?.machine
     }
 

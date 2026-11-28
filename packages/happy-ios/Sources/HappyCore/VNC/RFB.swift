@@ -148,13 +148,84 @@ public enum RFBEncoding {
     public static let raw: Int32 = 0
     public static let copyRect: Int32 = 1
     public static let hextile: Int32 = 5
+    /// Tight: zlib on four streams, fills, palettes, gradients and JPEG
+    /// (`RFBTight.swift`).
+    public static let tight: Int32 = 7
     public static let zrle: Int32 = 16
     /// Pseudo: the desktop changed size.
     public static let desktopSize: Int32 = -223
     /// Pseudo: no more rectangles in this update.
     public static let lastRect: Int32 = -224
+    /// Pseudo: the desktop's size and its screens (monitors) as a layout.
+    public static let extendedDesktopSize: Int32 = -308
 
-    public static let offered: [Int32] = [zrle, hextile, copyRect, raw, desktopSize, lastRect]
+    /// Pseudo: Tight may send JPEG, at quality `level` (0 to 9): -32 to -23.
+    public static func jpegQuality(_ level: Int) -> Int32 { -32 + Int32(max(0, min(9, level))) }
+    /// Pseudo: Tight's zlib level `level` (0 to 9): -256 to -247.
+    public static func compressLevel(_ level: Int) -> Int32 { -256 + Int32(max(0, min(9, level))) }
+
+    /// JPEG quality 6 (-26) keeps text readable at a fraction of the bytes
+    /// off the LAN; zlib level 6 (-250) trades the server's CPU for less.
+    public static let jpegQualityLevel = 6
+    public static let compressLevelValue = 6
+
+    /// The `.remote` profile's list, kept for callers that predate profiles.
+    public static var offered: [Int32] { RFBEncodingProfile.remote.encodings }
+}
+
+/// Which encodings a viewer asks for, per target (`VNCViewerTarget.encodingProfile`).
+public enum RFBEncodingProfile: Equatable, Sendable {
+    /// Never lossy: Tight without the JPEG pseudo-encoding (its zlib, fills,
+    /// palettes and gradients still help), for the live browser on the LAN.
+    case lossless
+    /// Tight with JPEG where it decodes, for a desktop that may be off the LAN.
+    case remote
+
+    /// Tight first, then ZRLE, Hextile, CopyRect, Raw; then the pseudo
+    /// encodings. The JPEG quality one is offered only by `.remote` and only
+    /// where JPEG decodes (`RFBTightJPEG.system`): without it, a server never
+    /// sends JPEG.
+    public var encodings: [Int32] {
+        let jpeg: [Int32] = self == .remote && RFBTightJPEG.system != nil
+            ? [RFBEncoding.jpegQuality(RFBEncoding.jpegQualityLevel)] : []
+        return [RFBEncoding.tight, RFBEncoding.zrle, RFBEncoding.hextile, RFBEncoding.copyRect, RFBEncoding.raw]
+            + jpeg
+            + [RFBEncoding.compressLevel(RFBEncoding.compressLevelValue),
+               RFBEncoding.extendedDesktopSize, RFBEncoding.desktopSize, RFBEncoding.lastRect]
+    }
+}
+
+/// What an ExtendedDesktopSize rectangle says: the desktop's size and the
+/// screens it is made of. The rectangle's x is `reason` (0 the server
+/// changed it, 1 this client asked, 2 another client asked) and its y is
+/// `status` (0 when it went through).
+public struct RFBDesktopLayout: Equatable, Sendable {
+    public var reason: Int
+    public var status: Int
+    public var width: Int
+    public var height: Int
+    public var screens: [VNCScreen]
+
+    public init(reason: Int, status: Int, width: Int, height: Int, screens: [VNCScreen]) {
+        self.reason = reason; self.status = status; self.width = width; self.height = height; self.screens = screens
+    }
+
+    /// Reads the rectangle's body: a screen count, three bytes of padding,
+    /// then per screen its id, x, y, width, height and flags.
+    public static func read(_ rect: VNCRect, from reader: RFBReader) async throws -> RFBDesktopLayout {
+        let count = Int(try await reader.u8())
+        try await reader.skip(3)
+        var screens: [VNCScreen] = []
+        screens.reserveCapacity(count)
+        for _ in 0..<count {
+            let id = try await reader.u32()
+            let x = Int(try await reader.u16()), y = Int(try await reader.u16())
+            let width = Int(try await reader.u16()), height = Int(try await reader.u16())
+            let flags = try await reader.u32()
+            screens.append(VNCScreen(id: id, rect: VNCRect(x: x, y: y, width: width, height: height), flags: flags))
+        }
+        return RFBDesktopLayout(reason: rect.x, status: rect.y, width: rect.width, height: rect.height, screens: screens)
+    }
 }
 
 /// What the server said about itself once the handshake was through.

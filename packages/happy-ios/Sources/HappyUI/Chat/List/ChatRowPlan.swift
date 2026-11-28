@@ -205,6 +205,7 @@ enum ChatEmbed: Equatable, Sendable {
     case genUIMessage(GenUIMessageEmbed)
     case questionField(ChatQuestionField) // addons: ChatQuestionFieldView
     case liveBrowser(LiveBrowserLink) // addons: LiveBrowserChipView, which opens the chat's player
+    case agentRequest(AgentRequestButton) // addons: AgentRequestButtonView, an agent request card's button
 }
 
 /// An artifact's page shown inline in a V2 conversation: the

@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import HappyCore
+import HappyIcons
 import HappyLayout
 import UIKit
 
@@ -14,9 +15,21 @@ extension MachineViewController {
         if let opencode = cli.opencode { rows.append(row(Strings.Harnesses.opencode, opencode)) }
     }
 
-    /// Upstream's hook for our links row. There is none any more: a chat's
-    /// links open through the computer it runs on, never a picked one, so
-    /// there is no pick to show or forget.
-    func linksGroup() -> ItemGroupView? { nil }
+    /// Upstream's hook for our links row: the machine's desktop, when it
+    /// publishes displays (`metadata.screens`). A chat's links have no row:
+    /// they open through the computer they run on, never a picked one.
+    func linksGroup() -> ItemGroupView? {
+        guard let machine else { return nil }
+        let screens = MachineScreens.parse(machine.metadata)
+        guard !screens.isEmpty else { return nil }
+        typealias S = Strings.Desktop
+        let row = ItemRowView(title: S.viewDesktop, subtitle: screens.count > 1 ? S.displays(screens.count) : nil) { [weak self] in
+            guard let self, let machine = self.machine else { return }
+            self.openDesktop(machine: machine, session: self.session, context: self.context)
+        }
+        row.trailingView = DetailTrailingIcon(.ionicons("chevron-forward"), size: 20, tint: SecondaryPalette.chevron)
+        row.accessibilityIdentifier = "machine-view-desktop"
+        return ItemGroupView(title: S.group, rows: [row])
+    }
 }
 #endif

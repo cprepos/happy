@@ -560,6 +560,7 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
                 accountRows(),
             ] + serverRows + groups + [
                 happyCloudRow(),
+                passwordManagerRows(), // addons: SettingsViewController+Addons
                 [Row(Index.privacySettings, action: { [weak self] in self?.open(.privacy) })],
                 aboutRows(),
             ] + removal).filter { !$0.isEmpty }
@@ -583,6 +584,7 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
             ],
             [Row(Index.supportUs, action: { [weak self] in self?.open(.supportUs) })],
             happyCloudRow(),
+            passwordManagerRows(), // addons: SettingsViewController+Addons
             [Row(Index.privacySettings, action: { [weak self] in self?.open(.privacy) })],
             aboutRows(),
             [Row(id: "sign-out", title: Strings.signOut, accessory: .none, destructive: true, action: { [weak self] in self?.remove(id, direct: false) })],

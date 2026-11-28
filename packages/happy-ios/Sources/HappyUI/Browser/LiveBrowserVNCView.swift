@@ -169,6 +169,20 @@ final class LiveBrowserVNCView: UIView, UIGestureRecognizerDelegate {
         place()
     }
 
+    /// Zoomed and panned so `region` (desktop pixels) fills the view: one
+    /// display of several a server shows in one framebuffer (a Mac's).
+    func show(region: CGRect) {
+        viewport.reset()
+        let fit = viewport.fitScale
+        if region.width > 0, region.height > 0, bounds.width > 0, bounds.height > 0 {
+            let factor = min(bounds.width / (region.width * fit), bounds.height / (region.height * fit))
+            viewport.zoom(by: max(1, factor), around: .zero)
+            let centre = viewport.toView(CGPoint(x: region.midX, y: region.midY))
+            viewport.pan(by: CGPoint(x: bounds.width / 2 - centre.x, y: bounds.height / 2 - centre.y))
+        }
+        place()
+    }
+
     // MARK: Pointer
 
     private func emit(_ events: [VNCPointerEvent]) {

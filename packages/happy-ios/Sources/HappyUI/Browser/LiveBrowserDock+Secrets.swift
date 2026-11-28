@@ -1,0 +1,44 @@
+#if canImport(UIKit)
+import HappyCore
+import UIKit
+
+// Ours (addons): the device secret flow in the live browser's native viewer.
+// Kept out of LiveBrowserDock.swift; it calls in twice: as the dock is made
+// (the request router) and as control's native viewer is made.
+//
+// Isolation: nothing here holds a value. Before a device secret goes into
+// the browser (typed, remote paste, or Paste of the phone clipboard), the
+// bridge is told with `POST /live/<id>/taint`, no body, and nothing is sent
+// unless it says the session is tainted: the agent's read-back of the page
+// is then refused.
+
+extension LiveBrowserDock {
+    /// The bar's key button and the Paste guard on control's native viewer.
+    func installSecrets(on viewer: LiveBrowserVNCController) {
+        let taint = secretTaint()
+        viewer.onBeforePaste = DeviceSecretFlow.pasteGuard(for: viewer, taint: taint)
+        viewer.extraToolbarItems += [DeviceSecretFlow.keyButton { [weak viewer] item in
+            guard let viewer else { return }
+            Task { await DeviceSecretFlow.run(hint: DeviceSecretHint(), origin: .user, target: viewer, browserTaint: taint, presenter: viewer, source: item) }
+        }]
+    }
+
+    /// Taints the browser of the feed showing now, through the chat's
+    /// computer; throws when that feed has gone (another link), so a
+    /// secret meant for one browser never goes into the next.
+    func secretTaint() -> DeviceSecretFlow.Taint {
+        let shown = feed
+        return { [weak self, weak shown] in
+            guard let self, let shown, shown === self.feed, let connection = self.connect() else { throw BrowserError.unavailable }
+            let transport = BrowserFetcher(client: connection.client, workspace: connection.workspace)
+            do {
+                try await shown.taint(through: transport)
+            } catch {
+                await transport.stop()
+                throw error
+            }
+            await transport.stop()
+        }
+    }
+}
+#endif

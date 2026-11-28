@@ -5,6 +5,20 @@ import Foundation
 public struct VNCRect: Equatable, Sendable {
     public var x: Int, y: Int, width: Int, height: Int
     public init(x: Int, y: Int, width: Int, height: Int) { self.x = x; self.y = y; self.width = width; self.height = height }
+
+    public var cgRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
+/// One screen (monitor) of the remote desktop, from ExtendedDesktopSize:
+/// where it sits in the one framebuffer every screen shares.
+public struct VNCScreen: Equatable, Sendable {
+    public var id: UInt32
+    public var rect: VNCRect
+    public var flags: UInt32
+
+    public init(id: UInt32, rect: VNCRect, flags: UInt32 = 0) { self.id = id; self.rect = rect; self.flags = flags }
+
+    public var frame: CGRect { rect.cgRect }
 }
 
 /// The remote desktop's pixels, `0xFFRRGGBB` each, rows top down
@@ -13,6 +27,10 @@ public struct VNCFramebuffer: Equatable, Sendable {
     public private(set) var width: Int
     public private(set) var height: Int
     public var pixels: [UInt32]
+    /// The screens the desktop is made of, as the server last laid them
+    /// out (ExtendedDesktopSize); empty when it never said, which is one
+    /// screen the size of the desktop.
+    public var screens: [VNCScreen] = []
 
     public init(width: Int, height: Int, fill: UInt32 = 0xFF00_0000) {
         self.width = width; self.height = height
@@ -52,19 +70,27 @@ public struct VNCFramebuffer: Equatable, Sendable {
         }
     }
 
-    /// A new size, black: what DesktopSize asks for.
+    /// A new size, black: what DesktopSize asks for. The old screen
+    /// layout goes with the old size.
     public mutating func resize(width: Int, height: Int) {
         self.width = width; self.height = height
         pixels = [UInt32](repeating: 0xFF00_0000, count: width * height)
+        screens = []
     }
 }
 
 /// Decodes rectangles into a framebuffer: one per connection, since ZRLE's
-/// zlib stream runs across every rectangle of the connection.
+/// zlib stream (and Tight's four) run across every rectangle of the
+/// connection.
 public final class VNCDecoder {
     private let inflater = RFBInflater()
+    private let tight: RFBTightDecoder
 
-    public init() {}
+    /// `jpeg` decodes Tight's JPEG rectangles: ImageIO on Apple platforms;
+    /// tests pass their own.
+    public init(jpeg: RFBJPEGDecoder? = RFBTightJPEG.system) {
+        tight = RFBTightDecoder(jpeg: jpeg)
+    }
 
     /// Reads one rectangle's data in `encoding` and draws it.
     public func decode(_ encoding: Int32, rect: VNCRect, from reader: RFBReader, into framebuffer: inout VNCFramebuffer) async throws {
@@ -78,6 +104,7 @@ public final class VNCDecoder {
             }
             framebuffer.copy(rect, fromX: fromX, fromY: fromY)
         case RFBEncoding.hextile: try await hextile(rect, reader, &framebuffer)
+        case RFBEncoding.tight: try await tight.decode(rect, from: reader, into: &framebuffer)
         case RFBEncoding.zrle:
             let length = Int(try await reader.u32())
             guard length <= 64 << 20 else { throw RFBError.protocolViolation("ZRLE length") }
@@ -282,6 +309,14 @@ final class RFBInflater {
         stream.deallocate()
     }
 
+    /// Starts the stream over (Tight's reset bits): the next rectangle's
+    /// bytes begin a new zlib stream.
+    func reset() {
+        if ready { inflateEnd(stream) }
+        ready = false
+        stream.pointee = z_stream()
+    }
+
     func decompress(_ input: [UInt8]) throws -> [UInt8] {
         if !ready {
             guard czlib_inflate_init(stream) == Z_OK else { throw RFBError.protocolViolation("zlib init") }
@@ -309,7 +344,7 @@ final class RFBInflater {
                     }
                 }
                 output.append(contentsOf: chunk[0..<produced])
-                guard output.count <= 64 << 20 else { throw RFBError.protocolViolation("ZRLE too large") }
+                guard output.count <= 64 << 20 else { throw RFBError.protocolViolation("zlib output too large") }
                 // Done once the input is used up and the last call had
                 // room to spare; no progress at all is done too.
                 if stream.pointee.avail_in == 0 && produced < chunk.count { break }

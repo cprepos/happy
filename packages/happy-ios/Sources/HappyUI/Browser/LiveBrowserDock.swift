@@ -170,6 +170,7 @@ final class LiveBrowserDock: NSObject {
         big = kept.big
         width = kept.width
         super.init()
+        DeviceSecretFlow.installRouter() // addons: device secret requests
         indicator.isHidden = true
         indicator.addAction(UIAction { [weak self] _ in self?.openPlayer() }, for: .touchUpInside)
         indicator.onDismiss = { [weak self] in self?.dismissWait() }
@@ -1044,6 +1045,7 @@ final class LiveBrowserDock: NSObject {
                 guard let feed = self?.feed, let state = try? await feed.readState() else { return nil }
                 return state.editableFocused
             }
+            installSecrets(on: viewer) // addons: device secret key button, taint and paste guard
             return LiveBrowserFullScreenItems(dock: self, viewer: viewer)
         }
         let url = isPhone ? Self.scaledNoVNC(place.url) : place.url

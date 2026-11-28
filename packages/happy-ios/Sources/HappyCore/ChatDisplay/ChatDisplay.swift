@@ -151,6 +151,7 @@ public enum ChatDisplay {
                 let message = messages[index]
                 if message.isUserText || isInvisible(message) || isUserAttachment(message) { return false }
                 if case .toolCall(let call) = message, ChatToolDisplay.isInteractiveQuestion(call.tool.name) { return false }
+                if isAgentRequest(message) { return false } // addons
                 return true
             }
             guard let finalText = visibleAgent.first(where: { messages[$0].isAgentText }) else { continue }

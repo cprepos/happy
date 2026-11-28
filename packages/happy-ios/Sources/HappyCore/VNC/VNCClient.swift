@@ -8,6 +8,10 @@ public struct VNCFrame: Sendable {
     public let pixels: [UInt32]
     /// What changed since the last frame; the whole desktop for the first.
     public let changed: [VNCRect]
+    /// The desktop's screens (monitors) as the server laid them out, for
+    /// picking one to show; empty when the server never said
+    /// (`VNCFramebuffer.screens`).
+    public let screens: [VNCScreen]
 }
 
 /// What a connection tells its viewer.
@@ -32,9 +36,12 @@ public final class VNCClient: Sendable {
     private let stream: any BrowserStream
     private let messages: AsyncStream<Data>
     private let outbox: AsyncStream<Data>.Continuation
+    /// What SetEncodings asks the server for.
+    private let encodings: RFBEncodingProfile
 
-    public init(stream: any BrowserStream) {
+    public init(stream: any BrowserStream, encodings: RFBEncodingProfile = .lossless) {
         self.stream = stream
+        self.encodings = encodings
         (messages, outbox) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .unbounded)
     }
 
@@ -85,7 +92,7 @@ public final class VNCClient: Sendable {
             let server = try await RFBHandshake.run(reader: reader, write: { try await stream.write($0) }, password: password)
             var framebuffer = VNCFramebuffer(width: server.width, height: server.height)
             try await stream.write(RFBMessage.setPixelFormat(.bgra)
-                + RFBMessage.setEncodings(RFBEncoding.offered)
+                + RFBMessage.setEncodings(encodings.encodings)
                 + RFBMessage.framebufferUpdateRequest(incremental: false, width: server.width, height: server.height))
             await events(.connected(width: server.width, height: server.height, name: server.name))
 
@@ -107,28 +114,44 @@ public final class VNCClient: Sendable {
                     let count = Int(try await reader.u16())
                     var changed: [VNCRect] = []
                     var resized = false
+                    var relaid = false
                     for _ in 0..<count {
                         let rect = VNCRect(x: Int(try await reader.u16()), y: Int(try await reader.u16()),
                                            width: Int(try await reader.u16()), height: Int(try await reader.u16()))
                         let encoding = try await reader.s32()
                         if encoding == RFBEncoding.lastRect { break }
-                        if encoding == RFBEncoding.desktopSize {
-                            guard rect.width > 0, rect.height > 0, rect.width <= 16384, rect.height <= 16384 else {
+                        if encoding == RFBEncoding.desktopSize || encoding == RFBEncoding.extendedDesktopSize {
+                            let layout: RFBDesktopLayout
+                            if encoding == RFBEncoding.extendedDesktopSize {
+                                layout = try await RFBDesktopLayout.read(rect, from: reader)
+                            } else {
+                                layout = RFBDesktopLayout(reason: 0, status: 0, width: rect.width, height: rect.height, screens: [])
+                            }
+                            guard layout.width > 0, layout.height > 0, layout.width <= 16384, layout.height <= 16384 else {
                                 throw RFBError.protocolViolation("desktop size")
                             }
-                            framebuffer.resize(width: rect.width, height: rect.height)
-                            await events(.connected(width: rect.width, height: rect.height, name: server.name))
-                            resized = true
+                            // A display added, removed or changed on the
+                            // server: a new size, black until redrawn.
+                            if layout.width != framebuffer.width || layout.height != framebuffer.height || encoding == RFBEncoding.desktopSize {
+                                framebuffer.resize(width: layout.width, height: layout.height)
+                                await events(.connected(width: layout.width, height: layout.height, name: server.name))
+                                resized = true
+                            }
+                            if framebuffer.screens != layout.screens {
+                                framebuffer.screens = layout.screens
+                                relaid = true
+                            }
                             continue
                         }
                         try await decoder.decode(encoding, rect: rect, from: reader, into: &framebuffer)
                         changed.append(rect)
                     }
-                    if first || resized {
+                    if first || resized || relaid {
                         changed = [VNCRect(x: 0, y: 0, width: framebuffer.width, height: framebuffer.height)]
                     }
                     if !changed.isEmpty {
-                        await events(.frame(VNCFrame(width: framebuffer.width, height: framebuffer.height, pixels: framebuffer.pixels, changed: changed)))
+                        await events(.frame(VNCFrame(width: framebuffer.width, height: framebuffer.height, pixels: framebuffer.pixels, changed: changed,
+                                                         screens: framebuffer.screens)))
                     }
                     // Through the outbox, so it never goes in the middle of
                     // the viewer's own messages.

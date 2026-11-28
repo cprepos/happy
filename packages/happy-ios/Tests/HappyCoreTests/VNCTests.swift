@@ -93,6 +93,9 @@ private func rect(_ x: Int, _ y: Int, _ width: Int, _ height: Int, _ encoding: I
     u16(x) + u16(y) + u16(width) + u16(height) + s32(encoding)
 }
 
+/// A Tight TPIXEL: R, G, B.
+private func tpixel(_ colour: UInt32) -> [UInt8] { [UInt8(colour >> 16 & 0xFF), UInt8(colour >> 8 & 0xFF), UInt8(colour & 0xFF)] }
+
 /// A wire pixel (B, G, R, unused) and a ZRLE CPIXEL (B, G, R).
 private func px(_ colour: UInt32) -> [UInt8] { [UInt8(colour & 0xFF), UInt8(colour >> 8 & 0xFF), UInt8(colour >> 16 & 0xFF), 0] }
 private func cpixel(_ colour: UInt32) -> [UInt8] { Array(px(colour).prefix(3)) }
@@ -247,10 +250,40 @@ final class RFBMessageTests: XCTestCase {
         XCTAssertEqual(RFBPixelFormat.decode(RFBPixelFormat.bgra.encoded), .bgra)
     }
 
-    func testEncodingsAreSignedAndZRLEComesFirst() {
+    func testEncodingsAreSignedAndTightComesFirst() {
         XCTAssertEqual([UInt8](RFBMessage.setEncodings([16, -223])), [2, 0, 0, 2, 0, 0, 0, 16, 0xFF, 0xFF, 0xFF, 0x21])
-        XCTAssertEqual(RFBEncoding.offered.first, RFBEncoding.zrle)
-        XCTAssertTrue(RFBEncoding.offered.contains(RFBEncoding.desktopSize))
+        for profile in [RFBEncodingProfile.lossless, .remote] {
+            let encodings = profile.encodings
+            XCTAssertEqual(Array(encodings.prefix(5)), [7, 16, 5, 1, 0], "Tight, ZRLE, Hextile, CopyRect, Raw (\(profile))")
+            XCTAssertTrue(encodings.contains(RFBEncoding.desktopSize), "DesktopSize (\(profile))")
+            XCTAssertTrue(encodings.contains(-308), "ExtendedDesktopSize (\(profile))")
+            XCTAssertTrue(encodings.contains(-224), "LastRect (\(profile))")
+            XCTAssertTrue(encodings.contains(-250), "zlib level 6 (\(profile))")
+        }
+        XCTAssertEqual(RFBEncoding.jpegQuality(6), -26)
+        XCTAssertEqual(RFBEncoding.jpegQuality(0), -32)
+        XCTAssertEqual(RFBEncoding.jpegQuality(42), -23)
+        XCTAssertEqual(RFBEncoding.compressLevel(0), -256)
+        XCTAssertEqual(RFBEncoding.compressLevel(9), -247)
+        // JPEG is asked for only by a remote target, and only where it decodes.
+        XCTAssertEqual(RFBEncodingProfile.remote.encodings.contains(-26), RFBTightJPEG.system != nil)
+        XCTAssertFalse(RFBEncodingProfile.lossless.encodings.contains { (-32 ... -23).contains($0) }, "never lossy")
+        XCTAssertEqual(RFBEncodingProfile.lossless.encodings,
+                       RFBEncodingProfile.remote.encodings.filter { !(-32 ... -23).contains($0) })
+        XCTAssertEqual(RFBEncoding.offered, RFBEncodingProfile.remote.encodings)
+    }
+
+    func testTheLiveBrowserIsLosslessAndADesktopIsRemote() {
+        struct Browser: VNCViewerTarget {
+            var password: String { "" }
+            var description: String { "Browser" }
+            func connect(_ client: AgentClient, workspaceID: String) async throws -> any BrowserStream {
+                throw VNCViewerTargetError.notImplemented
+            }
+        }
+        XCTAssertEqual(Browser().encodingProfile, .lossless, "the default")
+        let desktop: any VNCViewerTarget = ScreenTarget(machineId: "m", screen: Screen(id: "display-1", name: "Display 1", index: 1, primary: true, host: "127.0.0.1", port: 5900, auth: .vnc), password: "p")
+        XCTAssertEqual(desktop.encodingProfile, .remote)
     }
 
     func testUpdateRequestKeyAndPointer() {
@@ -381,9 +414,185 @@ final class VNCDecoderTests: XCTestCase {
         await XCTAssertThrowsAsync(try await decode([(VNCRect(x: 1, y: 0, width: 2, height: 1), RFBEncoding.raw)], [], into: &framebuffer)) {
             XCTAssertEqual($0 as? RFBError, .protocolViolation("rectangle outside the desktop"))
         }
-        await XCTAssertThrowsAsync(try await decode([(VNCRect(x: 0, y: 0, width: 1, height: 1), 7)], [], into: &framebuffer)) {
-            XCTAssertEqual($0 as? RFBError, .unsupportedEncoding(7))
+        await XCTAssertThrowsAsync(try await decode([(VNCRect(x: 0, y: 0, width: 1, height: 1), 99)], [], into: &framebuffer)) {
+            XCTAssertEqual($0 as? RFBError, .unsupportedEncoding(99))
         }
+    }
+}
+
+// MARK: Tight
+
+final class VNCTightTests: XCTestCase {
+    private func decode(_ rects: [(VNCRect, Int32)], _ bytes: [UInt8], into framebuffer: inout VNCFramebuffer,
+                        jpeg: RFBJPEGDecoder? = nil) async throws {
+        let reader = RFBReader(ended(bytes))
+        let decoder = VNCDecoder(jpeg: jpeg)
+        for (rect, encoding) in rects { try await decoder.decode(encoding, rect: rect, from: reader, into: &framebuffer) }
+        XCTAssertEqual(reader.buffered, 0, "every byte read")
+    }
+
+    private func tight(_ x: Int, _ y: Int, _ width: Int, _ height: Int) -> (VNCRect, Int32) {
+        (VNCRect(x: x, y: y, width: width, height: height), RFBEncoding.tight)
+    }
+
+    func testCompactLengthsTakeOneToThreeBytes() async throws {
+        XCTAssertEqual(RFBTightDecoder.compactLengthBytes(0), [0x00])
+        XCTAssertEqual(RFBTightDecoder.compactLengthBytes(127), [0x7F])
+        XCTAssertEqual(RFBTightDecoder.compactLengthBytes(128), [0x80, 0x01])
+        XCTAssertEqual(RFBTightDecoder.compactLengthBytes(10000), [0x90, 0x4E])
+        XCTAssertEqual(RFBTightDecoder.compactLengthBytes(16384), [0x80, 0x80, 0x01])
+        XCTAssertEqual(RFBTightDecoder.compactLengthBytes(RFBTightDecoder.maximumLength), [0xFF, 0xFF, 0xFF])
+        let reader = RFBReader(ended([0x7F, 0x90, 0x4E, 0x80, 0x80, 0x01, 0xFF, 0xFF, 0xFF]))
+        for length in [127, 10000, 16384, (1 << 22) - 1] {
+            let read = try await RFBTightDecoder.compactLength(reader)
+            XCTAssertEqual(read, length)
+        }
+        XCTAssertEqual(reader.buffered, 0)
+    }
+
+    func testFillIsOneTPixelInRGBOrder() async throws {
+        var framebuffer = VNCFramebuffer(width: 3, height: 2)
+        // 0x80: fill; the TPIXEL is R, G, B, not the wire pixel's B, G, R.
+        try await decode([tight(1, 0, 2, 2)], [0x80, 0xFF, 0x00, 0x00], into: &framebuffer)
+        XCTAssertEqual(framebuffer.pixels, [0xFF00_0000, red, red, 0xFF00_0000, red, red])
+        // Reset bits may come with a fill.
+        try await decode([tight(0, 0, 1, 1)], [0x8F] + tpixel(grey), into: &framebuffer)
+        XCTAssertEqual(framebuffer[0, 0], grey)
+    }
+
+    func testBasicCopyUnderTwelveBytesComesUncompressed() async throws {
+        var framebuffer = VNCFramebuffer(width: 3, height: 1)
+        // 0x00: basic, stream 0, no filter id (copy); 3 × 1 × 3 = 9 bytes, raw.
+        try await decode([tight(0, 0, 3, 1)], [0x00] + tpixel(red) + tpixel(green) + tpixel(blue), into: &framebuffer)
+        XCTAssertEqual(framebuffer.pixels, [red, green, blue])
+        // 0x40 with filter 0 says copy out loud.
+        try await decode([tight(1, 0, 2, 1)], [0x40, 0x00] + tpixel(grey) + tpixel(red), into: &framebuffer)
+        XCTAssertEqual(framebuffer.pixels, [red, grey, red])
+    }
+
+    func testTwoColourPaletteIsABitAPixelRowsPadded() async throws {
+        var framebuffer = VNCFramebuffer(width: 3, height: 2)
+        // 0x40: basic, stream 0, filter id follows; 1: palette; 1: two
+        // colours; then each row in one byte, high bit first.
+        let bytes: [UInt8] = [0x40, 0x01, 0x01] + tpixel(blue) + tpixel(green) + [0b1010_0000, 0b0100_0000]
+        try await decode([tight(0, 0, 3, 2)], bytes, into: &framebuffer)
+        XCTAssertEqual(framebuffer.pixels, [green, blue, green, blue, green, blue])
+
+        // More colours: a byte a pixel; an index past the palette is refused.
+        var three = VNCFramebuffer(width: 3, height: 1)
+        try await decode([tight(0, 0, 3, 1)], [0x40, 0x01, 0x02] + tpixel(red) + tpixel(green) + tpixel(blue) + [2, 0, 1], into: &three)
+        XCTAssertEqual(three.pixels, [blue, red, green])
+        await XCTAssertThrowsAsync(try await decode([tight(0, 0, 3, 1)], [0x40, 0x01, 0x02] + tpixel(red) + tpixel(green) + tpixel(blue) + [3, 0, 1], into: &three)) {
+            XCTAssertEqual($0 as? RFBError, .protocolViolation("Tight palette index"))
+        }
+    }
+
+    func testCompressedDataRunsOnItsStreamUntilReset() async throws {
+        var framebuffer = VNCFramebuffer(width: 2, height: 4)
+        var bytes: [UInt8] = []
+        // 2 × 2 × 3 = 12 bytes: compressed, on stream 1 (0x10).
+        let stream = Deflater()
+        let first = stream.compress([red, green, blue, grey].flatMap(tpixel))
+        bytes += [0x10] + RFBTightDecoder.compactLengthBytes(first.count) + first
+        // The same stream goes on in the next rectangle.
+        let second = stream.compress([grey, blue, green, red].flatMap(tpixel))
+        bytes += [0x10] + RFBTightDecoder.compactLengthBytes(second.count) + second
+        // Reset stream 1 (bit 1) and start a new one on it.
+        let fresh = Deflater().compress([blue, blue, blue, blue].flatMap(tpixel))
+        bytes += [0x12] + RFBTightDecoder.compactLengthBytes(fresh.count) + fresh
+        try await decode([tight(0, 0, 2, 2), tight(0, 2, 2, 2), tight(0, 0, 2, 2)], bytes, into: &framebuffer)
+        XCTAssertEqual(framebuffer.pixels, [blue, blue, blue, blue, grey, blue, green, red])
+    }
+
+    func testGradientPredictsLeftPlusAboveMinusAboveLeftClamped() async throws {
+        var framebuffer = VNCFramebuffer(width: 2, height: 2)
+        // Deltas: the first is its own value; the right of it is predicted
+        // from the left, the one below from above; the last from all three,
+        // clamped (R: 250 + 250 - 10 → 255; B: 0 + 0 - 50 → 0), mod 256.
+        let deltas: [UInt8] = [10, 100, 50, 240, 0, 206, 240, 0, 206, 1, 5, 7]
+        let compressed = Deflater().compress(deltas)
+        try await decode([tight(0, 0, 2, 2)], [0x60, 0x02] + RFBTightDecoder.compactLengthBytes(compressed.count) + compressed, into: &framebuffer)
+        XCTAssertEqual(framebuffer.pixels, [0xFF0A_6432, 0xFFFA_6400, 0xFFFA_6400, 0xFF00_6907])
+    }
+
+    func testJPEGGoesToTheInjectedDecoder() async throws {
+        var framebuffer = VNCFramebuffer(width: 2, height: 1)
+        let jpeg: [UInt8] = [0xFF, 0xD8, 0xFF, 0xD9]
+        let decoder: RFBJPEGDecoder = { data, width, height in
+            data == jpeg && width == 2 && height == 1 ? [green, blue] : nil
+        }
+        try await decode([tight(0, 0, 2, 1)], [0x90] + RFBTightDecoder.compactLengthBytes(jpeg.count) + jpeg, into: &framebuffer, jpeg: decoder)
+        XCTAssertEqual(framebuffer.pixels, [green, blue])
+
+        await XCTAssertThrowsAsync(try await decode([tight(0, 0, 2, 1)], [0x90, 0x01, 0x00], into: &framebuffer)) {
+            XCTAssertEqual($0 as? RFBError, .protocolViolation("Tight JPEG"), "no decoder")
+        }
+        await XCTAssertThrowsAsync(try await decode([tight(0, 0, 2, 1)], [0x90, 0x01, 0x00], into: &framebuffer, jpeg: decoder)) {
+            XCTAssertEqual($0 as? RFBError, .protocolViolation("Tight JPEG data"))
+        }
+        await XCTAssertThrowsAsync(try await decode([tight(0, 0, 1, 1)], [0xA0], into: &framebuffer)) {
+            XCTAssertEqual($0 as? RFBError, .protocolViolation("Tight compression 10"), "TightPNG was never offered")
+        }
+        await XCTAssertThrowsAsync(try await decode([tight(0, 0, 1, 1)], [0x40, 0x03], into: &framebuffer)) {
+            XCTAssertEqual($0 as? RFBError, .protocolViolation("Tight filter"))
+        }
+    }
+}
+
+// MARK: Desktop size and screens
+
+/// An ExtendedDesktopSize screen: id, x, y, width, height, flags.
+private func screen(_ id: Int, _ x: Int, _ y: Int, _ width: Int, _ height: Int) -> [UInt8] {
+    u32(id) + u16(x) + u16(y) + u16(width) + u16(height) + u32(0)
+}
+
+final class VNCDesktopLayoutTests: XCTestCase {
+    func testExtendedDesktopSizeParsesTheScreens() async throws {
+        let body: [UInt8] = [2, 0, 0, 0] + screen(1, 0, 0, 1920, 1080) + screen(7, 1920, 0, 1280, 800)
+        let reader = RFBReader(ended(body))
+        let layout = try await RFBDesktopLayout.read(VNCRect(x: 0, y: 0, width: 3200, height: 1080), from: reader)
+        XCTAssertEqual(reader.buffered, 0)
+        XCTAssertEqual(layout, RFBDesktopLayout(reason: 0, status: 0, width: 3200, height: 1080, screens: [
+            VNCScreen(id: 1, rect: VNCRect(x: 0, y: 0, width: 1920, height: 1080)),
+            VNCScreen(id: 7, rect: VNCRect(x: 1920, y: 0, width: 1280, height: 800)),
+        ]))
+        XCTAssertEqual(layout.screens[1].frame, CGRect(x: 1920, y: 0, width: 1280, height: 800))
+    }
+
+    func testADisplayChangeResizesAndReportsTheScreens() async throws {
+        let wire = Wire()
+        let client = VNCClient(stream: wire)
+        let seen = Events()
+        let run = Task { try await client.run(password: "secret") { seen.add($0) } }
+        wire.feed(Array("RFB 003.008\n".utf8) + [1, 1] + u32(0) + serverInit(2, 1, name: "mac"))
+        try await until("set up") { wire.writes.count >= 4 }
+
+        // A second display: one desktop twice as wide, two screens on it.
+        wire.feed([0, 0] + u16(2) + rect(0, 0, 4, 1, RFBEncoding.extendedDesktopSize) + [2, 0, 0, 0] + screen(1, 0, 0, 2, 1) + screen(2, 2, 0, 2, 1)
+            + rect(2, 0, 2, 1, RFBEncoding.tight) + [0x80] + tpixel(red))
+        try await until("resized") { seen.events.contains { if case .connected(4, 1, "mac") = $0 { true } else { false } } }
+        try await until("a frame") { seen.events.contains { if case .frame = $0 { true } else { false } } }
+        guard case .frame(let frame)? = seen.events.last(where: { if case .frame = $0 { true } else { false } }) else { return XCTFail() }
+        XCTAssertEqual(frame.width, 4)
+        XCTAssertEqual(frame.pixels, [0xFF00_0000, 0xFF00_0000, red, red])
+        XCTAssertEqual(frame.screens.map(\.rect), [VNCRect(x: 0, y: 0, width: 2, height: 1), VNCRect(x: 2, y: 0, width: 2, height: 1)])
+        XCTAssertEqual(frame.changed, [VNCRect(x: 0, y: 0, width: 4, height: 1)])
+        try await until("the whole new desktop asked for") {
+            wire.writes.contains(RFBMessage.framebufferUpdateRequest(incremental: false, width: 4, height: 1))
+        }
+
+        // The same size laid out again (displays rearranged): no resize,
+        // the pixels kept, the new screens in a whole-desktop frame.
+        let frames = seen.events.filter { if case .frame = $0 { true } else { false } }.count
+        wire.feed([0, 0] + u16(1) + rect(0, 0, 4, 1, RFBEncoding.extendedDesktopSize) + [1, 0, 0, 0] + screen(1, 0, 0, 4, 1))
+        try await until("relaid") { seen.events.filter { if case .frame = $0 { true } else { false } }.count > frames }
+        guard case .frame(let relaid)? = seen.events.last(where: { if case .frame = $0 { true } else { false } }) else { return XCTFail() }
+        XCTAssertEqual(relaid.pixels, [0xFF00_0000, 0xFF00_0000, red, red])
+        XCTAssertEqual(relaid.screens, [VNCScreen(id: 1, rect: VNCRect(x: 0, y: 0, width: 4, height: 1))])
+        XCTAssertEqual(seen.events.filter { if case .connected = $0 { true } else { false } }.count, 2, "connected, resized once")
+
+        wire.end()
+        do { try await run.value; XCTFail("ran past the end") } catch { XCTAssertEqual(error as? RFBError, .closed) }
     }
 }
 
@@ -400,7 +609,7 @@ final class VNCClientTests: XCTestCase {
         try await until("connected") { seen.events.contains { if case .connected(2, 1, "desk") = $0 { true } else { false } } }
         // Set up after the handshake: format, encodings, the whole desktop.
         try await until("asked for the desktop") { wire.writes.count >= 4 }
-        XCTAssertEqual(wire.writes[3], RFBMessage.setPixelFormat(.bgra) + RFBMessage.setEncodings(RFBEncoding.offered)
+        XCTAssertEqual(wire.writes[3], RFBMessage.setPixelFormat(.bgra) + RFBMessage.setEncodings(RFBEncodingProfile.lossless.encodings)
             + RFBMessage.framebufferUpdateRequest(incremental: false, width: 2, height: 1))
 
         wire.feed([0, 0] + u16(1) + rect(0, 0, 2, 1, RFBEncoding.raw) + px(red) + px(blue))
