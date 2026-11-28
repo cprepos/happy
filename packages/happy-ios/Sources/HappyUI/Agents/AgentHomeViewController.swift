@@ -366,6 +366,7 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
 
     private func startCall() {
         guard let session = Session.session(for: id, context: context) else { return }
+        guard !VoiceCoordinator.shared.startFromCallButton(account: session.happyAccount?.session, from: self) else { return } // addons: the relay voice
         CallController.shared.start(session: session, from: self)
     }
 

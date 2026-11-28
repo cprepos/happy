@@ -451,6 +451,7 @@ public final class LegacyHomeViewController: UIViewController, ComposeHosting {
     }
 
     private func startCall() {
+        guard !VoiceCoordinator.shared.startFromCallButton(account: session, from: self) else { return } // addons: the relay voice
         CallController.shared.start(account: session, from: self)
     }
 
