@@ -177,21 +177,6 @@ final class ChatQuestionBannerView: UIView {
 
 // MARK: AgentQuestionModal.tsx
 
-/// Why an answer to the agent's question didn't land, in the agent's words
-/// when it gave any; nil when there is nothing more to say than that it failed.
-enum QuestionAnswerFailure {
-    static func reason(_ error: any Error) -> String? {
-        let reason: String?
-        if case SessionActionError.failed(let text) = error {
-            reason = text
-        } else {
-            reason = (error as? LocalizedError)?.errorDescription
-        }
-        guard let text = reason?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-        return text
-    }
-}
-
 /// The full-screen answer sheet: each question's options as checkboxes,
 /// and a field for a written answer where the agent allows one.
 final class AgentQuestionSheetController: UIViewController, UITextViewDelegate {
@@ -202,7 +187,7 @@ final class AgentQuestionSheetController: UIViewController, UITextViewDelegate {
 
     private var drafts: [String: AgentQuestionDraft] = [:]
     private var submitting = false
-    private(set) var errorText: String?
+    private(set) var errorText: String? // addons: read by HostedQuestionRefusalTests
 
     private let header = UIView()
     private let headerDivider = UIView()
@@ -513,33 +498,10 @@ final class AgentQuestionSheetController: UIViewController, UITextViewDelegate {
         update()
     }
 
-    /// A hardware keyboard's Return in a written answer submits, as the
-    /// button does, and its newlines make lines (`SendShortcut`).
-    override var keyCommands: [UIKeyCommand]? {
-        guard focusedInput != nil else { return super.keyCommands }
-        return SendShortcut.commands(send: #selector(sendShortcut(_:)), newline: #selector(newlineShortcut(_:))) + (super.keyCommands ?? [])
-    }
-
-    /// The written answer with the keyboard.
-    private var focusedInput: UITextView? {
-        blocks.lazy.compactMap(\.input).first { $0.isFirstResponder }
-    }
-
-    /// Neither while an input method is composing: Return is its.
-    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(sendShortcut(_:)) || action == #selector(newlineShortcut(_:)) {
-            return SendShortcut.takes(in: focusedInput)
-        }
-        return super.canPerformAction(action, withSender: sender)
-    }
-
-    @objc func newlineShortcut(_ sender: Any?) {
-        SendShortcut.insertNewline(in: focusedInput)
-    }
-
-    @objc func sendShortcut(_ sender: Any?) {
-        SendShortcut.fire(allowed: submitButton.isEnabled) { submitTapped() }
-    }
+    override var keyCommands: [UIKeyCommand]? { sendShortcutCommands(super.keyCommands, focused: Self.focusedAnswer(blocks.map(\.input))) } // addons
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool { sendShortcutAllows(action, focused: Self.focusedAnswer(blocks.map(\.input))) ?? super.canPerformAction(action, withSender: sender) } // addons
+    @objc func newlineShortcut(_ sender: Any?) { SendShortcut.insertNewline(in: Self.focusedAnswer(blocks.map(\.input))) } // addons
+    @objc func sendShortcut(_ sender: Any?) { SendShortcut.fire(allowed: submitButton.isEnabled) { submitTapped() } } // addons
 
     @objc private func submitTapped() {
         guard AgentCommunications.canSubmit(questions, drafts: drafts), !submitting else { return }
@@ -555,7 +517,9 @@ final class AgentQuestionSheetController: UIViewController, UITextViewDelegate {
             } catch {
                 // The form stays open with the answers, so they can retry.
                 guard let self else { return }
-                self.errorText = QuestionAnswerFailure.reason(error) ?? Strings.AgentQuestion.submitFailed
+                let message = (error as? LocalizedError)?.errorDescription
+                self.errorText = message ?? Strings.AgentQuestion.submitFailed
+                self.errorText = QuestionAnswerFailure.reason(error) ?? Strings.AgentQuestion.submitFailed // addons
                 self.submitting = false
                 self.update()
             }

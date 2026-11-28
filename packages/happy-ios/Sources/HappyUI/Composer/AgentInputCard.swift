@@ -935,21 +935,10 @@ public final class AgentInputCardView: UIView {
     private var menuChips: [(AgentInputChip, AgentInputChipConfiguration)] {
         let chips: [(AgentInputChip, AgentInputChipConfiguration)] = [configuration.model.map { (.model, $0) }, configuration.effort.map { (.effort, $0) }].compactMap { $0 }
         guard let settings = configuration.desktop?.settings else { return chips }
-        // One chip per kind, in the settings' order: the gear lists a model
-        // section for each provider, and those are still the one Model chip.
-        var kinds: [AgentInputChip] = []
-        for section in settings.sections where section.chip != .permission && !kinds.contains(section.chip) {
-            kinds.append(section.chip)
-        }
-        return kinds.map { kind in
-            if let existing = chips.first(where: { $0.0 == kind }) { return existing }
-            let sections = settings.sections.filter { $0.chip == kind }
-            let first = sections[0]
-            let menu = AgentInputMenu(
-                sections: sections.map { .init(title: sections.count > 1 ? $0.title : nil, options: $0.options) },
-                selectedKey: first.selectedKey
-            )
-            return (kind, AgentInputChipConfiguration(content: .label(first.title), accessibilityLabel: first.title, menu: menu))
+        if let merged = mergedMenuChips(chips, settings: settings) { return merged } // addons
+        return settings.sections.filter { $0.chip != .permission }.map { section in
+            if let existing = chips.first(where: { $0.0 == section.chip }) { return existing }
+            return (section.chip, AgentInputChipConfiguration(content: .label(section.title), accessibilityLabel: section.title, menu: AgentInputMenu(sections: [.init(options: section.options)], selectedKey: section.selectedKey)))
         }
     }
 
@@ -1670,43 +1659,8 @@ public final class AgentInputCardView: UIView {
         delegate?.agentInputCardDidPressPrimary(self)
     }
 
-    /// A hardware keyboard's Return and its newlines while the text has
-    /// the keyboard (`SendShortcut`).
-    public override var keyCommands: [UIKeyCommand]? {
-        guard textView.isFirstResponder else { return super.keyCommands }
-        return SendShortcut.commands(send: #selector(sendShortcut(_:)), newline: #selector(newlineShortcut(_:))) + (super.keyCommands ?? [])
-    }
-
-    /// Neither while an input method is composing: Return is its.
-    public override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(sendShortcut(_:)) || action == #selector(newlineShortcut(_:)) {
-            return SendShortcut.takes(in: textView)
-        }
-        return super.canPerformAction(action, withSender: sender)
-    }
-
-    /// What the send button does, only when it would send: the flat
-    /// panel's send, or the round button showing send. A plain Return goes
-    /// to the owner first, as a typed one does, so an open suggestion list
-    /// picks with it (`agentInputCardShouldInsertNewline`).
-    @objc func sendShortcut(_ sender: Any?) {
-        if SendShortcut.isPlainReturn(sender), delegate?.agentInputCardShouldInsertNewline(self) == false { return }
-        if let desktop = configuration.desktop {
-            SendShortcut.fire(allowed: SendShortcut.allows(desktop: desktop.send)) {
-                delegate?.agentInputCardDidPressSend(self)
-            }
-        } else {
-            SendShortcut.fire(allowed: SendShortcut.allows(primary: configuration.primaryAction, busy: configuration.isPrimaryBusy)) {
-                primaryTapped()
-            }
-        }
-    }
-
-    /// ⇧↩, and ⌘↩ or ⌃↩: a newline at the cursor, whatever the owner
-    /// would do with a typed Return.
-    @objc func newlineShortcut(_ sender: Any?) {
-        SendShortcut.insertNewline(in: textView)
-    }
+    public override var keyCommands: [UIKeyCommand]? { sendShortcutCommands(super.keyCommands) } // addons
+    public override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool { sendShortcutAllows(action) ?? super.canPerformAction(action, withSender: sender) } // addons
 
     @objc private func expandTapped() {
         delegate?.agentInputCardDidPressExpand(self)
