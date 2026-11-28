@@ -8,6 +8,7 @@
  * - `happy attach`: mirror a Claude session owned by the desktop app. Started
  *   by the daemon from the happy plugin's SessionStart hook (POST /desktop/adopt).
  * - `happy desktop install | uninstall | status` (src/commands/desktop.ts).
+ * - `happy opencode` (src/addons/harnessCommands.ts).
  *
  * Errors print and exit 1, as upstream's own subcommands do.
  */
@@ -15,6 +16,7 @@
 import chalk from 'chalk';
 import { authAndSetupMachineIfNeeded } from '@/ui/auth';
 import { handleDesktopCommand } from '@/commands/desktop';
+import { runOpencodeCommand } from '@/addons/harnessCommands';
 
 async function runAttachCommand(args: string[]): Promise<void> {
   const { runClaudeDesktopAttach } = await import('@/claude/runClaudeDesktopAttach');
@@ -47,6 +49,7 @@ async function runAttachCommand(args: string[]): Promise<void> {
 const addonCommands = new Map<string, (args: string[]) => Promise<void>>([
   ['attach', runAttachCommand],
   ['desktop', (args) => handleDesktopCommand(args.slice(1))],
+  ['opencode', runOpencodeCommand],
 ]);
 
 /**

@@ -9,8 +9,6 @@
 
 import chalk from 'chalk'
 import { runClaude, StartOptions } from '@/claude/runClaude'
-import { opencodeModePolicy } from '@/opencode/acpPermissionModes'
-import { selectOpencodeRoute } from '@/opencode/opencodeRoute'
 import { logger } from './ui/logger'
 import { readCredentials, readSettings } from './persistence'
 import { authAndSetupMachineIfNeeded } from './ui/auth'
@@ -38,6 +36,7 @@ import { handleResumeCommand } from '@/resume/handleResumeCommand'
 import { ensureDaemonRunning } from './daemon/ensureDaemonRunning'
 import { handleCodexCommand } from './commands/codexCommand'
 import { runAddonCommand } from '@/addons/desktopCommands' // addons
+import { agyResumeConversationId, harnessUsage } from '@/addons/harnessCommands' // addons
 import { sanitizeSessionEnvironment } from './daemon/sessionEnvironment'
 import { isVersionRequest } from './utils/versionRequest'
 
@@ -477,7 +476,6 @@ Conversation history is preserved on the server, but in-flight tool calls are in
       let model: string | undefined = undefined;
       let effort: string | undefined = undefined;
       let permissionMode: StartOptions['permissionMode'] = undefined;
-      let resumeConversationId: string | undefined;
       for (let i = 1; i < args.length; i++) {
         if (args[i] === '--started-by' && i + 1 < args.length) {
           startedBy = args[++i] as 'daemon' | 'terminal';
@@ -498,13 +496,9 @@ Conversation history is preserved on the server, but in-flight tool calls are in
           }
         } else if (args[i] === '--yolo' || args[i] === '--dangerously-skip-permissions') {
           permissionMode = 'bypassPermissions';
-        } else if (args[i] === '--resume') {
-          resumeConversationId = args[++i];
-          if (!resumeConversationId) {
-            throw new Error('happy agy --resume needs an agy conversation id');
-          }
         }
       }
+      const resumeConversationId = agyResumeConversationId(args) // addons
 
       const { credentials } = await authAndSetupMachineIfNeeded();
       await ensureDaemonRunning()
@@ -516,160 +510,7 @@ Conversation history is preserved on the server, but in-flight tool calls are in
         model,
         effort,
         permissionMode,
-        resumeConversationId,
-      });
-    } catch (error) {
-      console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
-      if (process.env.DEBUG) {
-        console.error(error)
-      }
-      process.exit(1)
-    }
-    return;
-  } else if (subcommand === 'opencode') {
-    // In a terminal, `happy opencode` runs the real OpenCode TUI against a
-    // local `opencode serve` and mirrors that session to the app. Without a
-    // terminal (daemon spawns, `--happy-starting-mode remote`) it runs that
-    // same server without the TUI. `--acp` or HAPPY_OPENCODE_MODE=acp picks the
-    // generic ACP runner (`opencode acp`), passing anything after `--` to it.
-    // See selectOpencodeRoute for why app sessions do not use ACP.
-    try {
-      const { runAcp } = await import('@/agent/acp');
-      const { resolveOpencodeBin, OPENCODE_ACP_ARGS } = await import('@/opencode/constants');
-
-      let startedBy: 'daemon' | 'terminal' | undefined = undefined;
-      let verbose = false;
-      let resumeSessionId: string | undefined;
-      let startingMode: string | undefined;
-      let forceAcp = process.env.HAPPY_OPENCODE_MODE === 'acp';
-      // Auto mode (no permission prompts, like `opencode --auto`) is the default.
-      let permissionPolicy: 'auto' | 'ask' = 'auto';
-      let permissionPolicyGiven = false;
-      let restart = false;
-      let headless = false;
-      let happySessionId: string | undefined;
-      const passthroughArgs: string[] = [];
-      for (let i = 1; i < args.length; i++) {
-        if (args[i] === '--') {
-          passthroughArgs.push(...args.slice(i + 1));
-          break;
-        }
-        if (args[i] === '--started-by') {
-          startedBy = args[++i] as 'daemon' | 'terminal';
-        } else if (args[i] === '--happy-starting-mode') {
-          startingMode = args[++i];
-        } else if (args[i] === '--acp') {
-          forceAcp = true;
-        } else if (args[i] === '--verbose') {
-          verbose = true;
-        } else if (args[i] === '--restart') {
-          restart = true;
-        } else if (args[i] === '--headless') {
-          headless = true;
-        } else if (args[i] === '--happy-session') {
-          happySessionId = args[++i];
-          if (!happySessionId) {
-            throw new Error('happy opencode --happy-session needs a Happy session id');
-          }
-        } else if (args[i] === '--ask-permissions') {
-          permissionPolicy = 'ask';
-          permissionPolicyGiven = true;
-        } else if (args[i] === '--yolo' || args[i] === '--dangerously-skip-permissions' || args[i] === '--auto') {
-          permissionPolicy = 'auto';
-          permissionPolicyGiven = true;
-        } else if (args[i] === '--permission-mode') {
-          // OpenCode's own vocabulary is `<agent>:<policy>` (opencodeModes.ts),
-          // and that is what the app and the daemon send -- `build:auto` is the
-          // default mode for the whole harness. This used to accept only the
-          // cross-harness words and throw on anything else, which killed the
-          // process before it did any work: `resume-happy-session` builds
-          // `opencode --resume <id> --permission-mode build:auto`, so every
-          // resume of an OpenCode session died here, on the argument rather
-          // than on the resume.
-          const mode = args[++i];
-          if (!mode) {
-            throw new Error('happy opencode --permission-mode needs a value');
-          }
-          const opencodePolicy = opencodeModePolicy(mode);
-          if (mode === 'ask' || mode === 'default') {
-            permissionPolicy = 'ask';
-            permissionPolicyGiven = true;
-          } else if (mode === 'auto' || mode === 'yolo' || mode === 'bypassPermissions') {
-            permissionPolicy = 'auto';
-            permissionPolicyGiven = true;
-          } else if (opencodePolicy) {
-            permissionPolicy = opencodePolicy;
-            permissionPolicyGiven = true;
-          } else if (/^[A-Za-z0-9_-]+$/.test(mode)) {
-            // A plain agent id (`build`, `plan`) means that agent with the
-            // policy the session already runs with, so no policy is forced
-            // here. The agent half is applied from the message's own mode
-            // (runAcp's onUserMessage), which is also the only place the
-            // launch path could act on it -- runAcp takes a policy, not an
-            // agent.
-          } else {
-            throw new Error(`happy opencode --permission-mode got '${mode}'; it takes auto (or yolo, bypassPermissions), ask (or default), an OpenCode agent id such as build, or <agent>:auto / <agent>:ask`);
-          }
-        } else if (args[i] === '--resume') {
-          resumeSessionId = args[++i];
-          if (!resumeSessionId) {
-            throw new Error('happy opencode --resume needs an OpenCode session id');
-          }
-        }
-      }
-
-      if (restart && !resumeSessionId) {
-        throw new Error('happy opencode --restart needs --resume <OpenCode session id>');
-      }
-      if (happySessionId && !resumeSessionId) {
-        throw new Error('happy opencode --happy-session needs --resume <OpenCode session id>');
-      }
-
-      const { credentials } = await authAndSetupMachineIfNeeded();
-      await ensureDaemonRunning()
-
-      if (restart) {
-        const { restartOpencodeSession } = await import('@/opencode/tui/runOpencodeTui');
-        await restartOpencodeSession({
-          bin: resolveOpencodeBin(),
-          opencodeSessionId: resumeSessionId!,
-          permissionPolicy: permissionPolicyGiven ? permissionPolicy : undefined,
-          happySessionId,
-        });
-        process.exit(0);
-      }
-
-      const route = selectOpencodeRoute({
-        forceAcp,
-        headless,
-        startedBy,
-        startingMode,
-        isTerminal: process.stdin.isTTY === true && process.stdout.isTTY === true,
-        hasPassthroughArgs: passthroughArgs.length > 0,
-      });
-      if (route !== 'acp') {
-        const { runOpencodeTui } = await import('@/opencode/tui/runOpencodeTui');
-        await runOpencodeTui({
-          credentials,
-          startedBy,
-          resumeSessionId,
-          permissionPolicy,
-          headless: route === 'headless',
-          happySessionId,
-          bin: resolveOpencodeBin(),
-        });
-        process.exit(0);
-      }
-
-      await runAcp({
-        credentials,
-        startedBy,
-        verbose,
-        resumeSessionId,
-        permissionPolicy,
-        agentName: 'opencode',
-        command: resolveOpencodeBin(),
-        args: [...OPENCODE_ACP_ARGS, ...passthroughArgs],
+        resumeConversationId, // addons
       });
     } catch (error) {
       console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
@@ -927,17 +768,7 @@ ${chalk.bold('Usage:')}
   happy codex             Start Codex mode
   happy gemini            Start Gemini mode (ACP) [deprecated — use agy]
   happy agy               Start agy (Antigravity CLI) mode
-  happy agy --resume <id> Continue an agy conversation
-  happy opencode          Start OpenCode (its TUI here, mirrored to the app)
-  happy opencode --resume <id> Continue an OpenCode session (same chat in the app),
-                            or reattach to a running one
-  happy opencode --resume <id> --restart
-                          Restart a running session on the installed CLI, keeping
-                            its context and chat; runs in the background, and
-                            opens its TUI when run in a terminal
-  happy opencode --acp    Start OpenCode without the TUI (ACP)
-  happy opencode --ask-permissions  Ask before tools run (default: auto-approve,
-                            like opencode --auto; also --permission-mode ask|auto)
+${harnessUsage /* addons */}
   happy acp               Start a generic ACP-compatible agent
   happy connect           Connect AI vendor API keys
   happy sandbox           Configure and manage OS-level sandboxing
