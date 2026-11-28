@@ -9,11 +9,10 @@ import { sessionRoutes } from "./routes/sessionRoutes";
 import { connectRoutes } from "./routes/connectRoutes";
 import { accountRoutes } from "./routes/accountRoutes";
 import { startSocket } from "./socket";
-import { startVoiceStream } from "./voiceStream";
 import { machinesRoutes } from "./routes/machinesRoutes";
 import { devRoutes } from "./routes/devRoutes";
 import { versionRoutes } from "./routes/versionRoutes";
-import { voiceRoutes } from "./routes/voiceRoutes.addons"; // ours; upstream's voiceRoutes.ts is kept unused
+import { voiceRoutes } from "./routes/voiceRoutes";
 import { artifactsRoutes } from "./routes/artifactsRoutes";
 import { accessKeysRoutes } from "./routes/accessKeysRoutes";
 import { enableMonitoring } from "./utils/enableMonitoring";
@@ -190,7 +189,6 @@ export async function startApi(opts: StartApiOptions = {}) {
 
     // Start Socket
     startSocket(typed);
-    startVoiceStream(typed);
 
     // End
     log(`API ready on http://${host}:${port}`);
