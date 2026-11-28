@@ -176,13 +176,13 @@ public struct HomeListModel: Equatable, Sendable {
         case .bot(var session):
             session.lastActivityAt = 0
             session.changes = nil
-            session.harnessName = nil
+            session.harnessName = nil // addons
             session.hasDraft = false
             return .bot(session)
         case .task(var session):
             session.lastActivityAt = 0
             session.changes = nil
-            session.harnessName = nil
+            session.harnessName = nil // addons
             session.hasDraft = false
             return .task(session)
         case .archived(var session):

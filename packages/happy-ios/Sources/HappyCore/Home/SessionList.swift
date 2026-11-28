@@ -41,8 +41,8 @@ public struct SessionAvatar: Equatable, Sendable {
         case codex
         case agy
         case rig
-        case opencode
-        case claudeDesktop = "claude-desktop"
+        case opencode // addons
+        case claudeDesktop = "claude-desktop" // addons
     }
 
     public init(seed: String, isBot: Bool = false, isTask: Bool = false, harness: Harness? = nil, image: AvatarImageSource? = nil) {
@@ -54,17 +54,14 @@ public struct SessionAvatar: Equatable, Sendable {
     }
 
     /// utils/avatarHarness.ts: Happy Agent wins over the provider it runs;
-    /// retired and unknown flavors get no badge. `metadata.harness` names
-    /// the harness before the flavor does: a Claude Desktop session's
-    /// flavor is `claude`.
-    public static func harness(flavor: String?, clientId: String?, harness: String? = nil) -> Harness? {
+    /// retired and unknown flavors get no badge.
+    public static func harness(flavor: String?, clientId: String?) -> Harness? {
         if clientId == "rig" { return .rig }
-        if harness == ClaudeDesktopHarness.key { return .claudeDesktop }
         switch flavor {
         case "claude": return .claude
         case "codex": return .codex
         case "agy": return .agy
-        case OpencodeHarness.key: return .opencode
+        case OpencodeHarness.key: return .opencode // addons
         default: return nil
         }
     }
@@ -87,9 +84,7 @@ public struct SessionRow: Equatable, Sendable {
     public var projectName: String
     /// Null in a project's primary checkout.
     public var workspaceName: String?
-    /// Which harness runs this chat, by product name: Claude Code, Codex.
-    /// Nil on rows that don't draw it (`HomeListModel`).
-    public var harnessName: String? = nil
+    public var harnessName: String? = nil // addons: which harness runs this chat, by product name; nil on rows that don't draw it
     public var hostName: String? = nil // addons: the flat list's computer (SessionList+Addons)
     /// The line counts Happy Agent publishes for the session's checkout,
     /// drawn at the end of the workspace's row (RigGitLineChanges); nil
@@ -290,16 +285,14 @@ public struct SessionList: Equatable, Sendable {
             title: session.title,
             projectName: place.projectName,
             workspaceName: place.workspaceName,
-            // FlatSessionRow: `getHarnessName(session.flavor || 'claude')`.
-            // `harness` is nil for Happy Agent, whose harness is Happy.
-            harnessName: SessionDetails.harness(metadata) ?? HarnessCatalog.name("rig"),
+            harnessName: Self.addonsHarnessName(metadata), // addons
             changes: session.isRig ? GitLineChanges(rigSummary: metadata?["git"]) : nil,
             avatar: SessionAvatar(
                 seed: session.avatarSeed,
                 isBot: session.isBot,
                 isTask: session.isTask,
                 harness: showFlavorIcons
-                    ? SessionAvatar.harness(flavor: metadata?["flavor"]?.stringValue, clientId: metadata?["client"]?["id"]?.stringValue, harness: metadata?["harness"]?.stringValue)
+                    ? SessionAvatar.harness(flavor: metadata?["flavor"]?.stringValue, clientId: metadata?["client"]?["id"]?.stringValue, harness: metadata?["harness"]?.stringValue) // addons
                     : nil,
                 image: AvatarImageSource.resolve(session, project: session.projectReference.flatMap { projects[$0] })
             ),

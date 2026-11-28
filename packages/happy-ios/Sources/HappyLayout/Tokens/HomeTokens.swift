@@ -22,11 +22,6 @@ extension Palette {
     )
 }
 
-extension TextStyles {
-    /// FlatSessionRow's `harness`: the workspace's size and line, heavier.
-    public static let sessionHarness = TextStyle(.semiBold, size: 13, lineHeight: 18)
-}
-
 /// The glass controls' drop shadow (Header.tsx): black, 0/4 offset, radius
 /// 20, at 0.06 in light and 0.24 in dark.
 public enum HeaderGlassShadow {
@@ -156,13 +151,6 @@ extension TextStyles {
     public static let gitApproximate = TextStyle(.regular, size: 11, lineHeight: 18)
     /// "+12" and "-3".
     public static let gitLineCount = TextStyle(.semiBold, size: 13, lineHeight: 18)
-}
-
-/// `feature-x · OpenCode`: what parts a worktree's name from its harness.
-public enum HomeRowHarness {
-    public static let separator = "·"
-    /// Either side of the separator: about a space of the line's text.
-    public static let gap: CGFloat = 4
 }
 
 /// RowPressable's highlight: up in 70ms, gone over 240ms.

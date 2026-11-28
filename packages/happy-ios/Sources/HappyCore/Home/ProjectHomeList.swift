@@ -426,7 +426,7 @@ public struct ProjectHomeData: Equatable, Sendable {
             live: ownTabs.contains { $0.active && !$0.machineOffline },
             changes: primary?.sessions.first?.git,
             origin: origin,
-            harnessName: primary?.sessions.first?.row.harnessName
+            harnessName: primary?.sessions.first?.row.harnessName // addons
         ))]
 
         let shown = expanded ? worktrees : Array(worktrees.prefix(worktreePreviewCount))
@@ -440,7 +440,7 @@ public struct ProjectHomeData: Equatable, Sendable {
                 sessionId: newest.row.id,
                 activity: HomeActivity(checkout.sessions),
                 changes: newest.git,
-                harnessName: newest.row.harnessName
+                harnessName: newest.row.harnessName // addons
             ), last: !togglable && index == shown.count - 1))
         }
         if togglable {
@@ -573,8 +573,7 @@ public struct ProjectHomeEntry: Equatable, Sendable {
     public var changes: GitLineChanges?
     /// Nil when no chat says where it runs: nowhere to create a workspace.
     public var origin: WorkspaceOrigin?
-    /// What runs the chat a tap opens; nil for a project with only worktrees.
-    public var harnessName: String? = nil
+    public var harnessName: String? = nil // addons: what runs the chat a tap opens; nil for a project with only worktrees
 }
 
 /// One worktree on its project's tree line.
@@ -585,9 +584,7 @@ public struct ProjectWorktree: Equatable, Sendable {
     public var sessionId: String
     public var activity: HomeActivity
     public var changes: GitLineChanges?
-    /// The harness of the newest chat, the one a tap opens: a worktree can
-    /// hold chats on different ones.
-    public var harnessName: String? = nil
+    public var harnessName: String? = nil // addons: the newest chat's, the one a tap opens
 }
 
 /// "Show all 7 workspaces" / "Show fewer", ending a project's worktrees.
