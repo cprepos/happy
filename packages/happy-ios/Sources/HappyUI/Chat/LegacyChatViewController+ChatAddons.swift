@@ -23,6 +23,11 @@ final class LegacyChatAddons {
     var desktopHistoryGeneration = 0
     /// The older end and the placeholder show the load again.
     var desktopHistoryChanged: (@MainActor () -> Void)?
+
+    // Refresh
+
+    /// The list's pull, which Command-R and the header's tap run too.
+    weak var pull: PullToRefresh?
 }
 
 extension LegacyChatViewController {
@@ -85,6 +90,58 @@ extension LegacyChatViewController {
             guard let self, self.chatAddons.desktopHistoryGeneration == generation else { return }
             self.chatAddons.desktopHistoryLoad = failed ? .failed : .idle
             self.chatAddons.desktopHistoryChanged?()
+        }
+    }
+
+    // MARK: Refresh
+
+    /// Pull-to-refresh on the transcript: armed only at its true top.
+    func installPullToRefresh(_ ultra: ChatUltraListAdapter) {
+        let pull = PullToRefresh(list: ultra.list) { [weak self] in
+            await self?.refreshChat() ?? .offline
+        }
+        pull.isEnabled = { [weak self] in self?.pullMayRefresh ?? false }
+        ultra.pull = pull
+        chatAddons.pull = pull
+    }
+
+    /// A pull may arm only at the true top: no older page on its way and
+    /// no grown window still to render, so it never fights the paging.
+    var pullMayRefresh: Bool {
+        guard !ComposeChat.isComposeId(chatId), !PendingChats.isPendingChatId(chatId) else { return false }
+        return historyPager?.olderStatus(windowReachesOldest: reachesOldest) != .loading
+            && windowRequests.grows == appliedGrows
+    }
+
+    /// Pull-to-refresh's work: the account's link and this chat's messages
+    /// asked again, and an older page that failed asked for again once the
+    /// link is back.
+    func refreshChat() async -> RefreshOutcome {
+        let outcome = await account.refresh(scope: .chat(chatId))
+        if outcome == .refreshed, let historyPager,
+           historyPager.olderStatus(windowReachesOldest: reachesOldest) == .error {
+            historyPager.olderAction()
+        }
+        return outcome
+    }
+
+    /// The pull's refresh without the pull: Command-R, or the header's
+    /// status tapped while it is not online.
+    func refresh() {
+        guard pullMayRefresh else { return }
+        chatAddons.pull?.refresh()
+    }
+
+    /// Command-R (`keyCommands`).
+    @objc func refreshFromKeyboard() { refresh() }
+
+    /// While the header's status says the link is down a tap refreshes
+    /// instead of opening the chat's info.
+    func refreshOnHeaderTap(_ header: ChatHeaderView) {
+        let open = header.onOpen
+        header.onOpen = { [weak self] in
+            guard let self else { return }
+            if link != .online { refresh() } else { open?() }
         }
     }
 }
