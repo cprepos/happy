@@ -49,10 +49,6 @@ vi.mock('@/daemon/run', () => ({
     initialMachineMetadata: {},
 }));
 
-vi.mock('@/daemon/sessionOwnerLock', () => ({
-    claimSessionOwnershipOrExit: vi.fn(() => () => {}),
-}));
-
 vi.mock('@/claude/utils/startHappyServer', () => ({
     startHappyServer: mockStartHappyServer,
 }));
@@ -135,7 +131,6 @@ async function startRemoteRunClaudeHarness(opts: {
         updateMetadata: vi.fn((updater: (current: Record<string, unknown>) => Record<string, unknown>) => {
             metadata = updater(metadata);
         }),
-        transcriptOwner: { admit: vi.fn(() => true) },
         sendClaudeSessionMessage: vi.fn(),
         onUserMessage: vi.fn(),
         onFileEvent: vi.fn(),
@@ -298,7 +293,6 @@ describe('runClaude remote JSONL scanner', () => {
             suppressNextArchiveSignal: vi.fn(),
             skipExistingMessages: vi.fn(),
             updateMetadata: vi.fn(),
-            transcriptOwner: { admit: vi.fn(() => true) },
             sendClaudeSessionMessage: vi.fn((message: unknown) => {
                 sentMessages.push(message);
             }),
@@ -408,7 +402,6 @@ describe('runClaude remote JSONL scanner', () => {
             updateMetadata: vi.fn((updater: (current: typeof metadata) => typeof metadata) => {
                 metadata = updater(metadata);
             }),
-            transcriptOwner: { admit: vi.fn(() => true) },
             sendClaudeSessionMessage: vi.fn((message: unknown) => {
                 sentMessages.push(message);
             }),

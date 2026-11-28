@@ -24,7 +24,6 @@ import {
     type ClaudeSessionProtocolState,
 } from '@/claude/utils/sessionProtocolMapper';
 import { InvalidateSync } from '@/utils/sync';
-import { createTranscriptOwnerGate } from '@/addons/sessionOwner';
 import { readDeliveredSeq, writeDeliveredSeq } from './deliveredMessageCursor';
 import axios from 'axios';
 
@@ -257,7 +256,6 @@ export class ApiSessionClient extends EventEmitter {
     private readonly sendSync: InvalidateSync;
     private readonly receiveSync: InvalidateSync;
     private reconnectCapabilityHeld = false;
-    readonly transcriptOwner = createTranscriptOwnerGate(); // addons
 
     constructor(token: string, session: Session) {
         super()
@@ -828,7 +826,6 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     async sendClaudeSessionMessageFromLocalTranscript(body: RawJSONLines): Promise<void> {
-        if (!this.transcriptOwner.admit(body)) return; // addons
         const attachments = extractLocalTranscriptImageAttachments(body);
         if (attachments.length === 0) {
             this.sendClaudeSessionMessage(body);
@@ -1137,7 +1134,6 @@ export class ApiSessionClient extends EventEmitter {
             releaseReconnectCapabilityMonitor();
             this.reconnectCapabilityHeld = false;
         }
-        this.emit('closed'); // addons
     }
 
     private startSmartReconnect() {

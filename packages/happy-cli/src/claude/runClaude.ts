@@ -15,7 +15,6 @@ import { getEnvironmentInfo } from '@/ui/doctor';
 import { configuration } from '@/configuration';
 import { notifyDaemonSessionStarted } from '@/daemon/controlClient';
 import { consumeSessionScopedEnv } from '@/daemon/sessionEnvironment';
-import { claimSessionOwnershipOrExit } from '@/daemon/sessionOwnerLock';
 import { initialMachineMetadata } from '@/daemon/run';
 import { startHappyServer } from '@/claude/utils/startHappyServer';
 import { startHookServer } from '@/claude/utils/startHookServer';
@@ -270,8 +269,6 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
 
     logger.debug(`Session created: ${response.id}`);
 
-    claimSessionOwnershipOrExit(response.id); // addons
-
     // Always report to daemon if it exists
     try {
         logger.debug(`[START] Reporting session ${response.id} to daemon`);
@@ -489,7 +486,6 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
             // App-sent prompts will show up here because the SDK
             // writes them to the JSONL — dedupe by content.
             if (consumeAppPrompt(content)) return;
-            if (!session.transcriptOwner.admit(raw)) return; // addons
             session.sendClaudeSessionMessage(raw);
         },
         onTranscriptEvent: updateClaudeGoalState,

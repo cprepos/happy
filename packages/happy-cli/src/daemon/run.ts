@@ -38,7 +38,6 @@ import {
 import { startHappyTerminalDaemon } from './happyTerminalBoot';
 import { appendDaemonSpawnModeArgs, shouldForwardDaemonPermissionMode } from './spawnModeArgs';
 import { hasPersistedProcessConflict, isPidAlive, machineBootTimeMs } from './sessionLiveness';
-import { isProcessIdentityAlive, readLiveSessionOwner, type SessionOwnerRecord } from './sessionOwnerLock';
 import { createDesktopDaemon } from '@/addons/desktopDaemon'; // addons
 import { logsPrune } from '@/utils/logsPrune';
 import { restartRunningDaemonThroughItsSupervisor, exitForSupervisor } from '@/addons/daemonSupervisor'; // addons
@@ -213,43 +212,6 @@ export async function startDaemon(): Promise<void> {
       logger.debug(`[DAEMON RUN] Loaded ${Object.keys(persisted).length} persisted sessions from disk`);
     }
 
-    // A tracked entry is the live owner only while its pid is alive and, for
-    // entries this daemon did not spawn, still the process that took the lock.
-    const isTrackedAlive = (pid: number, session: TrackedSession | undefined): boolean => {
-      if (!isPidAlive(pid)) return false;
-      if (session?.childProcess || session?.ownerStartTime === undefined) return true;
-      return isProcessIdentityAlive(pid, session.ownerStartTime);
-    };
-
-    // The session's lock names its one live owner. Track that process instead
-    // of starting another one, whoever started it.
-    const adoptLiveOwner = (happySessionId: string, owner: SessionOwnerRecord): TrackedSession => {
-      const existing = pidToTrackedSession.get(owner.pid);
-      if (existing && existing.happySessionId === happySessionId) {
-        existing.ownerStartTime ??= owner.startTime;
-        existing.ownerStartedBy ??= owner.startedBy;
-        return existing;
-      }
-      const known = sessionIdToFinishedSession.get(happySessionId);
-      const adopted: TrackedSession = {
-        startedBy: 'adopted',
-        pid: owner.pid,
-        happySessionId,
-        happySessionMetadataFromLocalWebhook: known?.happySessionMetadataFromLocalWebhook,
-        encryption: known?.encryption,
-        ownerStartTime: owner.startTime,
-        ownerStartedBy: owner.startedBy,
-      };
-      pidToTrackedSession.set(owner.pid, adopted);
-      logger.debug(`[DAEMON RUN] Adopted live owner PID ${owner.pid} (started by ${owner.startedBy}) of session ${happySessionId}`);
-      return adopted;
-    };
-
-    for (const id of Object.keys(persisted)) {
-      const owner = readLiveSessionOwner(id);
-      if (owner) adoptLiveOwner(id, owner);
-    }
-
     // Session spawning awaiter system
     const pidToAwaiter = new Map<number, (session: TrackedSession) => void>();
     const pidToSpawnFailure = new Map<number, (message: string) => void>();
@@ -279,36 +241,8 @@ export async function startDaemon(): Promise<void> {
         return;
       }
 
-      // The lock names the session's one live owner. Any other process
-      // reporting in for this session is not it: a stray process that
-      // inherited reconnect values, or a duplicate that lost the lock race.
-      // Recording it would point the daemon (and its persisted hostPid) at
-      // the wrong process.
-      const liveOwner = readLiveSessionOwner(sessionId);
-      if (liveOwner && liveOwner.pid !== pid) {
-        logger.debug(`[DAEMON RUN] Ignoring webhook for session ${sessionId} from PID ${pid}: the session lock is held by live PID ${liveOwner.pid}`);
-        return;
-      }
-
-      // Drop dead entries for this session; note a live one under another pid.
-      let otherLiveTrackedOwner: number | undefined;
-      for (const [otherPid, other] of Array.from(pidToTrackedSession.entries())) {
-        if (otherPid === pid || other.happySessionId !== sessionId) continue;
-        if (!isTrackedAlive(otherPid, other)) {
-          onChildExited(otherPid);
-          continue;
-        }
-        otherLiveTrackedOwner = otherPid;
-      }
-      // Without a lock to settle it, a second live process must not replace
-      // the persisted hostPid of the one already tracked.
-      const keepPersistedOwner = !liveOwner && otherLiveTrackedOwner !== undefined;
-      if (keepPersistedOwner) {
-        logger.debug(`[DAEMON RUN] Session ${sessionId} already has live tracked PID ${otherLiveTrackedOwner}; registering PID ${pid} in memory only`);
-      }
-
       // Persist encryption data to disk so it survives daemon restarts
-      if (encryption && !keepPersistedOwner) {
+      if (encryption) {
         persistSession(sessionId, {
           encryptionKey: encodeBase64(encryption.encryptionKey),
           encryptionVariant: encryption.encryptionVariant,
@@ -327,7 +261,6 @@ export async function startDaemon(): Promise<void> {
         existingSession.happySessionId = sessionId;
         existingSession.happySessionMetadataFromLocalWebhook = sessionMetadata;
         existingSession.encryption = encryption ?? existingSession.encryption;
-        if (liveOwner) existingSession.ownerStartedBy = liveOwner.startedBy;
         registeringPids.delete(pid);
         logger.debug(`[DAEMON RUN] Updated daemon-spawned session ${sessionId} with metadata`);
 
@@ -345,8 +278,7 @@ export async function startDaemon(): Promise<void> {
           happySessionId: sessionId,
           happySessionMetadataFromLocalWebhook: sessionMetadata,
           encryption,
-          pid,
-          ...(liveOwner ? { ownerStartTime: liveOwner.startTime, ownerStartedBy: liveOwner.startedBy } : {}),
+          pid
         };
         pidToTrackedSession.set(pid, trackedSession);
         logger.debug(`[DAEMON RUN] Registered externally-started session ${sessionId}`);
@@ -747,24 +679,9 @@ export async function startDaemon(): Promise<void> {
 
       happyProcess.on('exit', (code, signal) => {
         logger.debug(`[DAEMON RUN] Child PID ${happyProcess.pid} exited with code ${code}, signal ${signal}`);
-        if (!happyProcess.pid) return;
-        const exitedPid = happyProcess.pid;
-        // A reconnect child that finds another live owner holding the session
-        // lock exits without reporting in. The session is running, so the
-        // resume succeeded: track that owner instead of reporting a failure.
-        const awaiter = pidToAwaiter.get(exitedPid);
-        const owner = awaiter && reconnect?.happySessionId ? readLiveSessionOwner(reconnect.happySessionId) : null;
-        if (awaiter && reconnect?.happySessionId && owner && owner.pid !== exitedPid) {
-          logger.debug(`[DAEMON RUN] Reconnect child ${exitedPid} exited because live PID ${owner.pid} owns session ${reconnect.happySessionId}`);
-          pidToAwaiter.delete(exitedPid);
-          const adopted = adoptLiveOwner(reconnect.happySessionId, owner);
-          adopted.happySessionMetadataFromLocalWebhook ??= reconnect.happySessionMetadataFromLocalWebhook;
-          adopted.encryption ??= reconnect.encryption;
-          awaiter(adopted);
-          onChildExited(exitedPid, { sessionStillRunning: true });
-          return;
+        if (happyProcess.pid) {
+          onChildExited(happyProcess.pid);
         }
-        onChildExited(exitedPid);
       });
 
       logger.debug(`[DAEMON RUN] Waiting for session webhook for PID ${happyProcess.pid}`);
@@ -838,9 +755,9 @@ export async function startDaemon(): Promise<void> {
     };
 
     const resumeConflict = (happySessionId: string): SpawnSessionResult | undefined => {
-      for (const [pid, session] of Array.from(pidToTrackedSession.entries())) {
+      for (const [pid, session] of pidToTrackedSession) {
         if (session.happySessionId !== happySessionId) continue;
-        if (!isTrackedAlive(pid, session)) {
+        if (!isPidAlive(pid)) {
           onChildExited(pid);
           continue;
         }
@@ -852,14 +769,7 @@ export async function startDaemon(): Promise<void> {
         }
         return { type: 'success', sessionId: happySessionId };
       }
-      // A live lock owner is the session, whoever started it and whether or
-      // not this daemon has seen it. Track it; never start a second one.
-      const owner = readLiveSessionOwner(happySessionId);
-      if (owner) {
-        adoptLiveOwner(happySessionId, owner);
-        return { type: 'success', sessionId: happySessionId };
-      }
-      // Sessions from CLIs without the lock: detached owners can outlive a daemon restart. A saved PID may have been
+      // Detached owners can outlive a daemon restart. A saved PID may have been
       // reused, so neither adopt nor signal it. Refuse a duplicate until exit or
       // a local registration establishes ownership in this daemon.
       if (hasPersistedProcessConflict(readPersistedSessions()[happySessionId], bootTimeMs)) {
@@ -1009,7 +919,7 @@ export async function startDaemon(): Promise<void> {
         if (session.happySessionId === sessionId ||
           (sessionId.startsWith('PID-') && pid === parseInt(sessionId.replace('PID-', '')))) {
 
-          if (!isTrackedAlive(pid, session)) {
+          if (!isPidAlive(pid)) {
             onChildExited(pid);
             return true;
           }
@@ -1046,21 +956,6 @@ export async function startDaemon(): Promise<void> {
                 logger.debug(`[DAEMON RUN] Failed to kill session ${sessionId}:`, error);
               }
             }
-          } else if (session.startedBy === 'adopted' && session.ownerStartedBy === 'daemon' && process.platform !== 'win32') {
-            // A daemon-spawned owner adopted after a daemon restart still leads
-            // its own process group (it was spawned detached), so signal the
-            // group as above to reach the agent backend too.
-            try {
-              process.kill(-pid, 'SIGTERM');
-              logger.debug(`[DAEMON RUN] Sent SIGTERM to process group of adopted session ${sessionId}`);
-            } catch (error) {
-              logger.debug(`[DAEMON RUN] Group kill failed for adopted session ${sessionId}, falling back:`, error);
-              try {
-                process.kill(pid, 'SIGTERM');
-              } catch (fallbackError) {
-                logger.debug(`[DAEMON RUN] Failed to kill adopted session PID ${pid}:`, fallbackError);
-              }
-            }
           } else {
             // For externally started sessions, try to kill by PID
             try {
@@ -1073,7 +968,7 @@ export async function startDaemon(): Promise<void> {
 
           // SIGTERM requests exit; it does not prove it. Keep ownership until
           // the exit event or a liveness check confirms the process is gone.
-          if (!isTrackedAlive(pid, session)) onChildExited(pid);
+          if (!isPidAlive(pid)) onChildExited(pid);
           return true;
         }
       }
@@ -1083,14 +978,12 @@ export async function startDaemon(): Promise<void> {
     };
 
     // Handle child process exit — preserve session data for resume
-    const onChildExited = (pid: number, { sessionStillRunning = false }: { sessionStillRunning?: boolean } = {}) => {
+    const onChildExited = (pid: number) => {
       pidToSpawnFailure.get(pid)?.(`Session process ${pid} exited before connecting.`);
       stoppingPids.delete(pid);
       registeringPids.delete(pid);
       const session = pidToTrackedSession.get(pid);
-      if (sessionStillRunning) {
-        logger.debug(`[DAEMON RUN] Removing exited PID ${pid}; its session is still running under another owner`);
-      } else if (session?.happySessionId && session.encryption) {
+      if (session?.happySessionId && session.encryption) {
         sessionIdToFinishedSession.set(session.happySessionId, session);
         // Expiry is measured from here on, so a session used for months stays
         // resumable for the full retention window after it stops.
@@ -1217,8 +1110,8 @@ export async function startDaemon(): Promise<void> {
       }
 
       // Prune stale sessions
-      for (const [pid, session] of Array.from(pidToTrackedSession.entries())) {
-        if (!isTrackedAlive(pid, session)) {
+      for (const [pid, _] of pidToTrackedSession.entries()) {
+        if (!isPidAlive(pid)) {
           // Process is dead, remove from tracking
           logger.debug(`[DAEMON RUN] Removing stale session with PID ${pid} (process no longer exists)`);
           onChildExited(pid);

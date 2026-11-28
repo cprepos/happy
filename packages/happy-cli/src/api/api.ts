@@ -2,7 +2,6 @@ import axios from 'axios'
 import { logger } from '@/ui/logger'
 import type { AgentState, CreateSessionResponse, Metadata, Session, Machine, MachineMetadata, DaemonState } from '@/api/types'
 import { ApiSessionClient } from './apiSession';
-import { ownedSessionClient } from '@/addons/sessionOwner';
 import { ApiMachineClient } from './apiMachine';
 import { decodeBase64, encodeBase64, getRandomBytes, encrypt, decrypt, libsodiumEncryptForPublicKey } from './encryption';
 import { PushNotificationClient } from './pushNotifications';
@@ -277,7 +276,7 @@ export class ApiClient {
   }
 
   sessionSyncClient(session: Session): ApiSessionClient {
-    return ownedSessionClient(session, () => new ApiSessionClient(this.credential.token, session)); // addons
+    return new ApiSessionClient(this.credential.token, session);
   }
 
   machineSyncClient(machine: Machine): ApiMachineClient {

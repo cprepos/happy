@@ -6,7 +6,6 @@ import { hasLocalHappyAgentAuth } from '@/resume/localHappyAgentAuth';
 import { spawnHappyCLI } from '@/utils/spawnHappyCLI';
 import { buildSessionChildEnvironment, sanitizeSessionEnvironment } from '@/daemon/sessionEnvironment';
 
-import { sessionAlreadyRunning } from '@/addons/sessionOwner';
 import { LocalResumeSessionError, resolveLocalReconnectableSession } from './localResumeStore';
 import { resolveHappySession, type ReconnectableHappySession, type ResumableHappySession } from './resolveHappySession';
 
@@ -194,7 +193,6 @@ export async function handleResumeCommand(args: string[]): Promise<void> {
     }
 
     if (reconnectableSession) {
-        if (sessionAlreadyRunning(reconnectableSession.id)) return; // addons
         const launch = buildResumeLaunch(reconnectableSession);
 
         if (!existsSync(launch.cwd)) {
