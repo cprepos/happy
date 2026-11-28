@@ -74,7 +74,7 @@ final class ChatPlanView: UIView {
     private var genUIs: [GenUIBlockView] = []
     private var deliveries: [ChatDeliveryView] = []
     private var toolLines: [ChatToolLineView] = []
-    private var questionFields: [ChatQuestionFieldView] = []
+    private let questionFieldPool = QuestionFieldPool() // addons
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -181,7 +181,7 @@ final class ChatPlanView: UIView {
         var genUIIndex = 0
         var deliveryIndex = 0
         var toolLineIndex = 0
-        var questionFieldIndex = 0
+        questionFieldPool.begin() // addons
         var order: [UIView] = []
         for item in items {
             switch item {
@@ -336,17 +336,8 @@ final class ChatPlanView: UIView {
                 view.setLayoutFrame(frame)
                 view.apply(line)
                 order.append(view)
-            case .embed(.questionField(let field), let frame):
-                // Taken in order, so a row planned for each keystroke keeps
-                // the view being typed in, and with it the keyboard.
-                let view = take(&questionFields, &questionFieldIndex) { ChatQuestionFieldView() }
-                view.onChange = { [weak self] text in
-                    self?.onAction?(.questionCustom(toolId: field.toolId, questionId: field.questionId, text: text))
-                }
-                view.onSubmit = { [weak self] in self?.onAction?(.questionSubmit(toolId: field.toolId)) }
-                view.setLayoutFrame(frame)
-                view.apply(field)
-                order.append(view)
+            case .embed(.questionField(let field), let frame): // addons
+                order.append(questionFieldPool.place(field, frame: frame, in: self, onAction: questionFieldAction)) // addons
             }
         }
         for view in boxes[boxIndex...] { view.isHidden = true }
@@ -416,11 +407,7 @@ final class ChatPlanView: UIView {
             view.apply(nil)
             view.isHidden = true
         }
-        for view in questionFields[questionFieldIndex...] {
-            view.onChange = nil
-            view.apply(nil)
-            view.isHidden = true
-        }
+        questionFieldPool.hideRest() // addons
         for view in order {
             view.isHidden = false
             bringSubviewToFront(view)

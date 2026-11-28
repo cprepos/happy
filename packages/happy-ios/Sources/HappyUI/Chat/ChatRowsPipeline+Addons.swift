@@ -1,8 +1,10 @@
 #if canImport(UIKit)
 import HappyCore
+import HappyWire
 
 // Our additions to `ChatRows`, kept out of `ChatRowsPipeline.swift` so
-// upstream merges don't conflict there; `rows` calls in once.
+// upstream merges don't conflict there; `rows` calls in, one line per
+// call site marked `// addons`.
 
 extension ChatRows {
     /// The tool rows that carry a live browser's chip, by row id: each
@@ -22,6 +24,15 @@ extension ChatRows {
             if seen.insert(link.id).inserted { chips[item.id] = link }
         }
         return chips
+    }
+    /// A question tool still waiting for its data (`InlineQuestionForm
+    /// .isWaitingForData`) joins `awaiting`, so the chat reads again. True
+    /// when its row shows the loader: AskUserQuestion already has its
+    /// questions, from the input.
+    static func questionAwaits(_ call: ToolCallMessage, agentState: JSONValue?, awaiting: inout Set<String>) -> Bool {
+        guard InlineQuestionForm.isWaitingForData(call.tool, agentState: agentState) else { return false }
+        awaiting.insert(call.id)
+        return call.tool.name != "AskUserQuestion"
     }
 }
 #endif

@@ -203,21 +203,8 @@ enum ChatEmbed: Equatable, Sendable {
     /// A `gen_ui` artifact's document (`GenUIBlockView`).
     case genUI(GenUIEmbed)
     case genUIMessage(GenUIMessageEmbed)
-    /// A question's field for a written answer (`ChatQuestionFieldView`).
-    case questionField(ChatQuestionField)
+    case questionField(ChatQuestionField) // addons: ChatQuestionFieldView
     case liveBrowser(LiveBrowserLink) // addons: LiveBrowserChipView, which opens the chat's player
-}
-
-/// A written answer's field in a question form.
-struct ChatQuestionField: Equatable, Sendable {
-    var toolId: String
-    var questionId: String
-    /// What the draft holds: the field's own text while it is being typed in.
-    var text: String
-    var placeholder: String
-    /// In the field's own coordinates.
-    var placeholderFrame: CGRect
-    var environment: TextEnvironment?
 }
 
 /// An artifact's page shown inline in a V2 conversation: the
@@ -333,10 +320,6 @@ enum ChatRowAction: Equatable, Sendable {
     /// An option in a tool's question form, by tool message id.
     case questionOption(toolId: String, questionId: String, option: Int)
     case questionSubmit(toolId: String)
-    /// The text in a question's field for a written answer.
-    case questionCustom(toolId: String, questionId: String, text: String)
-    /// The X on a question form: closed without an answer.
-    case questionDismiss(toolId: String)
     /// "Show N more lines" on file `file` of a tool's diff `chunk`.
     case diffShowMore(toolId: String, chunk: Int, file: Int)
     /// A diagram's page says how tall it is, in points.
@@ -366,6 +349,8 @@ enum ChatRowAction: Equatable, Sendable {
     /// Selectable markdown: like `selectable` for its paragraph, or with
     /// Markdown Copy v2 the text selection screen for the whole markdown.
     case markdownSelectable(paragraph: String, markdown: String)
+    case questionCustom(toolId: String, questionId: String, text: String) // addons: a question field's text
+    case questionDismiss(toolId: String) // addons: the X on a question form
 }
 
 /// A permission button, with what its reply needs.

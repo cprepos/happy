@@ -72,7 +72,7 @@ struct ChatRowsApplied: Sendable {
     var footer: Footer?
     var facts: ChatSnapshotFacts?
     var questionForms: [String: ChatQuestionForm] = [:]
-    var questionsAwaiting: Set<String> = []
+    var questionsAwaiting: Set<String> = [] // addons: ChatRowsPipeline+Addons
     var graceEnd: Int64?
     var pins = 0
     var ticks = 0
@@ -112,8 +112,7 @@ struct ChatRowsUpdate: Sendable {
     var list: ChatListUpdate?
     var facts: ChatSnapshotFacts?
     var questionForms: [String: ChatQuestionForm]?
-    /// The question tools still waiting for their data, by message id.
-    var questionsAwaiting: Set<String>?
+    var questionsAwaiting: Set<String>? // addons: the question tools still waiting for their data, by message id
     var graceEnd: Int64?
     var now: Int64
     /// Pages of history the rendered window has taken in.
@@ -188,7 +187,7 @@ enum ChatRows {
             times[message.id] = applied.times[message.id] ?? message.createdAt
         }
         state.times = times
-        var awaiting: Set<String> = []
+        var awaiting: Set<String> = [] // addons
         let result = ChatRowsDerivation.derive(
             messages: snapshot.messages,
             window: state.window,
@@ -200,7 +199,7 @@ enum ChatRows {
             planner: planner,
             applied: applied.rows,
             makeRows: { items, groups in
-                rows(items, groups: groups, delivery: snapshot.delivery, agentState: session.agentState, receipts: SessionMetadata.sendsMessageReceipts(session.metadata), times: times, view: view, style: style, now: now, graceEnd: &graceEnd, forms: &forms, awaiting: &awaiting)
+                rows(items, groups: groups, delivery: snapshot.delivery, agentState: session.agentState, receipts: SessionMetadata.sendsMessageReceipts(session.metadata), times: times, view: view, style: style, now: now, graceEnd: &graceEnd, forms: &forms, awaiting: &awaiting) // addons: awaiting
             },
             id: \.id,
             recolour: input.recolour
@@ -218,11 +217,7 @@ enum ChatRows {
             state.questionForms = forms
             changed = true
         }
-        if awaiting != applied.questionsAwaiting {
-            update.questionsAwaiting = awaiting
-            state.questionsAwaiting = awaiting
-            changed = true
-        }
+        if awaiting != applied.questionsAwaiting { (update.questionsAwaiting, state.questionsAwaiting, changed) = (awaiting, awaiting, true) } // addons
         if graceEnd != applied.graceEnd {
             update.graceEnd = graceEnd
             state.graceEnd = graceEnd
@@ -265,8 +260,7 @@ enum ChatRows {
     }
 
     /// One input per shown row, newest first. Collects the question forms
-    /// in the window, the questions still waiting for their data, and the
-    /// next time a waiting message's status is due.
+    /// in the window and the next time a waiting message's status is due.
     /// `receipts`: the agent says when it takes a message in
     /// (`SessionMetadata.sendsMessageReceipts`).
     static func rows(
@@ -281,7 +275,7 @@ enum ChatRows {
         now: Int64,
         graceEnd: inout Int64?,
         forms: inout [String: ChatQuestionForm],
-        awaiting: inout Set<String>
+        awaiting: inout Set<String> // addons: questionAwaits
     ) -> [ChatRowInput] {
         let shown = items.filter { ChatRowRenderer.isShown($0, style: style) }
         // Without receipts, the agent answering is the sign it took a message.
@@ -310,7 +304,7 @@ enum ChatRows {
             }
             var busy: PermissionButton.Kind?
             var question: ChatQuestionState?
-            var questionLoading = false
+            var questionLoading = false // addons
             var diffs: [Int: Set<Int>] = [:]
             if case .message(.toolCall(let call)) = item {
                 // An attachment is its own outbox item, under its call id.
@@ -324,14 +318,10 @@ enum ChatRows {
                     state.form = form
                     question = state
                 }
-                if InlineQuestionForm.isWaitingForData(call.tool, agentState: agentState) {
-                    awaiting.insert(call.id)
-                    // AskUserQuestion already has its questions, from the input.
-                    questionLoading = call.tool.name != "AskUserQuestion"
-                }
+                questionLoading = questionAwaits(call, agentState: agentState, awaiting: &awaiting) // addons
             }
             return ChatRowInput(
-                item: item, delivery: delivery, expanded: expanded, permissionBusy: busy, question: question, questionLoading: questionLoading, diffExpanded: diffs,
+                item: item, delivery: delivery, expanded: expanded, permissionBusy: busy, question: question, questionLoading: questionLoading, diffExpanded: diffs, // addons: questionLoading
                 userStatus: userStatus, outgoing: outgoing, time: outgoing == nil ? nil : times[item.id], copied: copied, mermaid: view.mermaidHeights[item.id] ?? [:],
                 liveBrowser: chips[item.id], style: style // addons: liveBrowser
             )
@@ -339,11 +329,12 @@ enum ChatRows {
     }
 
     /// AskUserQuestion answers through its permission; request_user_input
-    /// and OpenCode's question through the communication they raised.
+    /// through the communication it raised.
     static func questionForm(_ tool: ToolCall, agentState: JSONValue?) -> InlineQuestionForm? {
         switch tool.name {
         case "AskUserQuestion": InlineQuestionForm.askUserQuestion(tool)
-        case "request_user_input", "question": InlineQuestionForm.requestUserInput(tool, communication: AgentCommunications.form(agentState, toolUseId: tool.callId))
+        case "request_user_input": InlineQuestionForm.requestUserInput(tool, communication: AgentCommunications.form(agentState, toolUseId: tool.callId))
+        case "question": InlineQuestionForm.requestUserInput(tool, communication: AgentCommunications.form(agentState, toolUseId: tool.callId)) // addons: OpenCode's question
         default: nil
         }
     }
