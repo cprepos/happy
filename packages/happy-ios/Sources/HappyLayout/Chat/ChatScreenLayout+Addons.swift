@@ -18,14 +18,14 @@ extension LegacyChatScreenLayout {
     /// How far the composer moves down so the line fits above its card: 0
     /// with no line, or with room enough.
     static func liveBrowserLift(_ input: Input) -> CGFloat {
-        guard let card = input.composerCard, let lineHeight = ChatStatusLineLayout.height(browser: input.browser) else { return 0 }
+        guard let card = input.composerCard, let lineHeight = ChatStatusLineLayout.height(voice: nil, browser: input.browser) else { return 0 }
         return max(0, lineHeight - card.minY)
     }
 
     /// The line's row, standing on the card of the composer at `composer`.
     static func liveBrowserRow(_ input: Input, composer: CGRect) -> ChatStatusLineLayout.Row? {
         input.composerCard.flatMap { card in
-            ChatStatusLineLayout(above: card.offsetBy(dx: composer.minX, dy: composer.minY), browser: input.browser)?.browser
+            ChatStatusLineLayout(above: card.offsetBy(dx: composer.minX, dy: composer.minY), voice: nil, browser: input.browser)?.browser
         }
     }
 }

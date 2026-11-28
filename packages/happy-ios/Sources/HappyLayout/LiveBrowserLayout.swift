@@ -3,33 +3,38 @@ import Foundation
 import CoreGraphics
 #endif
 
-/// The status line over a chat's composer card: the red live-browser line
-/// on the right, its dot on the card's right edge, in the row's font,
-/// centre and height (`AgentInputLayout.Metrics`).
+/// The status line over a chat's composer card: the blue voice line on the
+/// left, 16 in, and the red live-browser line on the right, its dot on the
+/// card's right edge. Both share the row's font, centre and height
+/// (`AgentInputLayout.Metrics`); where they would meet, the voice text
+/// gives way, 12 short of the browser text.
 ///
-///     ┌                                    Live browser · Watching ● ┐
+///     ┌ ● Voice Assistant · Listening …      Live browser · Watching ● ┐
 ///     ├ card ──────────────────────────────────────────────────────────┤
 public struct ChatStatusLineLayout: Equatable, Sendable {
     public typealias Row = AgentInputLayout.StatusRow
+    /// The least room between the voice text and the browser text.
+    public static let voiceGap: CGFloat = 12
 
     public var frame: CGRect
+    public var voice: Row?
     /// The red line; its `frame` is its tap target, the row's height from
     /// its text to the card's edge.
     public var browser: Row?
 
-    /// The row's height for this text; nil when it doesn't show.
-    public static func height(browser: CGSize?) -> CGFloat? {
+    /// The row's height for these texts; nil when neither shows.
+    public static func height(voice: CGSize?, browser: CGSize?) -> CGFloat? {
         typealias M = AgentInputLayout.Metrics
-        guard let browser else { return nil }
+        guard voice != nil || browser != nil else { return nil }
         let dotBox = M.statusDotSize + M.statusDotMarginTop
-        let group = max(dotBox, browser.height)
+        let group = max(dotBox, voice?.height ?? 0, browser?.height ?? 0)
         return max(M.statusMinHeight, group + M.statusPaddingBottom)
     }
 
     /// The row from `x`, `y`, as wide as the card under it.
-    public init?(x: CGFloat, y: CGFloat, width: CGFloat, browser: CGSize?) {
+    public init?(x: CGFloat, y: CGFloat, width: CGFloat, voice: CGSize?, browser: CGSize?) {
         typealias M = AgentInputLayout.Metrics
-        guard let text = browser, let height = Self.height(browser: browser) else { return nil }
+        guard let height = Self.height(voice: voice, browser: browser) else { return nil }
         let dotBox = M.statusDotSize + M.statusDotMarginTop
         let group = height - M.statusPaddingBottom
         let groupY = y + (height - M.statusPaddingBottom - group) / 2
@@ -38,19 +43,35 @@ public struct ChatStatusLineLayout: Equatable, Sendable {
         let right = x + width
         frame = CGRect(x: x, y: y, width: width, height: height)
 
-        let dot = CGRect(x: right - M.statusDotSize, y: dotY, width: M.statusDotSize, height: M.statusDotSize)
-        let textWidth = min(text.width, max(0, dot.minX - M.statusDotGap - left))
-        let textRect = CGRect(x: dot.minX - M.statusDotGap - textWidth, y: groupY + (group - text.height) / 2, width: textWidth, height: text.height)
-        self.browser = Row(
-            frame: CGRect(x: textRect.minX, y: y, width: right - textRect.minX, height: height),
-            dot: dot, text: textRect
-        )
+        if let text = browser {
+            let dot = CGRect(x: right - M.statusDotSize, y: dotY, width: M.statusDotSize, height: M.statusDotSize)
+            let textWidth = min(text.width, max(0, dot.minX - M.statusDotGap - left))
+            let textRect = CGRect(x: dot.minX - M.statusDotGap - textWidth, y: groupY + (group - text.height) / 2, width: textWidth, height: text.height)
+            self.browser = Row(
+                frame: CGRect(x: textRect.minX, y: y, width: right - textRect.minX, height: height),
+                dot: dot, text: textRect
+            )
+        } else {
+            self.browser = nil
+        }
+
+        if let text = voice {
+            let textX = left + M.statusDotSize + M.statusDotGap
+            let limit = self.browser.map { $0.text.minX - Self.voiceGap } ?? (right - M.statusPaddingH)
+            self.voice = Row(
+                frame: frame,
+                dot: CGRect(x: left, y: dotY, width: M.statusDotSize, height: M.statusDotSize),
+                text: CGRect(x: textX, y: groupY + (group - text.height) / 2, width: min(text.width, max(0, limit - textX)), height: text.height)
+            )
+        } else {
+            self.voice = nil
+        }
     }
 
     /// The row standing on `card`.
-    public init?(above card: CGRect, browser: CGSize?) {
-        guard let height = Self.height(browser: browser) else { return nil }
-        self.init(x: card.minX, y: card.minY - height, width: card.width, browser: browser)
+    public init?(above card: CGRect, voice: CGSize?, browser: CGSize?) {
+        guard let height = Self.height(voice: voice, browser: browser) else { return nil }
+        self.init(x: card.minX, y: card.minY - height, width: card.width, voice: voice, browser: browser)
     }
 }
 
@@ -79,8 +100,8 @@ public struct ChatStatusLineLayout: Equatable, Sendable {
 /// than small (`Idiom`).
 ///
 /// A bottom corner keeps its right or left edge on the composer card's and
-/// its bottom 8 over `anchor`: the status line's top or the keyboard's,
-/// whichever is highest. A top corner keeps 8 under the
+/// its bottom 8 over `anchor`: the status line's top, the voice strip's or
+/// the keyboard's, whichever is highest. A top corner keeps 8 under the
 /// safe area.
 ///
 /// Between and beyond the presets the size is continuous: a grip flush

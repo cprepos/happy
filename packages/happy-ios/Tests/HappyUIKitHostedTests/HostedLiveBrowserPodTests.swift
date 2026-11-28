@@ -56,7 +56,7 @@ final class HostedLiveBrowserPodTests: XCTestCase {
             let size = view.bounds.size
             let cardFrame = CGRect(x: 8, y: size.height - view.safeAreaInsets.bottom - 56, width: size.width - 16, height: 56)
             card.frame = cardFrame
-            let line = ChatStatusLineLayout(above: cardFrame, browser: dock.indicator.textSize)
+            let line = ChatStatusLineLayout(above: cardFrame, voice: nil, browser: dock.indicator.textSize)
             dock.indicator.place(line?.browser)
             dock.layoutPlayer(card: cardFrame, anchor: line?.frame.minY ?? cardFrame.minY)
         }

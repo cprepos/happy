@@ -28,7 +28,8 @@ struct LiveBrowserConnection: Sendable {
 ///   that link hasn't ended;
 /// - the floating player over the composer, opened from the line or a
 ///   chip, or on its own when the agent needs the person;
-/// - the full screen, with Take control and Release control.
+/// - the full screen, with Take control and Release control;
+/// - the voice sheet, taken down to its strip while the player shows.
 ///
 /// A Happy CLI chat also asks the bridge for its link by the session
 /// (`lookUp(key:)`, `LiveBrowserChatWatch`) while it shows: what that
@@ -65,8 +66,8 @@ final class LiveBrowserDock: NSObject {
     /// Made to decide its own computer (`route(_:through:)`): no link is
     /// shown before it has.
     private(set) var routesItself = false
-    /// The line came, went or changed its words: the host lays out again
-    /// (and measures the composer again).
+    /// The line came, went or changed its words, or the voice strip moved:
+    /// the host lays out again (and measures the composer again).
     var onLayoutChange: (() -> Void)?
 
     private(set) var feed: LiveBrowserFeed?
@@ -173,6 +174,7 @@ final class LiveBrowserDock: NSObject {
         indicator.addAction(UIAction { [weak self] _ in self?.openPlayer() }, for: .touchUpInside)
         indicator.onDismiss = { [weak self] in self?.dismissWait() }
         approvalBar.onDecide = { [weak self] approval, approve in self?.decide(approval, approve: approve) }
+        NotificationCenter.default.addObserver(self, selector: #selector(voiceSheetChanged), name: .voiceSheetChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appBackgrounded), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appForegrounded), name: UIApplication.willEnterForegroundNotification, object: nil)
     }
@@ -430,6 +432,7 @@ final class LiveBrowserDock: NSObject {
 
     /// Where the player goes, in the host view's coordinates: the card's
     /// frame and the highest of the status line's top, the keyboard's.
+    /// The voice strip's top is added here.
     func layoutPlayer(card: CGRect, anchor: CGFloat) {
         placed = (card, anchor)
         layoutApprovalBar(card: card, anchor: anchor)
@@ -440,8 +443,8 @@ final class LiveBrowserDock: NSObject {
         player.apply(layout)
     }
 
-    /// The approval bar over the composer, on the status line, while an
-    /// approval waits or yolo's words show.
+    /// The approval bar over the composer, on the status line (and the
+    /// voice strip), while an approval waits or yolo's words show.
     private func layoutApprovalBar(card: CGRect, anchor: CGFloat) {
         guard let view = host?.viewIfLoaded else { return }
         guard approvalBar.hasContent else {
@@ -449,16 +452,18 @@ final class LiveBrowserDock: NSObject {
             return
         }
         if approvalBar.superview !== view { view.addSubview(approvalBar) }
+        let strip = VoiceCoordinator.shared.sheetTop(in: view)
         let layout = LiveBrowserApprovalBarLayout(size: view.bounds.size, safeArea: LayoutInsets(view.safeAreaInsets),
-                                                  place: .chat(card: card, anchor: anchor))
+                                                  place: .chat(card: card, anchor: LiveBrowserDockLayout.anchor(anchor, strip)))
         approvalBar.place(layout)
         approvalBarTop = layout.anchor(height: approvalBar.bounds.height, expanded: approvalBar.expanded)
     }
 
     private func playerLayout(in view: UIView, card: CGRect, anchor: CGFloat) -> LiveBrowserDockLayout {
-        LiveBrowserDockLayout(.init(
+        let strip = VoiceCoordinator.shared.sheetTop(in: view)
+        return LiveBrowserDockLayout(.init(
             size: view.bounds.size, safeArea: LayoutInsets(view.safeAreaInsets), card: card,
-            anchor: LiveBrowserDockLayout.anchor(anchor, approvalBarTop), corner: corner, big: big, idiom: isPhone ? .phone : .pad,
+            anchor: LiveBrowserDockLayout.anchor(anchor, strip, approvalBarTop), corner: corner, big: big, idiom: isPhone ? .phone : .pad,
             width: width, aspect: frameAspect
         ))
     }
@@ -609,12 +614,18 @@ final class LiveBrowserDock: NSObject {
         for controller in fullScreen?.viewControllers ?? [] { (controller as? LiveBrowserFullScreenItems)?.update(feed?.phase.state, held: holdsControl) }
     }
 
+    @objc private func voiceSheetChanged() {
+        guard player != nil else { return }
+        onLayoutChange?()
+    }
+
     // MARK: The player
 
     /// From the line, a chip, or the agent asking: the player over the
-    /// composer.
+    /// composer, the voice sheet down to its strip.
     func openPlayer() {
         guard let feed, host?.viewIfLoaded != nil else { return }
+        VoiceCoordinator.shared.minimizeSheet()
         chatWatch?.eager = true
         if let player {
             player.pulse()
@@ -801,8 +812,8 @@ final class LiveBrowserDock: NSObject {
 
     // MARK: Full screen
 
-    /// The live page full screen over everything; `taking`, control
-    /// taken first and noVNC opened.
+    /// The live page full screen over everything, the voice sheet
+    /// included; `taking`, control taken first and noVNC opened.
     func presentFullScreen(taking: Bool) {
         guard let feed, !busy else { return }
         guard let connection = connect() else { return alert(Strings.LiveBrowser.title, Strings.LiveBrowser.unavailable) }

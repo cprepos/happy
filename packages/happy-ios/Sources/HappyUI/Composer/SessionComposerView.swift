@@ -43,7 +43,7 @@ private let logger = Logger(subsystem: "engineering.happy", category: "composer"
 final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegate {
     weak var composerDelegate: (any ChatComposerDelegate)?
 
-    private var environment: ChatComposerEnvironment
+    private(set) var environment: ChatComposerEnvironment // addons: read by +Addons
     private let card: AgentInputCardView
 
     var hasPermissionMenu: Bool { card.configuration.permission?.menu != nil }
@@ -178,6 +178,7 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
         // drawn (docs/DYNAMIC-TYPE.md).
         traitOverrides.followsTextSize = true
 
+        installVoiceStatus() // addons: the relay voice's blue row (+Addons)
         card.delegate = self
         addSubview(card)
         images.host = { [weak self] in self?.hostViewController }
@@ -477,6 +478,7 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
             paddingH: paddingH,
             maxContentWidth: maxContentWidth,
             screenWidth: screenWidth,
+            statusText: voiceStatusText, // addons
             panel: card.panelInput(width: innerWidth),
             usageWeek: usage?.weekPercent == nil ? nil : weekSize,
             usageContext: usage?.context == nil ? nil : contextButton.labelSize,
@@ -489,6 +491,7 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
         // Normally caught when the screen asks for the height.
         followWindowLater()
         let layout = layout(width: bounds.width)
+        layoutVoiceStatus(layout.status) // addons
         card.setLayoutFrame(layout.card)
         if let week = layout.usage?.week {
             // The menu trigger is padded out 10 and pulled back in.
@@ -1094,7 +1097,7 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
         host.present(alert, animated: true)
     }
 
-    private var hostViewController: UIViewController? {
+    var hostViewController: UIViewController? { // addons: read by +Addons
         var responder: UIResponder? = self
         while let next = responder?.next {
             if let controller = next as? UIViewController {
@@ -1107,10 +1110,11 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
 
     // MARK: Status and usage
 
-    private func applyDetails() {
+    func applyDetails() { // addons: read by +Addons
         let scale = textScale
         detailsScale = scale
         let style = scale.map { TextStyles.composerStatus.scaled($0) } ?? TextStyles.composerStatus
+        applyVoiceStatus(style) // addons
         // The session's own status is the header's (`headerStatus`).
         if let percent = usage?.weekPercent {
             weekLabel.attributedText = style.attributedString(Strings.Composer.percentWeek(percent), color: UIColor(Palette.textSecondary))
@@ -1136,7 +1140,7 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
 
     private func applyDetailsAlpha() {
         let alpha: CGFloat = detailsVisible ? 1 : 0
-        for view in [weekButton, contextButton] as [UIView] {
+        for view in [weekButton, contextButton] + voiceStatusViews as [UIView] { // addons
             view.alpha = alpha
         }
     }

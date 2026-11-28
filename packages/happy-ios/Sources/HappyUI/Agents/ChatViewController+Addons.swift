@@ -110,7 +110,7 @@ extension ChatViewController {
     /// The red live-browser line stands on the card, its dot at the
     /// card's right edge; the list and the jump button keep above it.
     func placeLiveLine(above card: CGRect) -> ChatStatusLineLayout? {
-        let line = ChatStatusLineLayout(above: card, browser: liveDock.indicator.textSize)
+        let line = ChatStatusLineLayout(above: card, voice: nil, browser: liveDock.indicator.textSize)
         liveDock.indicator.place(line?.browser)
         return line
     }

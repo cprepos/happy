@@ -8,7 +8,7 @@ import XCTest
 
 /// One chat's live browser, as `LiveBrowserDock` shows it: the red line on
 /// the card, the player over the composer, full screen with Take control
-/// and Release control, and the chips.
+/// and Release control, the chips, and the voice sheet's strip.
 @MainActor
 final class HostedLiveBrowserTests: XCTestCase {
     private let id = "3f9a1c0e5b7d42e8a6c1f09b2d4e7a35"
@@ -52,7 +52,7 @@ final class HostedLiveBrowserTests: XCTestCase {
             let size = view.bounds.size
             cardFrame = CGRect(x: 8, y: size.height - view.safeAreaInsets.bottom - 56, width: size.width - 16, height: 56)
             card.frame = cardFrame
-            line = ChatStatusLineLayout(above: cardFrame, browser: dock.indicator.textSize)
+            line = ChatStatusLineLayout(above: cardFrame, voice: nil, browser: dock.indicator.textSize)
             dock.indicator.place(line?.browser)
             dock.layoutPlayer(card: cardFrame, anchor: line?.frame.minY ?? cardFrame.minY)
         }
@@ -541,6 +541,69 @@ final class HostedLiveBrowserTests: XCTestCase {
         XCTAssertEqual(chips.count, 1)
         XCTAssertEqual(chips.first?.link, link)
         XCTAssertEqual(chips.first?.frame.height, 44)
+    }
+
+    // MARK: The voice strip
+
+    func testTheVoiceSheetMinimizesToAStrip() async throws {
+        let host = UIViewController()
+        host.view.backgroundColor = .systemBackground
+        let window = hostedKeyWindow(in: try await hostedActiveScene(), root: host)
+        defer { window.isHidden = true }
+        let voice = VoiceCoordinator.shared
+        voice.show(from: host)
+        try await until { host.presentedViewController != nil && host.presentedViewController?.isBeingPresented == false }
+        let navigation = try XCTUnwrap(host.presentedViewController as? UINavigationController)
+        let sheet = try XCTUnwrap(navigation.sheetPresentationController)
+        XCTAssertEqual(sheet.detents.map(\.identifier), [.voiceStrip, .medium, .large])
+        XCTAssertEqual(sheet.largestUndimmedDetentIdentifier, .voiceStrip, "the chat under the strip stays live")
+        XCTAssertEqual(sheet.selectedDetentIdentifier, .medium)
+
+        var changes = 0
+        let observer = NotificationCenter.default.addObserver(forName: .voiceSheetChanged, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { changes += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        voice.minimizeSheet()
+        XCTAssertEqual(sheet.selectedDetentIdentifier, .voiceStrip)
+        XCTAssertGreaterThan(changes, 0)
+        try await Task.sleep(for: .milliseconds(600))
+        let top = try XCTUnwrap(voice.sheetTop(in: host.view))
+        XCTAssertEqual(top, host.view.bounds.maxY - host.view.safeAreaInsets.bottom - VoiceStatusViewController.stripHeight, accuracy: 0.5)
+        XCTAssertEqual(navigation.presentationController?.presentedView?.frame.minY ?? 0, top, accuracy: 40, "the strip is where it says")
+        try screenshot(window, name: "voice-strip")
+
+        // The strip's tap: half height again.
+        voice.expandSheet()
+        XCTAssertEqual(sheet.selectedDetentIdentifier, .medium)
+        host.dismiss(animated: false)
+        try await until { host.presentedViewController == nil }
+        XCTAssertNil(voice.sheetTop(in: host.view))
+    }
+
+    func testTheVoiceStripStaysUnderThePlayer() async throws {
+        let daemon = BrowserDaemon()
+        await daemon.setLiveStatus("watching")
+        let (host, window) = try await makeHost(daemon)
+        defer { window.isHidden = true; host.dock.update(link: nil) }
+        let voice = VoiceCoordinator.shared
+        voice.show(from: host)
+        try await until { host.presentedViewController?.isBeingPresented == false }
+        let sheet = try XCTUnwrap(host.presentedViewController?.sheetPresentationController)
+        host.dock.update(link: LiveBrowserLink(id: id))
+        try await until { host.dock.indicator.text != nil && host.dock.indicator.isHidden == false }
+        // The player opened: the sheet down to its strip, the player above it.
+        host.dock.openPlayer()
+        XCTAssertEqual(sheet.selectedDetentIdentifier, .voiceStrip)
+        try await Task.sleep(for: .milliseconds(600))
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        let strip = try XCTUnwrap(voice.sheetTop(in: host.view))
+        let player = try XCTUnwrap(host.dock.player)
+        XCTAssertEqual(player.frame.maxY, min(strip, host.line?.frame.minY ?? .greatestFiniteMagnitude) - 8, accuracy: 0.5)
+        try screenshot(window, name: "voice-strip-player")
+        host.dismiss(animated: false)
+        try await until { host.presentedViewController == nil }
     }
 
     // MARK: The big player
