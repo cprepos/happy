@@ -28,7 +28,7 @@ import aiohttp
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from e2e_fake_app import DEFAULT_ENV, load_env, synthesize  # noqa: E402
+from e2e_common import DEFAULT_ENV, load_env, synthesize  # noqa: E402
 
 WINDOW_MS = 10
 # A window counts as speech at this fraction of the clip's peak, and the gap behind the

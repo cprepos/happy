@@ -51,7 +51,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from e2e_fake_app import SPEECH_RMS, Checks, Mic, load_env, norm_words, similarity, synthesize  # noqa: E402
+from e2e_common import SPEECH_RMS, Checks, Mic, load_env, norm_words, similarity, synthesize  # noqa: E402
 from happy_voice import elevenlabs_protocol as el  # noqa: E402
 
 DEFAULT_ENV = HERE.parents[2] / "selfhost" / ".env.voice"

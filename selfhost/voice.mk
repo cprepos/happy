@@ -3,36 +3,31 @@
 #
 #   make voice-keys    generate .env.voice (LiveKit key pair) from .env.voice.example if missing
 #   make voice-build   build the local STT image
-#   make voice-up      start livekit, stt, tts, voice-agent (detached). The LLM is the host coder
-#                      stack's virtual `coder` on agentgateway (systemd, port 8903); the old
-#                      local voice LLM is opt-in: make voice-up SVC=llm
+#   make voice-up      start the prep-ml GPU stt and tts copies (detached; not on the call path,
+#                      which uses prep-air's). The LLM is the host coder stack's virtual `coder`
+#                      on agentgateway (systemd, port 8903); the old local voice LLM is opt-in:
+#                      make voice-up SVC=llm
 #   make voice-down    stop and remove the voice containers (volumes and model cache kept)
 #   make voice-status  container state, health of prep-air's livekit/stt/tts/agent, GPU memory
 #   make voice-logs    follow logs (SVC=llm to pick one service)
 #   make voice-smoke   end-to-end smoke test of every service (see scripts/voice-smoke.sh)
 #   make voice-try     browser test page (TTS, STT, full turn) on http://127.0.0.1:8897 (loopback only)
-#   make voice-agent-up    build and (re)start only the voice-agent worker (other services untouched)
-#   make voice-agent-logs  follow the voice-agent worker logs
-#   make voice-agent-e2e   headless fake-app conversation against the running worker (tests/e2e_fake_app.py)
-#   make voice-agent-e2e-el  the same against the ElevenLabs-protocol worker, acting as the Swift SDK
+#   make voice-agent-e2e-el  conversation against the running worker, acting as the ElevenLabs Swift SDK
 #                          (tests/e2e_elevenlabs_sdk.py); VOICE_AGENT_E2E_EL_ARGS="--scenario compaction ..."
 #   make voice-agent-test  the worker's unit tests (tests/test_units.py, no services needed);
 #                          VOICE_AGENT_TEST_ARGS=... extra pytest flags, e.g. "-k compaction"
 #   make voice-tts-lead-sweep  measure Kokoro's pre-speech lead per voice (tests/tts_lead_sweep.py)
-#   make voice-stream-e2e  same idea through happy-server's /v1/voice/stream (scripts/voice-stream-e2e.mjs):
-#                          end-of-speech -> first agent audio and downlink jitter. Token: HAPPY_TOKEN or
-#                          ~/.happy/access.key. VOICE_STREAM_URL=... to target another server, VOICE_STREAM_ARGS=... extra flags
 
 VOICE_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 VOICE_ENV := $(VOICE_DIR)/.env.voice
 VOICE_COMPOSE := docker compose -p happy-voice -f $(VOICE_DIR)/compose.voice.yml --env-file $(VOICE_ENV)
 SVC ?=
-# LiveKit, STT, TTS and the voice-agent worker run on prep-air (selfhost/mac-voice). voice-status
+# LiveKit, STT, TTS and the voice agent worker (com.happy.voice-agent-el) run on prep-air (selfhost/mac-voice). voice-status
 # probes it over the LAN and checks the launchd jobs over ssh (an operator check, not the app).
 VOICE_MAC ?= 192.168.2.56
 VOICE_MAC_SSH ?= prep-air
 
-.PHONY: voice-keys voice-build voice-up voice-down voice-status voice-logs voice-smoke voice-try voice-agent-up voice-agent-logs voice-agent-e2e voice-agent-e2e-el voice-stream-e2e voice-agent-venv voice-tts-lead-sweep voice-agent-test
+.PHONY: voice-keys voice-build voice-up voice-down voice-status voice-logs voice-smoke voice-try voice-agent-e2e-el voice-agent-venv voice-tts-lead-sweep voice-agent-test
 
 VOICE_TRY_VENV ?= $(HOME)/.cache/happy-voice-try-venv
 # 8899 was the old default; the host's agentgateway took it (it serves the virtual `coder`).
@@ -72,12 +67,12 @@ voice-status: $(VOICE_ENV)
 	check stt  http://$(VOICE_MAC):$${STT_PORT:-8090}/health; \
 	check tts  http://$(VOICE_MAC):$${TTS_PORT:-8880}/health; \
 	check llm  $${VOICE_LLM_BASE_URL:-http://127.0.0.1:8903/v1}/models
-	@printf '%-8s %-32s ' agent "$(VOICE_MAC_SSH):com.happy.voice-agent"; \
+	@printf '%-8s %-32s ' agent "$(VOICE_MAC_SSH):com.happy.voice-agent-el"; \
 	ssh -o BatchMode=yes -o ConnectTimeout=5 $(VOICE_MAC_SSH) \
-	  'launchctl print gui/$$(id -u)/com.happy.voice-agent 2>/dev/null | grep -qE "^[[:space:]]+state = running" && curl -fsS -m 3 http://127.0.0.1:$${VOICE_AGENT_HTTP_PORT:-8791}/ >/dev/null && echo OK || echo DOWN' 2>/dev/null || echo "DOWN (ssh)"
-	@printf '%-8s %-32s ' lk-job "$(VOICE_MAC_SSH):com.openclaw.livekit"; \
+	  'launchctl print gui/$$(id -u)/com.happy.voice-agent-el 2>/dev/null | grep -qE "^[[:space:]]+state = running" && curl -fsS -m 3 http://127.0.0.1:8792/ >/dev/null && echo OK || echo DOWN' 2>/dev/null || echo "DOWN (ssh)"
+	@printf '%-8s %-32s ' lk-job "$(VOICE_MAC_SSH):com.happy.livekit"; \
 	ssh -o BatchMode=yes -o ConnectTimeout=5 $(VOICE_MAC_SSH) \
-	  'launchctl print gui/$$(id -u)/com.openclaw.livekit 2>/dev/null | grep -qE "^[[:space:]]+state = running" && echo OK || echo DOWN' 2>/dev/null || echo "DOWN (ssh)"
+	  'launchctl print gui/$$(id -u)/com.happy.livekit 2>/dev/null | grep -qE "^[[:space:]]+state = running" && echo OK || echo DOWN' 2>/dev/null || echo "DOWN (ssh)"
 	@nvidia-smi --query-gpu=index,name,memory.used,memory.total,utilization.gpu --format=csv,noheader
 
 voice-logs: $(VOICE_ENV)
@@ -105,12 +100,6 @@ voice-try: $(VOICE_ENV)
 VOICE_AGENT_DIR := $(abspath $(VOICE_DIR)/../packages/happy-voice-agent)
 VOICE_AGENT_VENV ?= $(HOME)/.cache/happy-voice-agent-e2e-venv
 
-voice-agent-up: $(VOICE_ENV)
-	$(VOICE_COMPOSE) up -d --build --no-deps voice-agent
-
-voice-agent-logs: $(VOICE_ENV)
-	$(VOICE_COMPOSE) logs -f --tail=200 voice-agent
-
 voice-agent-venv:
 	@if [ ! -x "$(VOICE_AGENT_VENV)/bin/python" ]; then \
 		echo "== creating $(VOICE_AGENT_VENV)"; \
@@ -133,11 +122,6 @@ voice-agent-test: voice-agent-venv
 	fi
 	cd $(VOICE_AGENT_DIR) && "$(VOICE_AGENT_VENV)/bin/python" -I -m pytest -q -p no:cacheprovider tests/test_units.py $(VOICE_AGENT_TEST_ARGS)
 
-# e.g. make voice-agent-e2e VOICE_AGENT_E2E_ARGS="--dump-audio-native /tmp/agent.wav"
-VOICE_AGENT_E2E_ARGS ?=
-voice-agent-e2e: $(VOICE_ENV) voice-agent-venv
-	"$(VOICE_AGENT_VENV)/bin/python" $(VOICE_AGENT_DIR)/tests/e2e_fake_app.py --env $(VOICE_ENV) $(VOICE_AGENT_E2E_ARGS)
-
 # e.g. make voice-agent-e2e-el VOICE_AGENT_E2E_EL_ARGS="--livekit ws://192.168.2.56:7880"
 VOICE_AGENT_E2E_EL_ARGS ?=
 # VOICE_AGENT_E2E_EL_TOKEN_URL=<apiEndpoint> takes the token from the ElevenLabs-compatible server
@@ -152,9 +136,3 @@ voice-agent-e2e-el: $(VOICE_ENV) voice-agent-venv
 VOICE_TTS_SWEEP_ARGS ?=
 voice-tts-lead-sweep: $(VOICE_ENV) voice-agent-venv
 	"$(VOICE_AGENT_VENV)/bin/python" $(VOICE_AGENT_DIR)/tests/tts_lead_sweep.py --env $(VOICE_ENV) $(VOICE_TTS_SWEEP_ARGS)
-
-# Needs happy-server with the /v1/voice/stream route; exits 2 with a clear message when it is missing.
-VOICE_STREAM_URL ?= wss://happy.girthbass.duckdns.org/v1/voice/stream
-VOICE_STREAM_ARGS ?=
-voice-stream-e2e:
-	node $(VOICE_DIR)/scripts/voice-stream-e2e.mjs --url $(VOICE_STREAM_URL) $(VOICE_STREAM_ARGS)
