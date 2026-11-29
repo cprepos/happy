@@ -891,6 +891,9 @@ export function createPodManager({
                     continue;
                 }
             }
+            const why = !rec ? 'not recorded as assigned' : !chat ? 'its chat is not known' : rec.podId !== l.pod_id ? 'another pod than recorded'
+                : !running ? 'not running' : chat.podId !== l.pod_id ? 'its chat names another pod' : 'not ready';
+            log(`pod reconcile: slot ${l.slot}: stopping it (${why})`);
             await launcher.call('stop', { slot: l.slot }).catch((err) => log(`pod reconcile: stopping slot ${l.slot} failed: ${short(err)}`));
             removed++;
         }
@@ -899,7 +902,7 @@ export function createPodManager({
         // Loaded asleep from chats.json but still naming the slot it had: not any more.
         for (const chat of chats.values()) if (chat.state !== 'running' && chat.slot !== null) { chat.slot = null; chat.podId = null; }
         persist();
-        if (adopted || removed) log(`pod reconcile: adopted ${adopted}, removed ${removed}`);
+        log(`pod reconcile: the launcher lists ${(listed.pods || []).length} pod(s), ${known.size} recorded as assigned; adopted ${adopted}, removed ${removed}`);
         return { adopted, removed };
     }
 
