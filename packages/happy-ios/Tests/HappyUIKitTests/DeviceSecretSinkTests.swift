@@ -183,7 +183,11 @@ final class TypeIntoViewerSinkTests: XCTestCase {
 
     func testLeavesTheCredentialHeld() async throws {
         let c = credential()
-        try await TypeIntoViewerSink(target: FakeRemoteTextTarget()).deliver(c, field: .password)
+        // Held here: the sink keeps its viewer only weakly, so a temporary
+        // would be gone (targetGone) before the delivery.
+        let target = FakeRemoteTextTarget()
+        try await TypeIntoViewerSink(target: target).deliver(c, field: .password)
+        XCTAssertEqual(target.events, [.typed("hunter2")])
         // Wiping is the flow's job, after the whole delivery.
         XCTAssertTrue(c.has(.password))
     }
