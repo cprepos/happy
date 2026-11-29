@@ -25,7 +25,7 @@ hive         browser-controller    -                      browser_stack      bro
 hive         browser-node          -                      browser_stack      browser_svc     the shared browser; recreated when its image or compose config changed
 hive         browser-bridge        -                      browser_stack      browser_svc     through make browser-bridge-restart; pods stay and are adopted
 hive         browser-pods          -                      browser_stack      browser_pods    each chat pod, via the bridge, same session id and tabs
-# hive       happy-agent           make:agent-build-all   agent              agent           the Happy Agent built from this repo (agent.mk): restart_agent/check_agent go here
+hive         happy-agent           make:agent-build-all   agent              agent           container happy-agent (run-container.sh: --init, --pid host): bounded drain, the linux-x64 build, a new container
 hive         agent-browser-mcp     -                      stdio_mcps         stdio_mcp       the Happy Agent daemon child bridge/mcp.mjs: SIGTERM once idle, the agent starts it again
 hive         agent-vault-mcp       -                      stdio_mcps         stdio_mcp       the Happy Agent daemon child vault-mcp/mcp.mjs
 hive         gateway-browser-mcp   -                      stdio_mcps         stdio_mcp       agentgateway child bridge/mcp.mjs, one per LAN session (respawned by the next session)
@@ -38,4 +38,5 @@ mac          voice-stt             -                      mac_voice          voi
 mac          voice-tts             -                      mac_voice          voice           com.happy.voice-tts: the snapshot code, the venv in ~/happy
 mac          voice-agent           -                      mac_voice          voice           com.happy.voice-agent: the snapshot code, VOICE_AGENT_VENV in ~/happy
 node         mcp-gateway-client    -                      gateway_client     gateway_client  browser-stack/client + identity into ~/.local/share/browser-stack, then a tools/list probe of the LAN gateway :8904
+node         happy-agent           make:agent-build-all   agent              agent           unit happy-agent (Linux) / com.happy.agent-daemon (Mac): bounded drain, the build scp'd from the hive, a restart; after the gateway client so its new children load the new copy
 all          external           -                      report             external        not built from this repo: reported only

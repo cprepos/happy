@@ -61,7 +61,15 @@
 #                                    NOPASSWD sudo rule, else NOT READY: BLOCKED), the happy-filler review
 #                                    gate (NOT READY with the filler-install command until installed), and
 #                                    on every node the MCP gateway client (installed from the snapshot,
-#                                    then probed against the LAN gateway). A piece still busy after its wait
+#                                    then probed against the LAN gateway), and on every host the Happy Agent
+#                                    daemon: a bounded happy-agent drain (AGENT_WAIT s), the build from
+#                                    dist/bin (scp from the hive on a node; the old binary to
+#                                    ~/happy/trash/<ts>_happy-agent/), then a restart (the hive: a new
+#                                    container from happy-agent/run-container.sh, --init and --pid host; a
+#                                    Linux node: systemctl --user; a Mac: launchctl kickstart), checked for
+#                                    -v, status, its ports and its stdio children. Still busy after the drain
+#                                    wait: NOT READY, and a detached finisher restarts it once drained (a
+#                                    draining daemon takes no new work). A piece still busy after its wait
 #                                    is left running and reported NOT READY (host, piece, why); FORCE=1
 #                                    restarts it anyway (never SIGKILL). ONLY="svc ..." restricts the run to
 #                                    those registry services. Without CONFIRM=1: the plan.
@@ -83,7 +91,7 @@
 #                                    restarting). Prints its pid and log, exits 0. First the up-front list:
 #                                    every step and, per host, every service of services.reg. Then, in
 #                                    order, stopping at the first failure: hive-build, agent-build (make
-#                                    agent-build-all once agent.mk is included; until then "pending"),
+#                                    agent-build-all: both targets, skipped in seconds when unchanged),
 #                                    hive-repoint of the hive, hive-server, hive-rollout + hive-repoint of
 #                                    NODES, hive-services (the hive and NODES; the browser stack per
 #                                    BROWSER_RESTART, gracefully by default), hive-relaunch-chats on the
@@ -100,7 +108,8 @@
 #
 # Variables: NODES (default "prep-air prep-max"), DRY_RUN, SWITCH, CHATS, CONFIRM, SELF (default 1),
 # FORCE (1: restart busy pieces without waiting for them to be idle), ONLY (registry services only),
-# BROWSER_WAIT (seconds each piece may take to become idle; default 120),
+# BROWSER_WAIT (seconds each piece may take to become idle; default 120), AGENT_WAIT (seconds the
+# Happy Agent may take to drain; default 120), AGENT_FINISH (seconds its finisher waits; default 7200),
 # BROWSER_RESTART (always, the default: the whole browser stack, each piece once idle; changed: only
 # what changed, no per-chat pod),
 # HIVE_TERMINAL_WATCH (seconds hive-repoint watches a restarted daemon; default 60),
@@ -125,9 +134,11 @@ BROWSER_ONLY ?=
 FORCE ?= 0
 ONLY ?=
 BROWSER_WAIT ?= 120
+AGENT_WAIT ?= 120
+AGENT_FINISH ?= 7200
 HIVE_VARS = NODES="$(NODES)" DRY_RUN="$(DRY_RUN)" SWITCH="$(SWITCH)" CHATS="$(CHATS)" CONFIRM="$(CONFIRM)" \
 	SELF="$(SELF)" FOREGROUND="$(FOREGROUND)" HIVE_PROTECT="$(HIVE_PROTECT)" BROWSER_RESTART="$(BROWSER_RESTART)" \
-	FORCE="$(FORCE)" HIVE_ONLY="$(ONLY)" BROWSER_WAIT="$(BROWSER_WAIT)"
+	FORCE="$(FORCE)" HIVE_ONLY="$(ONLY)" BROWSER_WAIT="$(BROWSER_WAIT)" AGENT_WAIT="$(AGENT_WAIT)" AGENT_FINISH="$(AGENT_FINISH)"
 # update-all is real unless DRY_RUN is given on the command line or in the environment.
 UPDATE_DRY_RUN = $(if $(filter command line environment,$(origin DRY_RUN)),$(DRY_RUN),0)
 

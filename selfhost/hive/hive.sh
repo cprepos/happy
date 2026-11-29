@@ -373,6 +373,26 @@ services_hosts() {
     echo $hosts
 }
 
+# agent_vars: the Happy Agent build for node-services.sh (restart_agent, check_agent): VERSION,
+# dist/bin on the hive (a node scp's its target from there: dist is not in the snapshot) and each
+# target's sha256 (empty: not built), hashed once per hive.sh process.
+AGENT_DIST="$HIVE_SRC/packages/happy-agent/packages/happy-agent/dist/bin"
+agent_vars() {
+    local t f v
+    if [ ! -f "$TMP/agent.vars" ]; then
+        v="$(tr -d '[:space:]' < "$SELFHOST_DIR/happy-agent/VERSION" 2>/dev/null || true)"
+        {
+            printf "export HIVE_AGENT_VERSION='%s' HIVE_AGENT_DIST='%s' HIVE_HIVE_HOST='%s' HIVE_AGENT_WAIT='%s' HIVE_AGENT_FINISH='%s'\n" \
+                "$v" "$AGENT_DIST" "$HIVE_HOST" "${AGENT_WAIT:-120}" "${AGENT_FINISH:-7200}"
+            for t in linux-x64 darwin-arm64; do
+                f="$AGENT_DIST/happy-agent-$t"
+                printf "export HIVE_AGENT_SHA_%s='%s'\n" "$(echo "$t" | tr 'a-z-' 'A-Z_')" "$([ -f "$f" ] && sha256sum "$f" | awk '{print $1}')"
+            done
+        } > "$TMP/agent.vars"
+    fi
+    cat "$TMP/agent.vars"
+}
+
 # services_script HOST MODE EXPECT: node-services.sh for HOST, with its variables and the
 # registry (services.reg, comments dropped) in a quoted heredoc: no $(cat <<EOF), which bash
 # 3.2 mis-parses.
@@ -380,6 +400,7 @@ services_script() {
     local n="$1" mode="$2" expect="$3"
     echo "export HIVE_CONFIRM='$CONFIRM' HIVE_NODE_NAME='$n' HIVE_EXPECT_ID='$expect' HIVE_SERVICES_MODE='$mode'"
     echo "export HIVE_ONLY='${HIVE_ONLY:-}' HIVE_FORCE='${FORCE:-0}' HIVE_RUN_START='${HIVE_RUN_START:-0}' HIVE_BROWSER_WAIT='${BROWSER_WAIT:-120}'"
+    [ "$mode" = list ] || agent_vars
     if is_hive "$n"; then
         echo "export HIVE_ROLE=hive HIVE_SERVICES_SRC='$HIVE_SRC' HIVE_SELFHOST_DIR='$SELFHOST_DIR' HIVE_BROWSER_RESTART='$BROWSER_RESTART'"
     else
