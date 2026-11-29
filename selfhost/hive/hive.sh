@@ -349,6 +349,21 @@ cmd_relaunch() {
 # the snapshot (HIVE_EXPECT_ID); a node's voice jobs move onto ~/happy-hive/<id>. Each restarts
 # only if its code changed, then is checked healthy and on the new code.
 
+# Do two snapshot ids hold the same code? Yes when their patches match and the commits between
+# them change no path in HIVE_SCOPE (minus HIVE_EXCLUDE).
+same_scope_code() {
+    local a="$1" b="$2" ca cb p
+    [ "${a#*-}" = "${b#*-}" ] || return 1
+    ca="$(git -C "$HIVE_SRC" rev-parse -q --verify "${a%%-*}^{commit}" 2>/dev/null)" || return 1
+    cb="$(git -C "$HIVE_SRC" rev-parse -q --verify "${b%%-*}^{commit}" 2>/dev/null)" || return 1
+    local -a scope=() exclude=()
+    set -f
+    for p in $HIVE_SCOPE; do scope+=(":(glob)$p"); done
+    for p in $HIVE_EXCLUDE; do exclude+=(":(exclude,glob)**/$p" ":(exclude,glob)**/$p/**"); done
+    set +f
+    git -C "$HIVE_SRC" diff --quiet "$ca" "$cb" -- "${scope[@]}" "${exclude[@]}"
+}
+
 cmd_services() {
     local n rc=0 expect="${HIVE_EXPECT_ID:-}" tree
     snapshot_tree "$HIVE_SRC"
@@ -358,6 +373,12 @@ cmd_services() {
     [ -n "$expect" ] || die "the hive's ~/happy-hive/current has no stamp: make hive-build CONFIRM=1 first"
     if [ "$CONFIRM" != 1 ]; then
         say "hive-services $([ "${HIVE_PLAN_OK:-0}" = 1 ] && echo 'DRY RUN' || echo 'refuses without CONFIRM=1 (it restarts services)'). Plan for the hive ($HIVE_HOST) and $NODES, snapshot $expect:"
+    fi
+    if [ "$tree" != "$expect" ] && same_scope_code "$expect" "$tree"; then
+        # Commits that touch nothing the snapshot holds (another chat committing iOS work, say)
+        # do not change what the services load.
+        say "  note: $HIVE_SRC is now $tree; its commits since $expect change nothing in the snapshot's paths, so the services load the snapshot's code"
+        tree="$expect"
     fi
     if [ "$tree" != "$expect" ]; then
         # The hive's services load the checkout itself: it must be the snapshot the nodes get.
