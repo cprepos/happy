@@ -5,6 +5,8 @@
 #   make gateway-keys    a 64-hex-digit key per Mac in ~/.config/browser-stack/gateway-keys (600)
 #   make gateway-test    the gateway client's tests
 #   make gateway-mac-install HOST=<mac>   the client and that Mac's key onto the Mac
+#   make gateway-node-keys   each node's key onto it (NODES, selfhost/nodes.mk), only where its
+#                            copy differs; update-all runs it (the gateway-lan row)
 GATEWAY_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 GATEWAY_CONFIG = python3 $(GATEWAY_DIR)/gateway/gateway-config.py
 
@@ -23,3 +25,9 @@ gateway-test:
 gateway-mac-install:
 	@test -n "$(HOST)" || { echo "HOST=prep-air or HOST=prep-pro"; exit 2; }
 	$(GATEWAY_DIR)/gateway/mac-install.sh $(HOST)
+
+# make gateway-node-keys   every node's key onto it, sent only when the node's copy differs (update-all)
+.PHONY: gateway-node-keys
+gateway-node-keys:
+	@test -n "$(strip $(NODES))" || { echo "gateway-node-keys: no NODES (selfhost/nodes.mk)" >&2; exit 2; }
+	@rc=0; for n in $(NODES); do $(GATEWAY_DIR)/gateway/mac-install.sh $$n key || { echo "$$n: key not installed" >&2; rc=1; }; done; exit $$rc

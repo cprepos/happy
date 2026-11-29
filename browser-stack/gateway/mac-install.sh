@@ -5,8 +5,13 @@
 # uses ssh at run time. Whatever it replaces goes to ~/happy-trash/<ts>_browser-stack/ on
 # the Mac first. The key never appears on a command line or in the output.
 #   gateway/mac-install.sh <mac>          e.g. prep-air
+#   gateway/mac-install.sh <node> key     the key only (make gateway-node-keys, from update-all,
+#                                         which installs the client from the snapshot itself);
+#                                         any node, Mac or Linux
 set -euo pipefail
-host=${1:?usage: mac-install.sh <mac>}
+host=${1:?usage: mac-install.sh <mac> [key]}
+only=${2:-}
+case "$only" in ""|key) ;; *) echo "usage: mac-install.sh <mac> [key]" >&2; exit 2;; esac
 case "$host" in *[!A-Za-z0-9.-]*|"") echo "bad host: $host" >&2; exit 2;; esac
 here=$(cd "$(dirname "$0")/.." && pwd)
 key="$HOME/.config/browser-stack/gateway-keys/$host"
@@ -16,7 +21,7 @@ ts=$(date +%Y%m%d_%H%M%S)
 ssh_=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR "$host")
 
 # The files, as a tar on stdin (no tests). Old copies are moved to the Mac's trash.
-tar -C "$here" -cf - --exclude=test client identity | "${ssh_[@]}" "set -e
+[ "$only" = key ] || tar -C "$here" -cf - --exclude=test client identity | "${ssh_[@]}" "set -e
   d=\$HOME/.local/share/browser-stack; t=\$HOME/happy-trash/${ts}_browser-stack
   new=\$(mktemp -d \$HOME/.local/share/.browser-stack.XXXXXX); tar -C \"\$new\" -xf -
   mkdir -p \"\$d\"

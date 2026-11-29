@@ -31,6 +31,7 @@ hive         agent-vault-mcp       -                      stdio_mcps         std
 hive         gateway-browser-mcp   -                      stdio_mcps         stdio_mcp       agentgateway child bridge/mcp.mjs, one per LAN session: SIGTERM once idle, agentgateway respawns it (agentgateway itself is external)
 hive         gateway-vault-mcp     -                      stdio_mcps         stdio_mcp       agentgateway child vault-mcp/mcp.mjs, one per LAN session
 hive         vaultwarden           -                      vaultwarden        vaultwarden     standalone container on 127.0.0.1:8222: docker restart, then GET /alive
+hive         gateway-lan           -                      gateway_lan        gateway_lan     the LAN gateway clients, one per node in NODES (selfhost/nodes.mk): its key made, the gateway config written, the key copied onto the node, each only when missing or different
 hive         happy-filler          -                      filler_gate        filler          review gate: never installed here; differing code is NOT READY with the filler-install command
 mac          voice-livekit         -                      mac_voice          voice           com.happy.livekit: the Homebrew binary, its config from the snapshot
 mac          voice-stt             -                      mac_voice          voice           com.happy.voice-stt: the snapshot code, the venv in ~/happy
@@ -38,4 +39,5 @@ mac          voice-tts             -                      mac_voice          voi
 mac          voice-agent           -                      mac_voice          voice           com.happy.voice-agent: the snapshot code, VOICE_AGENT_VENV in ~/happy
 node         mcp-gateway-client    -                      gateway_client     gateway_client  browser-stack/client + identity into ~/.local/share/browser-stack, then a tools/list probe of the LAN gateway :8904
 node         happy-agent           make:agent-build-all   agent              agent           unit happy-agent (Linux) / com.happy.agent-daemon (Mac): bounded drain, the build scp'd from the hive, a restart; after the gateway client so its new children load the new copy
+node         browser-access        -                      browser_access     browser_access  the phone's way to this node's live browser: a host workspace on its Happy Agent (~/happy registered when none), and the hive bridge :6090 and gateway :8904 reachable from here (a timeout is the firewall: browser-stack/browser/README.md, Firewall)
 all          external           -                      report             external        not built from this repo: reported only

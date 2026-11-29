@@ -1196,6 +1196,109 @@ check_agent() {
 }
 
 # ============================================================================================
+# A node: browser access, what the phone needs to show this node's chats' live browser. The phone
+# reaches the hive's bridge (its LAN listener, :6090) through a host workspace on this node's
+# Happy Agent; this node's chats reach the stack through the hive's LAN gateway (:8904).
+# Restart: when the agent has no active host workspace, ~/happy is registered as a host project
+# (POST /v0/projects on its server.sock), which gives it one; otherwise nothing changes.
+# Check: that workspace, then the reach from here: the bridge answers 404 for an unknown chat,
+# the gateway answers HTTP. A timeout is a firewall on the hive (one LAN-wide rule, run once by
+# hand: browser-stack/browser/README.md, "Firewall"); a dropped connection is an allowlist.
+# ============================================================================================
+BA_BRIDGE="${HIVE_BRIDGE_URL:-http://192.168.2.72:6090}"
+BA_DOC="browser-stack/browser/README.md, section Firewall"
+ba_api() { # ba_api PATH [curl options]: the local Happy Agent's REST API (the token from a 600 file, not argv)
+    [ -f "$WORK/ba.auth" ] || { (umask 077; printf 'Authorization: Bearer %s\n' "$(cat "$HAG_HOME/agent/token")" > "$WORK/ba.auth"); }
+    curl -sS --max-time 10 --unix-socket "$HAG_HOME/agent/server.sock" -H @"$WORK/ba.auth" "http://localhost$@"
+}
+ba_host_ws() { # the path of the agent's first active host workspace (empty: none); 1: the API did not answer
+    local out
+    out="$(ba_api /v0/workspaces)" || return 1
+    printf '%s' "$out" | jq -er '.workspaces' >/dev/null 2>&1 || return 1
+    printf '%s' "$out" | jq -r '[.workspaces[] | select(.status == "active" and .compute.type == "host")][0].compute.path // empty'
+}
+ba_prereq() { # ba_prereq: 0 when the agent's API can be asked here; else sets ba_why
+    ba_why=""
+    command -v jq >/dev/null 2>&1 || { ba_why="no jq here"; return 1; }
+    hag_where || { ba_why="no Happy Agent here (the happy-agent row)"; return 1; }
+    [ -S "$HAG_HOME/agent/server.sock" ] && [ -f "$HAG_HOME/agent/token" ] || { ba_why="no $HAG_HOME/agent/server.sock or token"; return 1; }
+}
+restart_browser_access() {
+    local ws out
+    ba_prereq || { notready browser-access "$ba_why"; return; }
+    ws="$(ba_host_ws)" || { notready browser-access "the Happy Agent API on $HAG_HOME/agent/server.sock did not answer"; return; }
+    if [ -n "$ws" ]; then say "    browser-access: the Happy Agent has a host workspace ($ws)"; return; fi
+    [ -d "$HOME/happy" ] || { notready browser-access "no host workspace on the Happy Agent, and no $HOME/happy to register as one"; return; }
+    if [ "$CONFIRM" != 1 ]; then
+        say "  would register $HOME/happy as a host project on the Happy Agent (it has no host workspace, so the phone has no way to this node's live browser)"
+        CHANGED=$((CHANGED + 1)); return
+    fi
+    out="$(ba_api /v0/projects -X POST -H 'Content-Type: application/json' -d "$(jq -cn --arg p "$HOME/happy" '{path: $p}')" 2>&1 || true)"
+    ws="$(ba_host_ws || true)"
+    [ -n "$ws" ] || { notready browser-access "registered $HOME/happy, but the Happy Agent still has no active host workspace: $(printf '%s' "$out" | head -c 200)"; return; }
+    CHANGED=$((CHANGED + 1))
+    say "    browser-access: registered $HOME/happy as a host project; host workspace $ws"
+}
+# ba_reach NAME URL WANT ALLOW: one probe from here; appends to ba_h and (on a problem) ba_probs.
+# WANT: the HTTP code (any: any answer). ALLOW: what to fix when the far end drops this node.
+ba_reach() {
+    local c rc=0 hp="${2#http://}"; hp="${hp%%/*}"
+    c="$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 10 "$2" < /dev/null)" || rc=$?
+    ba_h="$ba_h; $1 $hp $([ "$rc" = 0 ] && echo "$c" || echo "curl $rc")"
+    case "$rc" in
+        0)  if [ "$c" = 403 ] && [ "$3" != 403 ]; then ba_probs="$ba_probs; $1 $hp refuses this node (403): $4"
+            elif [ "$3" != any ] && [ "$c" != "$3" ]; then ba_probs="$ba_probs; $1 $hp answered $c, not $3"; fi ;;
+        28) ba_probs="$ba_probs; $1 $hp timed out: a firewall on the hive drops this node; open it once for the LAN, see $BA_DOC" ;;
+        52|56) ba_probs="$ba_probs; $1 $hp dropped the connection: $4" ;;
+        7)  ba_probs="$ba_probs; $1 $hp refused the connection: its listener is down on the hive, or a firewall rejects (see $BA_DOC)" ;;
+        *)  ba_probs="$ba_probs; $1 $hp: curl exit $rc" ;;
+    esac
+}
+check_browser_access() {
+    local ws="" ba_h="" ba_probs="" fix="this node is in NODES (selfhost/nodes.mk) and its ssh alias resolves to its LAN address (ssh -G); update-all on the hive then"
+    if ! ba_prereq; then ready "$1" - - "$ba_why" "NOT READY" "$ba_why"; return; fi
+    if ws="$(ba_host_ws)"; then
+        [ -n "$ws" ] || ba_probs="$ba_probs; the Happy Agent has no active host workspace, so the phone has no way in (update-all registers $HOME/happy)"
+    else ba_probs="$ba_probs; the Happy Agent API on $HAG_HOME/agent/server.sock did not answer"; fi
+    ba_reach bridge "$BA_BRIDGE/live/chat/0" 404 "not in the bridge's BRIDGE_LAN_ALLOW: check $fix restarts the bridge with it"
+    ba_reach gateway "$GW_URL/" any "not in the gateway's clients (BROWSER_STACK_MACS): check $fix writes the gateway config"
+    if [ -n "$ba_probs" ]; then ready "$1" - - "workspace ${ws:-none}$ba_h" "NOT READY" "${ba_probs#; }"
+    else ready "$1" - - "workspace $ws$ba_h" OK "the phone reaches this node's live browser through its host workspace"; fi
+}
+
+# ============================================================================================
+# The hive: the LAN gateway's clients, one per node (NODES, selfhost/nodes.mk). Restart: a key
+# for any node without one (make gateway-keys; existing keys are kept), the gateway config
+# written when it lacks one (make gateway-config WRITE=1: backed up first; agentgateway reloads
+# it itself), then each node's key copied onto it when the node's copy differs (make
+# gateway-node-keys). Never sudo. Check: every node has a key and the config needs no change.
+# ============================================================================================
+gwl_make() { mk "$@" 2>&1; }
+restart_gateway_lan() {
+    local out
+    if [ "$CONFIRM" != 1 ]; then
+        say "  would make a gateway key for any node without one, write the gateway config when it lacks a node, and copy each node's key to it when it differs"
+        return
+    fi
+    out="$(gwl_make gateway-keys)" || { notready gateway-lan "make gateway-keys failed: $(printf '%s\n' "$out" | tail -1)"; return; }
+    printf '%s\n' "$out" | grep 'key made' | sed 's/^/    gateway-lan: /' || true
+    out="$(gwl_make gateway-config WRITE=1)" || { notready gateway-lan "make gateway-config WRITE=1 failed: $(printf '%s\n' "$out" | tail -1)"; return; }
+    if printf '%s\n' "$out" | grep -q '^written'; then
+        CHANGED=$((CHANGED + 1)); say "    gateway-lan: config written ($(printf '%s\n' "$out" | grep '^backed up' || true))"
+    fi
+    out="$(gwl_make gateway-node-keys)" || { notready gateway-lan "make gateway-node-keys failed: $(printf '%s\n' "$out" | grep -v 'key unchanged' | tail -2 | tr '\n' ' ')"; return; }
+    printf '%s\n' "$out" | grep -v 'key unchanged' | sed 's/^/    gateway-lan: /' || true
+    say "    gateway-lan: every node has its key and is in the gateway config"
+}
+check_gateway_lan() {
+    local out
+    out="$(gwl_make gateway-config)" || { ready "$1" - - "make gateway-config failed" "NOT READY" "$(printf '%s\n' "$out" | tail -1)"; return; }
+    if [ "$(printf '%s\n' "$out" | head -1)" = "no change" ]; then
+        ready "$1" - - "$(printf '%s\n' "$out" | grep '^validate' || true)" OK "every node in NODES has a key and is in the gateway config"
+    else ready "$1" - - "the config differs from what NODES gives" "NOT READY" "update-all writes it (make gateway-config WRITE=1)"; fi
+}
+
+# ============================================================================================
 # Not built from this repo: reported only (status "external"), never restarted.
 # ============================================================================================
 check_external() {
