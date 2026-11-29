@@ -147,8 +147,8 @@ extension LegacyChatViewController {
     /// Names the chat to its live browser once its record is read: a bot's
     /// mirror goes by its bot's workspace, a CLI session by its folder's,
     /// both through the paired computer the chat's newest browser result
-    /// names (`LiveBrowserBox`), else the one whose bridge has the chat;
-    /// never by host name. Also called when a
+    /// names (`LiveBrowserBox`), else the chat's own computer by the
+    /// `agentInstanceId` the CLI recorded; never by host name. Also called when a
     /// record is read after the screen appeared, or one now names another
     /// machine: the live browser is routed then, not left waiting for the
     /// transcript's next link.
@@ -160,23 +160,18 @@ extension LegacyChatViewController {
 
     // MARK: Links
 
-    /// A link in the transcript, through the paired computer the chat's
-    /// newest browser result names, else the one named like its machine's
-    /// host (`LegacyLinkRoute`); never one the person is asked for. The
-    /// machine is read off the main thread; one the store doesn't have
-    /// leaves the session's own recorded host to name it.
+    /// A link in the transcript, through the paired computer the chat
+    /// belongs to, else the one the chat's newest browser result names,
+    /// else the chat's own computer by the `agentInstanceId` the CLI
+    /// recorded (`LegacyLinkRoute`); never by host name, never one the
+    /// person is asked for.
     func openChatLink(_ url: URL) {
         let record = session.record
-        let machineId = record.flatMap(LegacyBrowserRoute.machineId)
-        let store = account.store
         let box = liveBrowser.transcriptLink?.box
         Task { @MainActor [weak self] in
-            let machine = await Task.detached(priority: .userInitiated) {
-                machineId.flatMap { try? store.machine(id: $0) }
-            }.value
             guard let self else { return }
             let owner = await Self.legacyLinkOwner(record, context: context)
-            openLegacyLink(url, session: record, machine: machine, box: box, owner: owner, context: context)
+            openLegacyLink(url, session: record, box: box, owner: owner, context: context)
         }
     }
 }

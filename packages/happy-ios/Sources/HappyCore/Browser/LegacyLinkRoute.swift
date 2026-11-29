@@ -1,5 +1,6 @@
 import Foundation
 import HappyStore
+import HappyWire
 
 /// A paired computer a Happy CLI chat's links can open through: an agent
 /// connection's id, the name it is shown under (`config.node.name`), and
@@ -17,30 +18,37 @@ public struct LegacyLinkComputer: Equatable, Sendable {
 /// Which paired computer a Happy CLI chat's links open through
 /// (docs/browser-proxy.addons.md, Routing). A relay session has no
 /// workspace on any agent connection, so its pages go through the host
-/// workspace of the computer the browser runs on: the one the request
-/// itself names (`LiveBrowserBox`), never one the person is asked for or
-/// picked before. Without a paired computer that is that box, nothing
-/// opens; there is no default one.
+/// workspace of a paired computer decided by answers recorded when the
+/// chat or its browser was created, never guessed: the computer the chat
+/// belongs to (`owner`), the box the browser was created on
+/// (`LiveBrowserBox`, its instance id), or the chat's own computer (the
+/// `agentInstanceId` the CLI wrote into the session's metadata). Never by
+/// a host name or a display name (prep-air reports its MAC as its host),
+/// never one the person is asked for or picked before. Without a paired
+/// computer that is one of those, nothing opens; there is no default one.
 public enum LegacyLinkRoute: Equatable, Sendable {
     /// Through this agent connection's host workspace.
     case computer(String)
-    /// No paired computer is the box: the browser's unavailable state,
+    /// No paired computer is the chat's: the browser's unavailable state,
     /// saying why.
     case unavailable(Unavailable)
 
     public enum Unavailable: Equatable, Sendable {
         /// No computer is paired at all.
         case noComputers
-        /// No paired computer is the box named so; nil when nothing names it.
+        /// No paired computer is the chat's; nil when nothing names one,
+        /// which is the only way the route says it now (no computer is
+        /// matched by name any more, so none is named here).
         case noneNamed(String?)
-        /// More than one paired computer is named so: which is the box is
-        /// not known, so none is used.
+        /// More than one paired computer is named so. No route says this
+        /// any more; it is kept for the words that still read it.
         case severalNamed(String)
     }
 
     /// The host the session's machine reports (`metadata.host`), else the
-    /// host the session recorded: the box's own name, never the name it is
-    /// shown under.
+    /// host the session recorded. For display only (a viewer's title, a
+    /// vault hint's `vnc://` host), never for routing: a host is no
+    /// computer's identity (prep-air reports its MAC as its host).
     public static func host(session: SessionRecord?, machine: MachineRecord?) -> String? {
         func nonEmpty(_ value: String?) -> String? {
             let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -49,75 +57,73 @@ public enum LegacyLinkRoute: Equatable, Sendable {
         return nonEmpty(machine?.metadata?["host"]?.stringValue) ?? nonEmpty(session?.metadata?["host"]?.stringValue)
     }
 
-    /// The name the machine is shown under (`metadata.displayName`).
+    /// The name the machine is shown under (`metadata.displayName`). For
+    /// display only, never for routing.
     public static func displayName(machine: MachineRecord?) -> String? {
         let name = machine?.metadata?["displayName"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
         return name?.isEmpty == false ? name : nil
     }
 
-    /// The route for a link the request names `box` for (nil from a bridge
-    /// before the box, or before any link), from a session on a machine
-    /// whose host is `host` and that is shown as `displayName`. In order:
-    /// the paired computer the chat belongs to (`owner`, an agent's own chat,
-    /// `LegacyBrowserOwner`), always; else the computer whose `instanceId`
-    /// is the box's; else the one computer
-    /// named like the box's host, else like `host`; else, only when no host
-    /// is known at all, the one named like `displayName`. Two named alike
-    /// are no match.
-    public static func resolve(owner: String? = nil, box: LiveBrowserBox?, host: String?, displayName: String?, computers: [LegacyLinkComputer]) -> LegacyLinkRoute {
+    /// The happy-agent instance id of the computer the session runs on, as
+    /// the CLI recorded it when it created the session
+    /// (`metadata.agentInstanceId`); nil when it recorded none or one that
+    /// is not an instance id (`HappyLink.isInstanceID`). A chat created
+    /// before the CLI recorded it has none, and is not routed by any other
+    /// answer.
+    public static func agentInstance(session: SessionRecord?) -> String? {
+        session?.metadata?["agentInstanceId"]?.stringValue.flatMap { HappyLink.isInstanceID($0) ? $0 : nil }
+    }
+
+    /// The happy-agent instance id of the computer the machine is, as the
+    /// CLI recorded it in the machine's metadata (`metadata.agentInstanceId`);
+    /// nil when it recorded none or a malformed one.
+    public static func agentInstance(machine: MachineRecord?) -> String? {
+        machine?.metadata?["agentInstanceId"]?.stringValue.flatMap { HappyLink.isInstanceID($0) ? $0 : nil }
+    }
+
+    /// The route for a link from a chat whose browser was created on `box`
+    /// (nil before the chat's first browser result) and whose own computer
+    /// is the happy-agent instance `chatAgent` (`agentInstance(session:)`).
+    /// In order: the paired computer the chat belongs to (`owner`, an
+    /// agent's own chat, `LegacyBrowserOwner`), always; else the one
+    /// computer whose `instanceId` is the box's; else the one computer
+    /// whose `instanceId` is `chatAgent`; else `.noneNamed(nil)`. Two
+    /// computers with the same id are no match for that step. No name is
+    /// ever compared.
+    public static func resolve(owner: String? = nil, box: LiveBrowserBox?, chatAgent: String?, computers: [LegacyLinkComputer]) -> LegacyLinkRoute {
         guard !computers.isEmpty else { return .unavailable(.noComputers) }
         if let owner, let own = computers.first(where: { $0.id == owner }) {
             debugLog("owner", own)
             return .computer(own.id)
         }
-        if let id = box?.instanceId {
-            let same = computers.filter { $0.instanceId == id }
-            if same.count == 1 {
-                debugLog("instanceId", same[0])
-                return .computer(same[0].id)
-            }
+        if let id = box?.instanceId, let one = only(id, among: computers) {
+            debugLog("instanceId", one)
+            return .computer(one.id)
         }
-        // A container's own name is never the box (the Docker host is), so
-        // it is never compared: the next name decides, else nothing.
-        let boxHost = box?.host.flatMap(hostName), host = host.flatMap(hostName)
-        guard let name = boxHost ?? host ?? displayName.flatMap(hostName) else { return .unavailable(.noneNamed(nil)) }
-        guard let key = matchKey(name) else { return .unavailable(.noneNamed(nil)) }
-        let named = computers.filter { matchKey($0.name) == key }
-        switch named.count {
-        case 1:
-            debugLog(boxHost != nil || host != nil ? "host" : "displayName", named[0])
-            return .computer(named[0].id)
-        case 0: return .unavailable(.noneNamed(stripDev(name)))
-        default: return .unavailable(.severalNamed(stripDev(name)))
+        if let id = chatAgent, let one = only(id, among: computers) {
+            debugLog("chatAgent", one)
+            return .computer(one.id)
         }
+        return .unavailable(.noneNamed(nil))
     }
 
-    /// A name as the comparison reads it: trimmed, a dev daemon's trailing
-    /// `-dev` dropped, and in any case. An agent connection is shown under
-    /// `AgentName.friendly` ("prep-pro" becomes "Prep Pro"), so the host is
-    /// read the same way: "prep-pro", "prep-pro-dev", "Prep Pro" or
-    /// "prep-pro.local" match the computer whose node is "prep-pro".
-    static func matchKey(_ name: String) -> String? {
-        let trimmed = stripDev(name)
-        guard !trimmed.isEmpty else { return nil }
-        return AgentName.friendly(trimmed).lowercased()
+    /// The one computer among `computers` whose `instanceId` is `id`; nil
+    /// for none, or for two or more (which one is meant is not known).
+    static func only(_ id: String, among computers: [LegacyLinkComputer]) -> LegacyLinkComputer? {
+        let same = computers.filter { $0.instanceId == id }
+        return same.count == 1 ? same[0] : nil
     }
 
     /// `name`, unless it is no computer's name but a container's: Docker
     /// names a container by its 12 or 64 hex digit id, and a process in
-    /// one reports that as its host. Empty is none.
+    /// one reports that as its host. Empty is none. Used when reading a
+    /// box's host (`LiveBrowserBox`), never for routing.
     static func hostName(_ name: String) -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let lower = trimmed.lowercased()
         let hex = (lower.count == 12 || lower.count == 64) && lower.allSatisfy { $0.isHexDigit && ($0.isNumber || $0.isLowercase) }
         return hex ? nil : trimmed
-    }
-
-    static func stripDev(_ name: String) -> String {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count > 4, trimmed.lowercased().hasSuffix("-dev") else { return trimmed }
-        return String(trimmed.dropLast(4))
     }
 
     private static func debugLog(_ key: String, _ computer: LegacyLinkComputer) {

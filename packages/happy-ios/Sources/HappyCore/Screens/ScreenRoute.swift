@@ -7,22 +7,18 @@ import HappyStore
 /// machine's own daemon.
 ///
 /// A display on the machine's own loopback is reachable only from the
-/// paired computer that is that machine (named like its host, as
-/// `LegacyLinkRoute` matches it); with none, there is no route. A display
-/// at a LAN address is reachable from any paired computer on that LAN (a
-/// Mac or prep-max through prep-ml's proxy), so the one that worked last
-/// comes first, then the machine's own, then every other paired computer.
-/// A proxy that doesn't carry the address refuses (403
-/// `destination_not_allowed`), and the next one is tried.
+/// paired computer that is that machine: the one whose `instanceId` is
+/// the `agentInstanceId` the CLI recorded in the machine's metadata
+/// (`LegacyLinkRoute.agentInstance(machine:)`), never one named like its
+/// host or display name; with none, or two with that id, there is no
+/// route. A display at a LAN address is reachable from any paired
+/// computer on that LAN (a Mac or prep-max through prep-ml's proxy), so
+/// the one that worked last comes first, then the machine's own, then
+/// every other paired computer. A proxy that doesn't carry the address
+/// refuses (403 `destination_not_allowed`), and the next one is tried.
 public enum ScreenRoute {
     public static func candidates(machine: MachineRecord?, screen: Screen, computers: [LegacyLinkComputer], remembered: String?) -> [String] {
-        let own: String?
-        if case .computer(let id) = LegacyLinkRoute.resolve(box: nil, host: LegacyLinkRoute.host(session: nil, machine: machine),
-                                                            displayName: LegacyLinkRoute.displayName(machine: machine), computers: computers) {
-            own = id
-        } else {
-            own = nil
-        }
+        let own: String? = LegacyLinkRoute.agentInstance(machine: machine).flatMap { LegacyLinkRoute.only($0, among: computers) }?.id
         if screen.isLoopback { return own.map { [$0] } ?? [] }
         var ordered: [String] = []
         let known = Set(computers.map(\.id))

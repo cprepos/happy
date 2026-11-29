@@ -4,9 +4,10 @@ import HappyStore
 import HappyWire
 
 /// Which paired computer a Happy CLI chat's links open through
-/// (docs/browser-proxy.addons.md, Routing): the box the request names, by
-/// its instance id, else by its host's name. Never a picker, never a pick
-/// kept from before.
+/// (docs/browser-proxy.addons.md, Routing): the chat's owner, else the box
+/// its browser was created on, by its instance id, else the chat's own
+/// computer, by the `agentInstanceId` the CLI recorded. Never by a host
+/// name or a display name, never a picker, never a pick kept from before.
 final class LegacyLinkRouteTests: XCTestCase {
     private typealias Fixture = LegacyHomeFixtures
 
@@ -16,20 +17,20 @@ final class LegacyLinkRouteTests: XCTestCase {
     private let air = LegacyLinkComputer(id: "direct-air", name: AgentName.friendly("prep-air"))
     private lazy var ml = LegacyLinkComputer(id: "direct-ml", name: AgentName.friendly("prep-ml"), instanceId: mlID)
 
-    private func route(owner: String? = nil, _ box: LiveBrowserBox?, host: String? = nil, displayName: String? = nil, _ computers: [LegacyLinkComputer]) -> LegacyLinkRoute {
-        LegacyLinkRoute.resolve(owner: owner, box: box, host: host, displayName: displayName, computers: computers)
+    private func route(owner: String? = nil, _ box: LiveBrowserBox?, agent: String? = nil, _ computers: [LegacyLinkComputer]) -> LegacyLinkRoute {
+        LegacyLinkRoute.resolve(owner: owner, box: box, chatAgent: agent, computers: computers)
     }
 
     // MARK: The chat's own computer
 
     /// The prep-ml media manager case: an agent's own chat (a bot's mirror)
     /// goes through that agent's connection, whatever else is paired, the
-    /// names say, or was picked before.
+    /// chat recorded, or was picked before.
     func testAnAgentConnectionsChatRoutesThroughItsOwnConnection() {
         let storage = InMemoryKeyValueStore()
         storage.set(#"{"m1":"direct-pro"}"#, forKey: "relayLinkComputers")
         _ = LocalSettings(storage: storage)
-        XCTAssertEqual(route(owner: "direct-ml", nil, host: "prep-pro", displayName: "Prep Pro", [pro, air, ml]), .computer("direct-ml"))
+        XCTAssertEqual(route(owner: "direct-ml", nil, agent: proID, [pro, air, ml]), .computer("direct-ml"))
         // Even against a box naming another computer.
         XCTAssertEqual(route(owner: "direct-ml", LiveBrowserBox(instanceId: proID, host: "prep-pro"), [pro, air, ml]), .computer("direct-ml"))
         // An owner no longer paired: the box decides, never a question.
@@ -66,46 +67,96 @@ final class LegacyLinkRouteTests: XCTestCase {
 
     // MARK: The box
 
+    func testTheOwnerBeatsTheBox() {
+        XCTAssertEqual(route(owner: "direct-pro", LiveBrowserBox(instanceId: mlID, host: "prep-ml"), agent: mlID, [pro, ml]), .computer("direct-pro"))
+    }
+
     func testTheBoxsInstanceIdRoutesThroughThatComputer() {
-        // The id wins over every name, the machine's and the box's own.
-        let box = LiveBrowserBox(instanceId: mlID, host: "prep-pro")
-        XCTAssertEqual(route(box, host: "prep-air", displayName: "Prep Pro", [air, pro, ml]), .computer("direct-ml"))
+        // The id decides, whatever the box's own host says.
+        XCTAssertEqual(route(LiveBrowserBox(instanceId: mlID, host: "prep-pro"), [air, pro, ml]), .computer("direct-ml"))
         XCTAssertEqual(route(LiveBrowserBox(instanceId: mlID, host: nil), [pro, ml]), .computer("direct-ml"))
     }
 
-    func testAnIdNoComputerHasFallsBackToTheBoxsHost() {
-        // The app stored another id (or none) for the box: its host decides.
+    func testTheBoxBeatsTheChatsRecordedComputer() {
+        // The browser lives on the box's bridge, not on the chat's computer.
+        XCTAssertEqual(route(LiveBrowserBox(instanceId: mlID, host: "prep-ml"), agent: proID, [pro, ml]), .computer("direct-ml"))
+    }
+
+    func testABoxIdNoComputerHasFallsBackToTheChatsRecordedComputer() {
         let box = LiveBrowserBox(instanceId: "zzzzzzzzzzzzzzzzzzzzzzzz", host: "prep-ml")
-        XCTAssertEqual(route(box, host: "prep-pro", [pro, air, LegacyLinkComputer(id: "direct-ml", name: "Prep Ml")]), .computer("direct-ml"))
-        // Two computers claiming the id: neither is certain, the host decides.
+        XCTAssertEqual(route(box, agent: proID, [pro, air, ml]), .computer("direct-pro"))
+        // With no recorded computer either: unavailable, never the box's host.
+        XCTAssertEqual(route(box, [pro, air, LegacyLinkComputer(id: "named-ml", name: "Prep Ml")]), .unavailable(.noneNamed(nil)))
+    }
+
+    // MARK: The chat's recorded computer
+
+    func testTheChatsRecordedComputerRoutesThroughTheOneWithThatId() {
+        XCTAssertEqual(route(nil, agent: mlID, [air, pro, ml]), .computer("direct-ml"))
+        XCTAssertEqual(route(nil, agent: proID, [air, pro, ml]), .computer("direct-pro"))
+    }
+
+    func testTwoComputersWithTheSameIdAreNoMatch() {
         let twin = LegacyLinkComputer(id: "twin", name: "Studio", instanceId: mlID)
-        XCTAssertEqual(route(LiveBrowserBox(instanceId: mlID, host: "prep-ml"), [ml, twin]), .computer("direct-ml"))
+        XCTAssertEqual(route(nil, agent: mlID, [ml, twin, pro]), .unavailable(.noneNamed(nil)))
+        XCTAssertEqual(route(LiveBrowserBox(instanceId: mlID, host: "prep-ml"), [ml, twin, pro]), .unavailable(.noneNamed(nil)))
+        // A twin box id leaves the chat's recorded computer to decide.
+        XCTAssertEqual(route(LiveBrowserBox(instanceId: mlID, host: "prep-ml"), agent: proID, [ml, twin, pro]), .computer("direct-pro"))
     }
 
-    func testTheBoxsHostBeatsTheMachinesHostAndDisplayName() {
-        XCTAssertEqual(route(LiveBrowserBox(instanceId: nil, host: "prep-air"), host: "prep-pro", displayName: "prep-pro", [pro, air]), .computer("direct-air"))
-        XCTAssertEqual(route(LiveBrowserBox(instanceId: nil, host: "studio"), host: "prep-pro", [pro, air]), .unavailable(.noneNamed("studio")))
+    func testAnIdNoComputerHasIsUnavailable() {
+        XCTAssertEqual(route(nil, agent: "zzzzzzzzzzzzzzzzzzzzzzzz", [pro, air, ml]), .unavailable(.noneNamed(nil)))
+        XCTAssertEqual(route(nil, [pro, air, ml]), .unavailable(.noneNamed(nil)))
     }
 
-    // MARK: The machine's host, for a request that names no box
+    /// prep-air reports its MAC as its host: no name, the box's host, a
+    /// MAC or a display name, ever picks a computer, even one named
+    /// exactly so.
+    func testAComputerNamedLikeTheHostIsNeverPicked() {
+        let named = LegacyLinkComputer(id: "named-air", name: "prep-air")
+        let mac = LegacyLinkComputer(id: "named-mac", name: "20:7B:D2:E0:17:37")
+        let friendly = LegacyLinkComputer(id: "named-friendly", name: AgentName.friendly("prep-air"))
+        XCTAssertEqual(route(LiveBrowserBox(instanceId: nil, host: "prep-air"), [named, mac, friendly]), .unavailable(.noneNamed(nil)))
+        XCTAssertEqual(route(LiveBrowserBox(instanceId: nil, host: "20:7B:D2:E0:17:37"), [named, mac, friendly]), .unavailable(.noneNamed(nil)))
+        // The session's recorded host and the machine's display name are no
+        // part of the route at all.
+        let session = Fixture.session("s1", machine: "m1", path: "/work", metadata: ["host": .string("prep-air")])
+        guard case .unavailable(.noneNamed(nil)) = LegacyBrowserRoute.resolve(session: session, computers: [named, mac, friendly], box: nil) else { return XCTFail() }
+        let macSession = Fixture.session("s2", machine: "m1", path: "/work", metadata: ["host": .string("20:7B:D2:E0:17:37")])
+        guard case .unavailable(.noneNamed(nil)) = LegacyBrowserRoute.resolve(session: macSession, computers: [named, mac, friendly], box: nil) else { return XCTFail() }
+    }
 
-    func testTheMachinesHostRoutesThroughTheComputerNamedLikeIt() {
-        // The computers are shown as "Prep Pro" and so on; the host's own
-        // spelling, case, spaces, a host suffix and a dev daemon's -dev match.
-        for host in ["prep-pro", "PREP-PRO", "  Prep Pro ", "prep-pro.local", "prep-pro-dev", "prep-pro-DEV"] {
-            XCTAssertEqual(route(nil, host: host, [air, pro, ml]), .computer("direct-pro"), host)
+    // MARK: Reading the recorded computer
+
+    func testTheChatsRecordedComputerIsReadFromItsMetadata() {
+        let session = Fixture.session("s1", machine: "m1", path: "/work", metadata: ["agentInstanceId": .string(mlID)])
+        XCTAssertEqual(LegacyLinkRoute.agentInstance(session: session), mlID)
+        guard case .computer(let id, _) = LegacyBrowserRoute.resolve(session: session, computers: [pro, air, ml], box: nil) else { return XCTFail() }
+        XCTAssertEqual(id, "direct-ml")
+        var machine = Fixture.machine("m1", active: true, name: "Studio")
+        machine.metadata = .object(["displayName": .string("Studio"), "host": .string("prep-ml"), "agentInstanceId": .string(mlID)])
+        XCTAssertEqual(LegacyLinkRoute.agentInstance(machine: machine), mlID)
+        XCTAssertNil(LegacyLinkRoute.agentInstance(session: nil))
+        XCTAssertNil(LegacyLinkRoute.agentInstance(machine: nil))
+        XCTAssertNil(LegacyLinkRoute.agentInstance(session: Fixture.session("s2", machine: "m1", path: nil)))
+    }
+
+    func testAMalformedRecordedComputerIsNone() {
+        let malformed: [JSONValue] = [
+            .string("NOPE"), .string(""), .string("Xu3gmj87p4goav2ubm6sw1m2"), .string("1u3gmj87p4goav2ubm6sw1m2"),
+            .string("xu3gmj87p4goav2ubm6sw1m"), .string("xu3gmj87p4goav2ubm6sw1m22"), .string("xu3gmj87p4goav2ubm6sw1-2"),
+            .string(" xu3gmj87p4goav2ubm6sw1m2"), .number(5),
+        ]
+        for value in malformed {
+            let session = Fixture.session("s1", machine: "m1", path: "/work", metadata: ["agentInstanceId": value])
+            XCTAssertNil(LegacyLinkRoute.agentInstance(session: session), "\(value)")
+            var machine = Fixture.machine("m1", active: true, name: "Studio")
+            machine.metadata = .object(["agentInstanceId": value])
+            XCTAssertNil(LegacyLinkRoute.agentInstance(machine: machine), "\(value)")
         }
-        XCTAssertEqual(LegacyLinkRoute.matchKey("prep-pro-dev"), LegacyLinkRoute.matchKey("prep-pro"))
-        XCTAssertEqual(LegacyLinkRoute.stripDev("-dev"), "-dev")
     }
 
-    func testTheDisplayNameNeverOverridesTheHost() {
-        // The machine is shown as "prep-pro" but its host is prep-air.
-        XCTAssertEqual(route(nil, host: "prep-air", displayName: "prep-pro", [pro, air]), .computer("direct-air"))
-        XCTAssertEqual(route(nil, host: "studio", displayName: "prep-pro", [pro, air]), .unavailable(.noneNamed("studio")))
-        // Only with no host known at all is it matched.
-        XCTAssertEqual(route(nil, host: nil, displayName: "prep-pro", [pro, air]), .computer("direct-pro"))
-    }
+    // MARK: For display only
 
     func testTheHostComesFromTheMachineThenTheSession() {
         var machine = Fixture.machine("m1", active: true, name: "Studio")
@@ -123,17 +174,15 @@ final class LegacyLinkRouteTests: XCTestCase {
     // MARK: In a container
 
     /// A process in Docker reports its container's id as its host: the
-    /// answer is the Docker host, which the bridge names, and the
-    /// container's name is never compared.
+    /// bridge names its Docker host's agent by id, and a box's host that is
+    /// a container's is read without it.
     func testAContainerizedProcessResolvesToTheDockerHost() {
         for container in ["3f2a9c1b7d4e", String(repeating: "ab", count: 32)] {
             XCTAssertNil(LegacyLinkRoute.hostName(container), container)
             // The bridge in a container on prep-ml names prep-ml's agent.
-            XCTAssertEqual(route(LiveBrowserBox(instanceId: mlID, host: container), host: container, [pro, ml]), .computer("direct-ml"), container)
-            // The machine's host is the container's: the box's host decides.
-            XCTAssertEqual(route(LiveBrowserBox(instanceId: nil, host: "prep-ml"), host: container, [pro, ml]), .computer("direct-ml"), container)
+            XCTAssertEqual(route(LiveBrowserBox(instanceId: mlID, host: container), [pro, ml]), .computer("direct-ml"), container)
             // Nothing but the container's name: unavailable, never a match.
-            XCTAssertEqual(route(nil, host: container, [pro, ml, LegacyLinkComputer(id: "c", name: container)]), .unavailable(.noneNamed(nil)), container)
+            XCTAssertEqual(route(nil, [pro, ml, LegacyLinkComputer(id: "c", name: container)]), .unavailable(.noneNamed(nil)), container)
             // A box whose host is a container's is read without it.
             XCTAssertNil(LiveBrowserBox(instanceId: nil, host: container))
         }
@@ -143,22 +192,8 @@ final class LegacyLinkRouteTests: XCTestCase {
 
     // MARK: Unavailable, never asked
 
-    func testNoMatchIsUnavailableNamingTheBox() {
-        XCTAssertEqual(route(nil, host: "studio", [pro, air]), .unavailable(.noneNamed("studio")))
-        XCTAssertEqual(route(nil, host: "studio-dev", [pro, air]), .unavailable(.noneNamed("studio")))
-        XCTAssertEqual(route(nil, [pro]), .unavailable(.noneNamed(nil)))
-        XCTAssertEqual(route(nil, host: "   ", [pro]), .unavailable(.noneNamed(nil)))
-    }
-
-    func testTwoComputersNamedAlikeAreUnavailable() {
-        let twin = LegacyLinkComputer(id: "direct-pro-2", name: "prep-pro")
-        XCTAssertEqual(route(nil, host: "prep-pro", [pro, twin, air]), .unavailable(.severalNamed("prep-pro")))
-        // The box's id still tells them apart.
-        XCTAssertEqual(route(LiveBrowserBox(instanceId: proID, host: "prep-pro"), [pro, twin, air]), .computer("direct-pro"))
-    }
-
     func testNoPairedComputerIsUnavailable() {
-        XCTAssertEqual(route(LiveBrowserBox(instanceId: mlID, host: "prep-ml"), host: "prep-ml", []), .unavailable(.noComputers))
+        XCTAssertEqual(route(LiveBrowserBox(instanceId: mlID, host: "prep-ml"), agent: mlID, []), .unavailable(.noComputers))
     }
 
     func testSignOutStillClearsTheRetiredPicks() {

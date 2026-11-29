@@ -95,7 +95,7 @@ final class LiveBrowserWorkspaceTests: XCTestCase {
     }
 
     private func session(_ id: String, path: String?) -> SessionRecord {
-        var fields: [String: JSONValue] = ["host": .string("prep-pro"), "machineId": .string("m-pro")]
+        var fields: [String: JSONValue] = ["host": .string("prep-air"), "machineId": .string("m-pro"), "agentInstanceId": .string("proproproproproproproprp")]
         if let path { fields["path"] = .string(path) }
         return SessionRecord(
             id: id, seq: 0, createdAt: 1, updatedAt: 100, active: true, activeAt: 100, projectId: nil,
@@ -109,24 +109,25 @@ final class LiveBrowserWorkspaceTests: XCTestCase {
         let client = AgentClient(transport: PrepPro(), token: "t")
         for (path, expected) in [("/Users/cprepos/happy/.dev/worktree/x", "happy"), ("/Users/cprepos/Downloads", "Home")] {
             let record = session("s-\(expected)", path: path)
-            let route = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: computers, box: nil)
+            let route = LegacyBrowserRoute.resolve(session: record, computers: computers, box: nil)
             guard case .computer(let id, let workspace) = route else { return XCTFail("\(route)") }
             XCTAssertEqual(id, "pro")
             XCTAssertEqual(workspace, LegacyBrowserWorkspace(sessionID: record.id, path: path))
             let found = try await workspace.find(client)
             XCTAssertEqual(found, expected)
         }
-        // The session names no host: the box the request names decides, and
-        // the folder still picks the workspace on it. Nothing is asked.
+        // The session records no computer: the box the request names
+        // decides, and the folder still picks the workspace on it. Nothing
+        // is asked. (Its host, prep-air above, never decided.)
         var record = session("s-box", path: "/Users/cprepos/happy")
         record.metadata = .object(["path": .string("/Users/cprepos/happy")])
         let box = LiveBrowserBox(instanceId: proID, host: "prep-pro")
-        guard case .computer(let id, let workspace) = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: computers, box: box) else { return XCTFail() }
+        guard case .computer(let id, let workspace) = LegacyBrowserRoute.resolve(session: record, computers: computers, box: box) else { return XCTFail() }
         XCTAssertEqual(id, "pro")
         let found = try await workspace.find(client)
         XCTAssertEqual(found, "happy")
-        guard case .unavailable(.noneNamed(nil)) = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: computers, box: nil) else { return XCTFail() }
-        guard case .unavailable(.noComputers) = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: [], box: box) else { return XCTFail() }
+        guard case .unavailable(.noneNamed(nil)) = LegacyBrowserRoute.resolve(session: record, computers: computers, box: nil) else { return XCTFail() }
+        guard case .unavailable(.noComputers) = LegacyBrowserRoute.resolve(session: record, computers: [], box: box) else { return XCTFail() }
     }
 
     // MARK: The chat's live link
