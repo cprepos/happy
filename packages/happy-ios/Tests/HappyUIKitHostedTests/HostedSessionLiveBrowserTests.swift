@@ -23,6 +23,9 @@ private struct SessionBrowserNoSocket: WebSocketConnector {
 final class HostedSessionLiveBrowserTests: XCTestCase {
     private let sessionId = "browsing"
     private let linkId = "3f9a1c0e5b7d42e8a6c1f09b2d4e7a35"
+    /// prep-pro's happy-agent instance id, as its `/v0/health` answers and
+    /// the CLI records it on the sessions it creates there.
+    nonisolated static let prepProInstance = "pp0000000000000000000000"
 
     /// It drives noVNC's web page: the native viewer is the default, so
     /// the fallback is chosen for it, and put back after.
@@ -60,8 +63,10 @@ final class HostedSessionLiveBrowserTests: XCTestCase {
     /// The seeded account's first session as `id`, a codex one whose agent
     /// called the bridge's browser_live_link and got the live view back.
     /// `path`, when given, is the folder it runs in, on prep-pro (a machine
-    /// the store doesn't have, so its recorded host names it).
-    nonisolated private static func seed(_ store: LocalStore, id: String, live: String, flavor: String = "codex", path: String? = nil) throws {
+    /// the store doesn't have, so its recorded host names it); `recorded`
+    /// is the agent instance the CLI recorded for it, and `box` the bridge's
+    /// `Browser box:` line under the live view.
+    nonisolated private static func seed(_ store: LocalStore, id: String, live: String, flavor: String = "codex", path: String? = nil, recorded: String? = nil, box: String? = nil) throws {
         try SeededAccount.seed(store)
         guard var row = try store.sessions().first else { return }
         row.id = id
@@ -73,6 +78,7 @@ final class HostedSessionLiveBrowserTests: XCTestCase {
             fields["host"] = .string("prep-pro")
             fields["machineId"] = .string("machine-prep-pro")
         }
+        if let recorded { fields["agentInstanceId"] = .string(recorded) }
         row.metadata = .object(fields)
         try store.upsertSessions([row])
         let at = SeededAccount.base + 1000
@@ -82,7 +88,7 @@ final class HostedSessionLiveBrowserTests: XCTestCase {
                 "title": .string("browser_live_link"), "description": .string(""), "args": .object(["session_id": .string("s1")]),
             ])),
             Self.event("browse-e2", at: at + 1, .object([
-                "t": .string("tool-call-end"), "call": .string("call-1"), "result": .string("Live view: \(live)"),
+                "t": .string("tool-call-end"), "call": .string("call-1"), "result": .string("Live view: \(live)" + (box.map { "\n\($0)" } ?? "")),
             ])),
         ]
         let messages = events.enumerated().map { index, content in
@@ -96,8 +102,9 @@ final class HostedSessionLiveBrowserTests: XCTestCase {
 
     /// A session whose agent opened the browser and shared its live view.
     /// With `computer`, prep-pro is paired, answering as `computer` does,
-    /// and the session runs in `path` on it.
-    private func chat(computer: BrowserDaemon? = nil, flavor: String = "codex", path: String? = nil, pairLater: Bool = false) async throws -> (LegacyChatViewController, UIWindow, AccountController) {
+    /// and the session runs in `path` on it, recorded as `recorded`'s
+    /// (prep-pro's own by default) and with the bridge's `box` line.
+    private func chat(computer: BrowserDaemon? = nil, flavor: String = "codex", path: String? = nil, pairLater: Bool = false, recorded: String? = HostedSessionLiveBrowserTests.prepProInstance, box: String? = nil) async throws -> (LegacyChatViewController, UIWindow, AccountController) {
         let controller = AccountController(
             serverConfig: ServerConfig(storage: InMemoryKeyValueStore()), clientID: "ios/test",
             credentialStore: InMemoryCredentialStore(), storeDirectory: nil,
@@ -119,7 +126,7 @@ final class HostedSessionLiveBrowserTests: XCTestCase {
         let store = account.store
         let id = sessionId
         let live = "\(LiveBrowserLink.localOrigin)/live/\(linkId)"
-        try Self.seed(store, id: id, live: live, flavor: flavor, path: path)
+        try Self.seed(store, id: id, live: live, flavor: flavor, path: path, recorded: recorded, box: box)
         let context = AppContext(account: controller, variant: .production, version: "test")
         let chat = LegacyChatViewController(context: context, session: account, sessionId: id)
         let navigation = UINavigationController(rootViewController: chat)
@@ -232,6 +239,7 @@ final class HostedSessionLiveBrowserTests: XCTestCase {
         await daemon.setWorkspaces(Self.prepProWorkspaces)
         await daemon.setChatLink(linkId)
         await daemon.setTakeNoVNC(bridgeNoVNC)
+        await daemon.setInstanceId(Self.prepProInstance)
         return daemon
     }
 
@@ -336,6 +344,12 @@ final class HostedSessionLiveBrowserTests: XCTestCase {
             name: "prep-pro"
         )
         addTeardownBlock { @MainActor in Session.forget(pairing.id) }
+        // Pairing reads its health, which names its instance id: the
+        // session's recorded one routes to it.
+        XCTAssertEqual(pairing.instanceId, Self.prepProInstance)
+        try await waitFor("the instance id") {
+            await MainActor.run { controller.agentConnections.accounts.contains { $0.instanceId == Self.prepProInstance } }
+        }
         try await waitFor("the lookup once paired") { await daemon.requests.contains { $0.hasPrefix("GET /live/chat/\(key)") } }
         try await miniView(chat, daemon, through: "happyws")
     }
@@ -365,6 +379,16 @@ final class HostedSessionLiveBrowserTests: XCTestCase {
         defer { window.isHidden = true }
         try await miniView(chat, daemon, through: "homews")
         try await tapLink(chat, daemon, through: "homews")
+    }
+
+    /// A session with no recorded instance id, whose bridge named its box
+    /// under the live view: the box routes it to prep-pro all the same.
+    func testASessionTheBridgeNamedTheBoxOfGoesThroughIt() async throws {
+        let daemon = await prepPro()
+        let box = "Browser box: instance_id=\(Self.prepProInstance) host=prep-pro"
+        let (chat, window, _) = try await chat(computer: daemon, path: "/Users/cprepos/happy", recorded: nil, box: box)
+        defer { window.isHidden = true }
+        try await miniView(chat, daemon, through: "happyws")
     }
 }
 #endif

@@ -42,6 +42,9 @@ extension BrowserDaemon {
         /// itself, a JSON array, newest first.
         var liveAuto = false
         var liveAutoApproved = "[]"
+        /// The happy-agent instance id `/v0/health` answers with; nil
+        /// answers `{}`, a computer with none recorded.
+        var instanceId: String?
     }
 
     var pageHeads: [(line: String, host: String?, origin: String?)] {
@@ -58,9 +61,14 @@ extension BrowserDaemon {
     func setLiveApproval(_ id: String?) { pluginState.liveApproval = id }
     func setLiveAutoApproved(_ json: String) { pluginState.liveAutoApproved = json }
     var liveAuto: Bool { pluginState.liveAuto }
+    func setInstanceId(_ id: String?) { pluginState.instanceId = id }
 
-    /// `/v0/config` and `/v0/workspaces` as our fake answers them.
+    /// `/v0/health` (with an instance id), `/v0/config` and
+    /// `/v0/workspaces` as our fake answers them.
     func forkRequest(_ path: String) -> String? {
+        if path == "/v0/health", let id = pluginState.instanceId {
+            return #"{"ready":true,"version":{"protocol":27},"instanceId":"\#(id)"}"#
+        }
         if path == "/v0/config" { return #"{"config":{"node":{"name":"\#(nodeName)"}}}"# }
         if path == "/v0/workspaces" { return workspaces }
         return nil
