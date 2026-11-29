@@ -24,9 +24,11 @@
 #                                    point it at ~/happy-hive/current, restart the daemon (chats stay).
 #                                    NODES may name the hive (prep-ml): its unit and ~/.local/bin/happy.
 #   make hive-server                 DRY_RUN=1 (the default) prints the plan. DRY_RUN=0 runs
-#                                    make server-rs-build (the image; nothing restarts) and make
-#                                    server-rs (recreates happy-server-rs only if the image changed),
-#                                    then checks healthy, GET /health and that every daemon reconnects.
+#                                    make server-rs-build with HAPPY_SERVER_RS_CONTEXT=~/happy-hive/<id>
+#                                    (the image from the snapshot tree; nothing restarts) and make
+#                                    server-rs-recreate (always a new happy-server-rs container), then
+#                                    checks healthy, GET /health, that it runs the image just built,
+#                                    and that every daemon reconnects.
 #   make hive-services CONFIRM=1     restart, from the snapshot, every long-running service a host runs from
 #                                    this repo besides the daemon (hive/node-services.sh), then check each is
 #                                    healthy and on the new code; stops at the first failure. A Mac node:
@@ -109,7 +111,7 @@ HIVE_VARS = NODES="$(NODES)" DRY_RUN="$(DRY_RUN)" SWITCH="$(SWITCH)" CHATS="$(CH
 # update-all is real unless DRY_RUN is given on the command line or in the environment.
 UPDATE_DRY_RUN = $(if $(filter command line environment,$(origin DRY_RUN)),$(DRY_RUN),0)
 
-.PHONY: hive-status hive-snapshot hive-build hive-rollout hive-repoint hive-relaunch-chats hive-server hive-services hive-browser-restart \
+.PHONY: server-rs-recreate hive-status hive-snapshot hive-build hive-rollout hive-repoint hive-relaunch-chats hive-server hive-services hive-browser-restart \
 	update-all update-all-status update-all-wait
 
 hive-status:
@@ -140,6 +142,13 @@ hive-browser-restart:
 	@HIVE_CONFIRM="$(CONFIRM)" HIVE_ROLE=hive HIVE_NODE_NAME="$$(hostname -s)" HIVE_SERVICES_SRC="$(abspath $(HIVE_MK_DIR)/..)" \
 		HIVE_SELFHOST_DIR="$(HIVE_MK_DIR)" HIVE_BROWSER_RESTART="$(BROWSER_RESTART)" HIVE_BROWSER_ONLY="$(BROWSER_ONLY)" \
 		bash $(HIVE_MK_DIR)/hive/node-services.sh < /dev/null
+
+# The Rust server, always on a new container (hive-server, after server-rs-build from the snapshot):
+# postgres up (only recreated when its own config changed), then happy-server-rs force-recreated.
+server-rs-recreate: env webapp-dir
+	$(COMPOSE) stop happy-server
+	$(COMPOSE_RS) up -d --wait --wait-timeout 180 postgres
+	$(COMPOSE_RS) up -d --no-deps --force-recreate --wait --wait-timeout 180 happy-server-rs
 
 update-all:
 	@$(HIVE_VARS) DRY_RUN="$(UPDATE_DRY_RUN)" SWITCH=1 CHATS=0 CONFIRM=0 $(HIVE_SH) update

@@ -9,7 +9,7 @@
 #   hive.sh rollout    [NODES] [DRY_RUN] [CHATS] [SWITCH]
 #   hive.sh repoint    CONFIRM=1 [NODES]  (NODES may name the hive itself)
 #   hive.sh relaunch   CONFIRM=1 [NODES]  (NODES may name the hive itself)
-#   hive.sh server     [DRY_RUN]          rebuild and redeploy the hive's server (make server-rs-build, server-rs)
+#   hive.sh server     [DRY_RUN]          rebuild the hive's server from the snapshot tree and recreate it (make server-rs-build, server-rs-recreate)
 #   hive.sh services   CONFIRM=1 [NODES]  restart each host's services from this repo onto the snapshot (node-services.sh)
 #   hive.sh update     [DRY_RUN] [SELF] [FOREGROUND]
 #                                         everything, as one detached job (make update-all); see cmd_update_job
@@ -53,9 +53,10 @@ UPDATE_DIR="${HIVE_UPDATE_DIR:-$HOME/.happy/hive-update}"
 LOG_DIR="${HIVE_LOG_DIR:-$HOME/.happy/logs}"
 SELFHOST_DIR="${HIVE_SELFHOST_DIR:-$(cd "$HERE/.." && pwd)}"
 HIVE_SH="$HERE/hive.sh"
-# The happy-cli build's inputs, and the code of the services hive-services restarts (the browser
-# stack on the hive, the voice jobs on a Mac).
-HIVE_SCOPE="${HIVE_SCOPE:-packages/happy-cli packages/happy-wire package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches scripts/postinstall.cjs packages/*/package.json browser-stack/browser browser-stack/client selfhost/mac-voice packages/happy-voice-agent}"
+# The happy-cli build's inputs, the server's (Dockerfile.server copies scripts/, patches/,
+# packages/happy-server and packages/happy-server-rs), and the code of the services hive-services
+# restarts (the browser stack on the hive, the voice jobs on a Mac).
+HIVE_SCOPE="${HIVE_SCOPE:-packages/happy-cli packages/happy-wire package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches scripts packages/*/package.json packages/happy-server packages/happy-server-rs Dockerfile.server .dockerignore browser-stack/browser browser-stack/client selfhost/mac-voice packages/happy-voice-agent}"
 HIVE_EXCLUDE="${HIVE_EXCLUDE:-.env* *.pem *.key *.p8 *.p12 logs trash .dev node_modules dist packages/happy-app}"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30)
 TMP="$(mktemp -d)"
@@ -426,11 +427,12 @@ cmd_services() {
 #
 # The selfhost server on the hive is the Rust server: compose service happy-server-rs of
 # project happy-selfhost (selfhost/docker-compose.yml, profile rs), image
-# happy-selfhost/happy-server-rs:latest, built from this checkout's working tree with
-# Dockerfile.server. Its make targets: server-rs-build rebuilds the image and leaves the
-# running server alone; server-rs stops the TypeScript server and runs `compose up -d
-# --wait` for postgres + happy-server-rs, which recreates the container only when the
-# image changed (old one stopped first: one instance per database), then waits for healthy.
+# happy-selfhost/happy-server-rs:latest, built with Dockerfile.server from the snapshot's
+# build dir ~/happy-hive/<id> (HAPPY_SERVER_RS_CONTEXT; the checkout's working tree is never
+# the context, so the server runs exactly the snapshot every node gets). make server-rs-recreate
+# then always recreates the container (--force-recreate; one instance per database: the old one
+# stops first), and the check is: healthy, GET /health, and the running container's image is the
+# image just built. What it was built from is recorded in ~/happy-hive/services/happy-server-rs.json.
 # Nothing here reads or prints .env.
 
 server_container() {
@@ -462,21 +464,28 @@ server_reconnects() { # every host's daemon is back on the server
 }
 
 cmd_server() {
-    say "== hive-server $([ "$DRY_RUN" = 1 ] && echo 'DRY RUN' || echo 'REAL'): happy-server-rs from $(cd "$SELFHOST_DIR/.." && pwd)"
+    local id ctx built run c i rec="$HOME/happy-hive/services"
+    # In update-all, the snapshot just built; alone (make hive-server), the hive's current.
+    id="${BUILD_ID:-$(stamp_of "$HOME/happy-hive/current")}"
+    [ -n "$id" ] || die "no snapshot: ~/happy-hive/current has no stamp (make hive-build CONFIRM=1 first)"
+    ctx="$HOME/happy-hive/$id"
+    say "== hive-server $([ "$DRY_RUN" = 1 ] && echo 'DRY RUN' || echo 'REAL'): happy-server-rs from the snapshot $id ($ctx)"
     server_show
     if [ "$DRY_RUN" = 1 ]; then
-        say "  [would] make -C $SELFHOST_DIR server-rs-build   # docker compose build happy-server-rs (cargo build in Docker); the running server is untouched"
-        say "  [would] make -C $SELFHOST_DIR server-rs         # compose up -d --wait postgres happy-server-rs: recreates the container only if the image changed"
-        say "  [would] check: container healthy, GET /health ok, and the daemons on $HIVE_HOST $NODES back on the server (their keep-alive seen)"
+        [ -f "$ctx/.hive/done" ] || say "  note: $ctx is not built yet (the hive-build step builds it first)"
+        say "  [would] HAPPY_SERVER_RS_CONTEXT=$ctx make -C $SELFHOST_DIR server-rs-build   # the image from the snapshot tree; the running server is untouched"
+        say "  [would] make -C $SELFHOST_DIR server-rs-recreate   # compose up --force-recreate --wait happy-server-rs: always a new container"
+        say "  [would] check: container healthy, GET /health ok, its image is the one just built, and the daemons on $HIVE_HOST $NODES back on the server"
         return 0
     fi
-    local before after c i
-    before="$(docker inspect -f '{{.Image}}' "$(server_container)" 2>/dev/null || true)"
-    make -C "$SELFHOST_DIR" --no-print-directory server-rs-build
-    make -C "$SELFHOST_DIR" --no-print-directory server-rs
+    [ -f "$ctx/.hive/done" ] || die "$ctx is not a finished hive build"
+    [ -f "$ctx/Dockerfile.server" ] && [ -d "$ctx/packages/happy-server-rs" ] || die "$ctx lacks Dockerfile.server or packages/happy-server-rs"
+    HAPPY_SERVER_RS_CONTEXT="$ctx" make -C "$SELFHOST_DIR" --no-print-directory server-rs-build
+    built="$(docker image inspect -f '{{.Id}}' happy-selfhost/happy-server-rs:latest)"
+    say "  built image ${built:7:12} from $ctx"
+    HAPPY_SERVER_RS_CONTEXT="$ctx" make -C "$SELFHOST_DIR" --no-print-directory server-rs-recreate
     c="$(server_container)"
-    [ -n "$c" ] || die "no happy-server-rs container after make server-rs"
-    after="$(docker inspect -f '{{.Image}}' "$c")"
+    [ -n "$c" ] || die "no happy-server-rs container after make server-rs-recreate"
     for i in $(seq 1 36); do
         [ "$(server_health "$c")" = healthy ] && break
         sleep 5
@@ -484,7 +493,13 @@ cmd_server() {
     server_show
     [ "$(server_health "$c")" = healthy ] || die "happy-server-rs is not healthy"
     curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:3005/health || die "GET /health failed"
-    if [ "$before" = "$after" ]; then say "  image unchanged: the container was left running"; else say "  image changed: the container was recreated"; fi
+    run="$(docker inspect -f '{{.Image}}' "$c")"
+    [ "$run" = "$built" ] || die "the running container has image ${run:7:12}, not the image just built (${built:7:12})"
+    mkdir -p "$rec"
+    printf '{"service":"happy-server-rs","snapshot":"%s","image":"%s","context":"%s","at":"%s"}\n' \
+        "$id" "$built" "$ctx" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$rec/happy-server-rs.json.tmp"
+    mv "$rec/happy-server-rs.json.tmp" "$rec/happy-server-rs.json"
+    say "  happy-server-rs recreated on image ${built:7:12} (snapshot $id), healthy, GET /health ok"
     server_reconnects || die "a daemon did not reconnect to the server"
 }
 
@@ -611,7 +626,8 @@ summary_line() {
 # The job body, run by update (detached) or inline with FOREGROUND=1. Holds the lock on fd 9.
 #   1 hive-build    the source tree into ~/happy-hive/<id> on the hive, stamped; current switched
 #   2 hive-repoint  the hive's daemon onto ~/happy-hive/current (and ~/.local/bin/happy); restart, verify stamp
-#   3 hive-server   make server-rs-build + server-rs; healthy, /health, every daemon reconnected
+#   3 hive-server   make server-rs-build from ~/happy-hive/<id> + server-rs-recreate; healthy, /health,
+#                   the running image is the one built, every daemon reconnected
 #   4 rollout       the same snapshot onto NODES
 #   5 repoint       NODES' daemons onto it
 #   6 services      the services each host runs from this repo (the hive's browser stack, a Mac's
