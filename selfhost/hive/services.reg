@@ -28,10 +28,9 @@ hive         browser-pods          -                      browser_stack      bro
 hive         happy-agent           make:agent-build-all   agent              agent           container happy-agent (run-container.sh: --init, --pid host): bounded drain, the linux-x64 build, a new container
 hive         agent-browser-mcp     -                      stdio_mcps         stdio_mcp       the Happy Agent daemon child bridge/mcp.mjs: SIGTERM once idle, the agent starts it again
 hive         agent-vault-mcp       -                      stdio_mcps         stdio_mcp       the Happy Agent daemon child vault-mcp/mcp.mjs
-hive         gateway-browser-mcp   -                      stdio_mcps         stdio_mcp       agentgateway child bridge/mcp.mjs, one per LAN session (respawned by the next session)
+hive         gateway-browser-mcp   -                      stdio_mcps         stdio_mcp       agentgateway child bridge/mcp.mjs, one per LAN session: SIGTERM once idle, agentgateway respawns it (agentgateway itself is external)
 hive         gateway-vault-mcp     -                      stdio_mcps         stdio_mcp       agentgateway child vault-mcp/mcp.mjs, one per LAN session
 hive         vaultwarden           -                      vaultwarden        vaultwarden     standalone container on 127.0.0.1:8222: docker restart, then GET /alive
-hive         agentgateway          -                      agentgateway       agentgateway    system unit (127.0.0.1:8903, LAN 192.168.2.72:8904): restarted once idle; needs a NOPASSWD sudo rule
 hive         happy-filler          -                      filler_gate        filler          review gate: never installed here; differing code is NOT READY with the filler-install command
 mac          voice-livekit         -                      mac_voice          voice           com.happy.livekit: the Homebrew binary, its config from the snapshot
 mac          voice-stt             -                      mac_voice          voice           com.happy.voice-stt: the snapshot code, the venv in ~/happy

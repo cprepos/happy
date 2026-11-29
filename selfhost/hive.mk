@@ -57,8 +57,9 @@
 #                                    BROWSER_RESTART=changed: only the containers whose code or compose config
 #                                    changed, no pod, and the agent's MCP server only if older than the
 #                                    code. What runs where is hive/services.reg: also the stdio MCP servers
-#                                    of the agent and of agentgateway, vaultwarden, agentgateway (needs a
-#                                    NOPASSWD sudo rule, else NOT READY: BLOCKED), the happy-filler review
+#                                    of the agent and of agentgateway (SIGTERM once idle; agentgateway
+#                                    respawns them; agentgateway itself is never restarted, only reported
+#                                    as external), vaultwarden, the happy-filler review
 #                                    gate (NOT READY with the filler-install command until installed), and
 #                                    on every node the MCP gateway client (installed from the snapshot,
 #                                    then probed against the LAN gateway), and on every host the Happy Agent
@@ -76,7 +77,8 @@
 #   make hive-ready                  read-only: every host's readiness table (host, service, status, code,
 #                                    started, health, note) from services.reg, then READY or NOT READY with
 #                                    (host, piece, why); exits 1 when NOT READY. Not built from this repo
-#                                    (postgres, vllm-sr-router, llama/vLLM, Homebrew livekit): status external.
+#                                    (postgres, vllm-sr-router, agentgateway, llama/vLLM, Homebrew
+#                                    livekit): status external.
 #   make hive-browser-restart CONFIRM=1 [BROWSER_ONLY="launcher bridge pod-3"]
 #                                    the hive's browser stack alone, as hive-services restarts it
 #                                    (BROWSER_RESTART=always, gracefully), from this checkout and with no

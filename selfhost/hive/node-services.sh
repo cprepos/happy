@@ -581,66 +581,14 @@ check_vaultwarden() {
     ready "$1" "$(docker inspect -f '{{.Config.Image}}' vaultwarden | cut -d@ -f1 | sed 's/.*://')" "$(iso "$started")" "$h" "$st" "$note"
 }
 
-# --- agentgateway (system unit; its config is outside this repo, its stdio children run this repo's
-# MCP servers). Ports: 127.0.0.1:8903 (default gateway; it moved off :8899 on 2026-10-28) and
-# 192.168.2.72:8904 (the LAN gateway the Macs' gateway clients use). Restarting a system unit
-# needs root: only a NOPASSWD sudo rule for it is used; otherwise it is NOT READY with the command.
-AG_UNIT=agentgateway.service
-ag_sudo_ok() {
-    sudo -n -l 2>/dev/null | grep -qE "NOPASSWD: *(ALL *$|.*systemctl restart $AG_UNIT|.*systemctl restart agentgateway( |$|,))"
-}
+# --- agentgateway: not ours and out of scope for update-all (never restarted; only reported, as
+# external, by check_external). Its stdio children run this repo's MCP servers and are restarted
+# as gateway-browser-mcp / gateway-vault-mcp (restart_stdio_mcps). Ports: 127.0.0.1:8903 and
+# 192.168.2.72:8904 (the LAN gateway the nodes' gateway clients use).
 ag_ports() { # the expected ports not listening
     local p miss=""
     for p in 127.0.0.1:8903 192.168.2.72:8904; do ss -ltnH 2>/dev/null | awk '{print $4}' | grep -qxF "$p" || miss="$miss $p"; done
     echo $miss
-}
-restart_agentgateway() {
-    local pid npid conns kids i miss
-    pid="$(systemctl show -p MainPID --value "$AG_UNIT" 2>/dev/null || echo 0)"
-    [ "${pid:-0}" != 0 ] || { notready agentgateway "$AG_UNIT is not running"; return 0; }
-    if ! ag_sudo_ok; then
-        notready agentgateway "BLOCKED: restarting $AG_UNIT needs root and sudo asks for a password here (no NOPASSWD rule); run: sudo systemctl restart $AG_UNIT"
-        return 0
-    fi
-    if [ "$CONFIRM" != 1 ]; then
-        say "  agentgateway: would run sudo -n systemctl restart $AG_UNIT (pid $pid) once idle (no connection on :8903/:8904, no stdio child), then check a new pid and the ports 127.0.0.1:8903, 192.168.2.72:8904"
-        CHANGED=$((CHANGED + 1)); return 0
-    fi
-    if [ "$FORCE" != 1 ]; then
-        for i in $(seq 1 $((BROWSER_WAIT / 3 + 1))); do
-            conns="$(ss -tnH state established '( sport = :8903 or sport = :8904 )' 2>/dev/null | grep -c . || true)"
-            kids="$(pgrep -P "$pid" 2>/dev/null | grep -c . || true)"
-            [ "$conns" = 0 ] && [ "$kids" = 0 ] && break
-            sleep 3
-        done
-        if [ "$conns" != 0 ] || [ "$kids" != 0 ]; then
-            notready agentgateway "busy: $conns connection(s), $kids stdio child(ren) after ${BROWSER_WAIT} s; left running"; return 0
-        fi
-    fi
-    sudo -n systemctl restart "$AG_UNIT" || die "sudo -n systemctl restart $AG_UNIT failed"
-    for i in $(seq 1 30); do
-        npid="$(systemctl show -p MainPID --value "$AG_UNIT")"; miss="$(ag_ports)"
-        [ "${npid:-0}" != 0 ] && [ "$npid" != "$pid" ] && [ -z "$miss" ] && break
-        sleep 1
-    done
-    [ "${npid:-0}" != 0 ] && [ "$npid" != "$pid" ] || die "$AG_UNIT: no new pid after the restart"
-    [ -z "$miss" ] || die "$AG_UNIT: not listening on $miss 30 s after the restart"
-    CHANGED=$((CHANGED + 1))
-    say "  agentgateway: restarted (pid $npid, was $pid), listening on 127.0.0.1:8903 and 192.168.2.72:8904"
-}
-check_agentgateway() {
-    local pid started miss st=OK note="" h
-    pid="$(systemctl show -p MainPID --value "$AG_UNIT" 2>/dev/null || echo 0)"
-    [ "${pid:-0}" != 0 ] || { ready "$1" - - "not running" "NOT READY" "$AG_UNIT is not running"; return; }
-    started="$(pid_epoch "$pid")"
-    miss="$(ag_ports)"
-    if [ -n "$miss" ]; then h="not listening on $miss"; st="NOT READY"; note="$h"; else h="pid $pid, :8903 :8904 listening"; fi
-    if [ "$st" = OK ] && ! fresh "$started"; then
-        st="NOT READY"
-        if ag_sudo_ok; then note="$STALE"; else note="$STALE (BLOCKED: sudo needs a password; run sudo systemctl restart $AG_UNIT)"; fi
-    fi
-    [ -n "$note" ] || note="the retired :8899 is not used (moved to :8903 on 2026-10-28)"
-    ready "$1" "$(/usr/local/bin/agentgateway --version 2>/dev/null | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -1)" "$(iso "$started")" "$h" "$st" "$note"
 }
 
 # --- happy-filler (its own account, a reviewed release in /srv/happy-filler; never installed here)
@@ -1258,6 +1206,12 @@ check_external() {
             "$(iso "$(docker_epoch happy-selfhost-postgres-1 2>/dev/null || true)")" "$h" external "compose happy-selfhost; restarted only by make server-rs when its config changes"
         h="$(systemctl is-active vllm-sr-router.service 2>/dev/null || true)"
         ready vllm-sr-router - - "${h:-unknown}" external "removed from the gateway path 2026-11-07 (agentgateway config); not ours"
+        local agpid agmiss
+        agpid="$(systemctl show -p MainPID --value agentgateway.service 2>/dev/null || echo 0)"
+        if [ "${agpid:-0}" = 0 ]; then h="not running"
+        else agmiss="$(ag_ports)"; if [ -n "$agmiss" ]; then h="pid $agpid, not listening on $agmiss"; else h="pid $agpid, :8903 :8904 listening"; fi; fi
+        ready agentgateway "$(/usr/local/bin/agentgateway --version 2>/dev/null | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -1)" \
+            "$( [ "${agpid:-0}" != 0 ] && iso "$(pid_epoch "$agpid")" || echo -)" "$h" external "system unit; not restarted by update-all (its stdio children are gateway-*-mcp)"
     elif [ "$OS" = Darwin ]; then
         h="$(/opt/homebrew/bin/livekit-server --version 2>/dev/null | head -1 || true)"
         ready livekit-server "${h:-missing}" - "$([ -x /opt/homebrew/bin/livekit-server ] && echo installed || echo missing)" external "the Homebrew binary com.happy.livekit runs; its config is voice-livekit"
