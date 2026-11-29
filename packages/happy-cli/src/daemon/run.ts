@@ -43,6 +43,7 @@ import { restartRunningDaemonThroughItsSupervisor, exitForSupervisor } from '@/a
 import { detectDaemonSupervisor } from '@/addons/supervisor'; // addons
 import { webhookTimeoutMessage, resumeFolderMissing } from '@/addons/resumeWording'; // addons
 import { startScreenWatch } from '@/addons/screens/publish'; // addons
+import { localAgentInstanceId } from '@/addons/agentInstance'; // addons
 
 /** Shell-escape a string for safe interpolation into tmux commands. */
 function shellescape(s: string): string {
@@ -1051,6 +1052,7 @@ export async function startDaemon(): Promise<void> {
     const api = await ApiClient.create(credentials);
 
     initialMachineMetadata.screens = await startScreenWatch(); // addons
+    initialMachineMetadata.agentInstanceId = localAgentInstanceId(); // addons
     // Get or create machine
     const machine = await api.getOrCreateMachine({
       machineId,

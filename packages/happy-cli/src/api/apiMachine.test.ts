@@ -4,10 +4,12 @@ import type { Machine } from './types';
 
 const {
     mockIo,
-    mockShouldReconnect
+    mockShouldReconnect,
+    mockLocalAgentInstanceId
 } = vi.hoisted(() => ({
     mockIo: vi.fn(),
-    mockShouldReconnect: vi.fn(() => true)
+    mockShouldReconnect: vi.fn(() => true),
+    mockLocalAgentInstanceId: vi.fn<() => string | undefined>(() => undefined)
 }));
 
 vi.mock('socket.io-client', () => ({
@@ -61,6 +63,11 @@ vi.mock('@/resume/localHappyAgentAuth', () => ({
     }))
 }));
 
+vi.mock('@/addons/agentInstance', () => ({
+    localAgentInstanceId: mockLocalAgentInstanceId,
+    agentInstanceChanged: (metadata: { agentInstanceId?: string } | null) => metadata?.agentInstanceId !== mockLocalAgentInstanceId()
+}));
+
 vi.mock('@/utils/lidState', () => ({
     shouldReconnect: mockShouldReconnect,
     retainReconnectCapabilityMonitor: vi.fn(),
@@ -101,6 +108,7 @@ describe('ApiMachineClient socket reconnection', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockShouldReconnect.mockReturnValue(true);
+        mockLocalAgentInstanceId.mockReturnValue(undefined);
         socketHandlers = {};
         mockSocket = {
             connected: false,
@@ -258,6 +266,36 @@ describe('ApiMachineClient socket reconnection', () => {
                 codex: false,
             }),
         }));
+
+        client.shutdown();
+    });
+
+    it('publishes the local agent instance id, and republishes once when the stored metadata lacks it', () => {
+        vi.useFakeTimers();
+        mockSocket.emitWithAck.mockImplementation(() => new Promise(() => {}));
+        mockLocalAgentInstanceId.mockReturnValue('xu3gmj87p4goav2ubm6sw1m2');
+        const machine = makeMachine();
+        const client = new ApiMachineClient('fake-token', machine);
+        const published: Machine['metadata'][] = [];
+        vi.spyOn(client, 'updateMachineMetadata').mockImplementation(async (handler) => {
+            published.push(handler(machine.metadata));
+        });
+        client.connect();
+
+        // First keep-alive: always publishes, and carries the id.
+        emitSocketEvent('connect');
+        expect(published).toHaveLength(1);
+        expect(published[0].agentInstanceId).toBe('xu3gmj87p4goav2ubm6sw1m2');
+
+        // The stored metadata still lacks it (the update has not landed): one republish.
+        vi.advanceTimersByTime(20000);
+        expect(published).toHaveLength(2);
+        expect(published[1].agentInstanceId).toBe('xu3gmj87p4goav2ubm6sw1m2');
+
+        // Once stored, no further republish.
+        machine.metadata = published[1];
+        vi.advanceTimersByTime(20000);
+        expect(published).toHaveLength(2);
 
         client.shutdown();
     });

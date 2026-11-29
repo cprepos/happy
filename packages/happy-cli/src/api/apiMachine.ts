@@ -15,6 +15,7 @@ import { RpcHandlerManager } from './rpc/RpcHandlerManager';
 import { detectCLIAvailability, CLIAvailability } from '@/utils/detectCLI';
 import { detectResumeSupport, type ResumeSupport } from '@/resume/localHappyAgentAuth';
 import { registerScreenHandlers, screensChanged, publishedScreens } from '@/addons/screens/publish'; // addons
+import { agentInstanceChanged, localAgentInstanceId } from '@/addons/agentInstance'; // addons
 import {
     releaseReconnectCapabilityMonitor,
     retainReconnectCapabilityMonitor,
@@ -614,7 +615,8 @@ export class ApiMachineClient {
             || prev.agy !== newAvailability.agy
             || prev.opencode !== newAvailability.opencode
             || prev['claude-desktop'] !== newAvailability['claude-desktop'] // addons
-            || screensChanged(this.machine.metadata); // addons: src/addons/screens/publish
+            || screensChanged(this.machine.metadata) // addons: src/addons/screens/publish
+            || agentInstanceChanged(this.machine.metadata); // addons: src/addons/agentInstance
         const resumeSupportChanged = !prevResume
             || prevResume.rpcAvailable !== newResumeSupport.rpcAvailable
             || prevResume.happyAgentAuthenticated !== newResumeSupport.happyAgentAuthenticated;
@@ -635,6 +637,7 @@ export class ApiMachineClient {
                 cliAvailability: newAvailability,
                 resumeSupport: { ...newResumeSupport, rpcAvailable: !!this.resumeSessionHandler },
                 screens: publishedScreens(metadata), // addons
+                agentInstanceId: localAgentInstanceId(), // addons
             })).catch((err) => {
                 logger.debug('[API MACHINE] Failed to update machine capabilities:', err);
             });

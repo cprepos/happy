@@ -162,6 +162,7 @@ export const MachineMetadataSchema = z.object({
     detectedAt: z.number(),
   }).optional(),
   screens: z.array(ScreenSchema).optional(), // addons: src/addons/screens
+  agentInstanceId: z.string().optional(), // addons: src/addons/agentInstance
 })
 
 export type MachineMetadata = z.infer<typeof MachineMetadataSchema>
@@ -341,6 +342,7 @@ export type Metadata = {
   archiveReason?: string,
   flavor?: string
   harness?: 'claude-desktop' // addons: the app that owns the agent process; flavor stays 'claude'
+  agentInstanceId?: string // addons: the local happy-agent's id at creation, never updated (src/addons/agentInstance)
   desktopHistory?: { before: number } // addons: transcript entries [0, before) not loaded yet (docs/plans/happyify-desktop-sync.md)
   sandbox?: SandboxConfig | null
   dangerouslySkipPermissions?: boolean | null

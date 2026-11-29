@@ -38,6 +38,7 @@ import { decodeBase64, encodeBase64 } from '@/api/encryption';
 import type { Session as ApiSession } from '@/api/types';
 import { getProjectPath } from './utils/path';
 import { keepForkedConversationTitle } from '@/addons/claude-desktop/forkTitle'; // addons
+import { localAgentInstanceId } from '@/addons/agentInstance'; // addons
 import { readConfiguredClaudeModel } from './utils/claudeSettings';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -159,6 +160,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         lifecycleState: 'running',
         lifecycleStateSince: Date.now(),
         flavor: 'claude',
+        agentInstanceId: localAgentInstanceId(), // addons
         ...(configuredModel ? { currentModelCode: configuredModel } : {}),
         sandbox: sandboxConfig?.enabled ? sandboxConfig : null,
         dangerouslySkipPermissions,

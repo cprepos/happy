@@ -53,6 +53,7 @@ import { createDesktopEchoMatcher } from './echo';
 import { getProjectPath } from '@/claude/utils/path';
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler';
 import { projectPath } from '@/projectPath';
+import { localAgentInstanceId } from '@/addons/agentInstance';
 import packageJson from '../../../package.json';
 
 export interface DesktopAttachOptions {
@@ -199,6 +200,7 @@ export async function runClaudeDesktopAttach(credentials: Credentials, options: 
         lifecycleStateSince: Date.now(),
         flavor: 'claude',
         harness: 'claude-desktop',
+        agentInstanceId: localAgentInstanceId(),
         claudeSessionId: options.claudeSessionId,
     };
 

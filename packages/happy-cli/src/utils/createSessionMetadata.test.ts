@@ -7,6 +7,9 @@ vi.mock('node:child_process', () => ({
     execSync: vi.fn(),
 }));
 
+const { mockLocalAgentInstanceId } = vi.hoisted(() => ({ mockLocalAgentInstanceId: vi.fn<() => string | undefined>(() => undefined) }));
+vi.mock('@/addons/agentInstance', () => ({ localAgentInstanceId: mockLocalAgentInstanceId }));
+
 const mockedExecSync = vi.mocked(execSync);
 
 function createSandboxConfig(overrides: Partial<SandboxConfig> = {}): SandboxConfig {
@@ -151,5 +154,19 @@ describe('createSessionMetadata', () => {
         });
 
         expect(unavailable.metadata.gitBranch).toBeUndefined();
+    });
+
+    it('records the local agent instance id when there is one', () => {
+        mockLocalAgentInstanceId.mockReturnValueOnce('xu3gmj87p4goav2ubm6sw1m2');
+        const { metadata } = createSessionMetadata({ flavor: 'codex', machineId: 'machine-1', startedBy: 'daemon' });
+
+        expect(metadata.agentInstanceId).toBe('xu3gmj87p4goav2ubm6sw1m2');
+    });
+
+    it('leaves the agent instance id out when there is none', () => {
+        const { metadata } = createSessionMetadata({ flavor: 'codex', machineId: 'machine-1', startedBy: 'daemon' });
+
+        expect(metadata.agentInstanceId).toBeUndefined();
+        expect(JSON.parse(JSON.stringify(metadata))).not.toHaveProperty('agentInstanceId');
     });
 });
