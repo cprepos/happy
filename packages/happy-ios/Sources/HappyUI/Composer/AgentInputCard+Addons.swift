@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import HappyCore
 import UIKit
 
@@ -65,3 +66,4 @@ extension AgentInputCardView {
         SendShortcut.insertNewline(in: textView)
     }
 }
+#endif

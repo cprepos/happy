@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import HappyCore
 
 // Our addons for `WarmChats`: a kept chat whose read failed, or whose
@@ -19,3 +20,4 @@ extension WarmChats {
         for chat in chats.values where !chat.watchers.isEmpty { retry(chat) }
     }
 }
+#endif
