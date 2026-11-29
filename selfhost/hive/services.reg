@@ -31,6 +31,7 @@ hive         agent-vault-mcp       -                      stdio_mcps         std
 hive         gateway-browser-mcp   -                      stdio_mcps         stdio_mcp       agentgateway child bridge/mcp.mjs, one per LAN session (respawned by the next session)
 hive         gateway-vault-mcp     -                      stdio_mcps         stdio_mcp       agentgateway child vault-mcp/mcp.mjs, one per LAN session
 hive         vaultwarden           -                      vaultwarden        vaultwarden     standalone container on 127.0.0.1:8222: docker restart, then GET /alive
+hive         agentgateway          -                      agentgateway       agentgateway    system unit (127.0.0.1:8903, LAN 192.168.2.72:8904): restarted once idle; needs a NOPASSWD sudo rule
 mac          voice-livekit         -                      mac_voice          voice           com.happy.livekit: the Homebrew binary, its config from the snapshot
 mac          voice-stt             -                      mac_voice          voice           com.happy.voice-stt: the snapshot code, the venv in ~/happy
 mac          voice-tts             -                      mac_voice          voice           com.happy.voice-tts: the snapshot code, the venv in ~/happy
