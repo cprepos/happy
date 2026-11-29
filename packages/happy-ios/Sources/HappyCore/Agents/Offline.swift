@@ -148,7 +148,7 @@ public actor OfflineFile {
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try? url.setResourceValues(values)
-            try? data.write(to: folder.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
+            data.addonsWriteProtected(to: folder.appendingPathComponent(name)) // addons
             #else
             try? data.write(to: folder.appendingPathComponent(name), options: .atomic)
             #endif

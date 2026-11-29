@@ -199,7 +199,7 @@ public struct FileCallHistoryStore: CallHistoryStore {
     public func write(_ data: Data) {
         OfflineCallHistoryStore.queue.async { [url] in
             #if canImport(Darwin)
-            try? data.write(to: url, options: [.atomic, .completeFileProtection])
+            data.addonsWriteProtected(to: url) // addons
             var excluded = url
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
