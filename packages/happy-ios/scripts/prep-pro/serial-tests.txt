@@ -24,6 +24,9 @@ ScrollTrace
 /HostedOfflineAgentTests$
 /HostedLinkTitleTests$
 /HostedVoiceStreamTests$
+/HostedChatNavigationTests$
+/HostedDocumentEditorTests$
+/HostedSendFlightTests$
 
 # UIKit classes with wall-time asserts
 /LudicrousMessageTests$
@@ -33,3 +36,6 @@ ScrollTrace
 
 # Hosted classes that pass alone but flake when other simulators run
 /HostedLiveBrowserTests$
+/HostedSessionLiveBrowserTests$
+/HostedInlinePageTests$
+/HostedMediaDownloadTests$
