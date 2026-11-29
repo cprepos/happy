@@ -1826,3 +1826,75 @@ class DownloadShareTests(unittest.IsolatedAsyncioTestCase):
         record = await svc.capture(self.session, Download())
         self.assertEqual(record["status"], "completed")
         self.assertEqual(os.stat(record["path"]).st_mode & 0o777, 0o660)
+
+
+class RestartTests(unittest.TestCase):
+    """GET /happy/busy and POST /happy/sessions/restore (see "a graceful pod restart")."""
+
+    def setUp(self) -> None:
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from app.browser.services import session_creation
+
+        self.sc = session_creation
+        self.inner = FastAPI()
+        self.manager = SimpleNamespace(sessions={})
+
+        async def create_session(**kw: object) -> dict:
+            # What upstream's create() does with the id: asks the module for it, by name, then.
+            sid = session_creation.new_session_id()
+            self.manager.sessions[sid] = kw
+            return {"id": sid, "status": "active", "takeover_url": "http://x/?password=secret"}
+
+        self.manager.create_session = AsyncMock(side_effect=create_session)
+        self.counter = hlf.InflightCounter(self.inner)
+        hlf.install_restart_routes(self.inner, self.manager, self.counter)
+        self.client = TestClient(self.counter)
+
+    def test_busy_counts_work_only(self) -> None:
+        self.assertEqual(self.client.get("/happy/busy").json(), {"inflight": 0})
+        counts = hlf.InflightCounter.counts
+        for path, method in [("/readyz", "GET"), ("/healthz", "GET"), ("/happy/busy", "GET"), ("/share/abc/frame", "GET"),
+                             ("/happy/sessions/abc/focus", "GET"), ("/mcp", "GET")]:
+            self.assertFalse(counts({"path": path, "method": method}), path)
+        for path, method in [("/mcp", "POST"), ("/sessions/abc/observe", "GET"), ("/sessions", "POST"),
+                             ("/happy/sessions/abc/screen/front", "POST")]:
+            self.assertTrue(counts({"path": path, "method": method}), path)
+
+    def test_busy_sees_a_request_in_progress(self) -> None:
+        seen: list = []
+
+        async def slow() -> dict:
+            seen.append(self.client.app.inflight)
+            return {}
+
+        self.inner.add_api_route("/work", slow, methods=["POST"])
+        self.client.post("/work")
+        self.assertEqual(seen, [1])
+        self.assertEqual(self.counter.inflight, 0)
+
+    def test_restore_keeps_the_id(self) -> None:
+        r = self.client.post("/happy/sessions/restore", json={"session_id": "0123456789ab", "start_url": "https://example.com/", "auth_profile": "happy-chat"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {"id": "0123456789ab", "status": "active"})
+        self.assertEqual(self.manager.sessions["0123456789ab"], {"start_url": "https://example.com/", "auth_profile": "happy-chat"})
+        # Any other create gets a fresh id again.
+        fresh = self.sc.new_session_id()
+        self.assertTrue(self.sc.is_session_id(fresh))
+        self.assertNotEqual(fresh, "0123456789ab")
+
+    def test_restore_refuses(self) -> None:
+        for body in [{"session_id": "nope"}, {"session_id": "0123456789AB"}, {}, {"session_id": "0123456789ab", "x": 1},
+                     {"session_id": "0123456789ab", "start_url": 3}, [1]]:
+            r = self.client.post("/happy/sessions/restore", json=body)
+            self.assertEqual((r.status_code, r.json()["code"]), (400, "bad_request"), body)
+        self.manager.sessions["0123456789ab"] = {}
+        r = self.client.post("/happy/sessions/restore", json={"session_id": "0123456789ab"})
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "session_live"))
+        self.manager.create_session.assert_not_called()
+
+    def test_install_restore_once(self) -> None:
+        patched = self.sc.new_session_id
+        hlf.install_restore(self.sc)
+        self.assertIs(self.sc.new_session_id, patched)

@@ -67,6 +67,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextvars
 import hashlib
 import logging
 import os
@@ -108,6 +109,9 @@ EXPECTED_SHA256 = {
     # The upload staging route (see "a file staged for upload"): the upload action's safe_path is what
     # accepts a file in session.upload_dir, so the path the route hands back must be one it takes.
     "browser/services/uploads.py": "9da0572f3a3ae0bad4722aec85f7b0f78360744788d576212c2b890f07541cb1",
+    # The same-id restore (see "a graceful pod restart"): create() takes its id from the module's
+    # new_session_id, by name, at call time, and that is the one thing the restore replaces.
+    "browser/services/session_creation.py": "afc0717ef3b2c55282b6e9ccdd43a3a41c8db78f8ce0a513de6e85127b1a6014",
 }
 
 # A lockless capture: how long a poll waits on it before serving the previous frame, and the
@@ -1661,6 +1665,119 @@ def install_routes(application: Any, manager: Any) -> None:
     application.state.happy_focus_route = True
 
 
+# ── a graceful pod restart ──────────────────────────────────────────────────
+#
+# make update-all restarts every per-chat pod on the new code, one at a time, once the pod is idle
+# (bridge/lib/pods.mjs restartSlot). Two things here make that graceful:
+#
+# - GET /happy/busy -> {inflight}: how many requests the controller is answering right now, but for
+#   the ones that are not work (readyz, healthz, this route, the live view's share frames and focus
+#   reads, an MCP client's open GET stream). The bridge restarts a pod only at 0, so a browser_* call
+#   is never cut off halfway.
+# - POST /happy/sessions/restore {session_id, start_url?, auth_profile?}: a session created exactly as
+#   POST /sessions does, but with the id the pod's chat had before the restart, so the chat's link,
+#   the agent's session id and the live view all carry on. The id must have new_session_id's shape
+#   and must not be live here (409); everything else is upstream's create(), owner checks and all.
+#   The id reaches create() through a context variable that only this route sets, read by the
+#   module's new_session_id; any other create (another request, another task) gets a fresh id.
+#
+# Pinned with the rest (EXPECTED_SHA256): browser/services/session_creation.py.
+
+_RESTORE_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar("happy_restore_session_id", default=None)
+_NOT_WORK_PATHS = frozenset({"/readyz", "/healthz", "/happy/busy"})
+
+
+class InflightCounter:
+    """An ASGI wrapper that counts the HTTP requests being answered (see "a graceful pod restart")."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self.inflight = 0
+
+    @staticmethod
+    def counts(scope: dict[str, Any]) -> bool:
+        path = scope.get("path") or ""
+        method = scope.get("method") or "GET"
+        if path in _NOT_WORK_PATHS or path.startswith("/share/"):
+            return False
+        if method == "GET" and (path.endswith("/focus") or path.rstrip("/") == "/mcp"):
+            return False
+        return True
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http" or not self.counts(scope):
+            await self.inner(scope, receive, send)
+            return
+        self.inflight += 1
+        try:
+            await self.inner(scope, receive, send)
+        finally:
+            self.inflight -= 1
+
+    def __getattr__(self, name: str) -> Any:
+        # uvicorn and anything else that looks at the app (app.state, routes) sees the real one.
+        return getattr(self.inner, name)
+
+
+def install_restore(session_creation: Any) -> None:
+    original = session_creation.new_session_id
+    if getattr(original, "_happy_restore", False):
+        return
+
+    def new_session_id() -> str:
+        forced = _RESTORE_ID.get()
+        return forced if forced else original()
+
+    new_session_id._happy_restore = True  # type: ignore[attr-defined]
+    session_creation.new_session_id = new_session_id
+
+
+def install_restart_routes(application: Any, manager: Any, counter: InflightCounter | None) -> None:
+    from fastapi import Request
+    from fastapi.responses import JSONResponse
+
+    from app.browser.services import session_creation
+
+    install_restore(session_creation)
+
+    async def busy() -> dict[str, Any]:
+        return {"inflight": counter.inflight if counter is not None else None}
+
+    async def restore(request: Request) -> Any:
+        try:
+            body = await request.json()
+        except Exception:
+            body = None
+        if not isinstance(body, dict) or set(body) - {"session_id", "start_url", "auth_profile"}:
+            return JSONResponse(status_code=400, content={"detail": "expected {session_id, start_url?, auth_profile?}", "code": "bad_request"})
+        sid, start_url, profile = body.get("session_id"), body.get("start_url"), body.get("auth_profile")
+        if not isinstance(sid, str) or not session_creation.is_session_id(sid):
+            return JSONResponse(status_code=400, content={"detail": "bad session_id", "code": "bad_request"})
+        for value in (start_url, profile):
+            if value is not None and (not isinstance(value, str) or not value or len(value) > 4096):
+                return JSONResponse(status_code=400, content={"detail": "bad start_url or auth_profile", "code": "bad_request"})
+        if sid in manager.sessions:
+            return JSONResponse(status_code=409, content={"detail": "that session is live", "code": "session_live"})
+        token = _RESTORE_ID.set(sid)
+        try:
+            created = await manager.create_session(start_url=start_url, auth_profile=profile)
+        except (PermissionError, ValueError, FileNotFoundError) as exc:
+            return JSONResponse(status_code=400, content={"detail": type(exc).__name__, "code": "refused"})
+        except RuntimeError:
+            return JSONResponse(status_code=409, content={"detail": "Conflict", "code": "conflict"})
+        finally:
+            _RESTORE_ID.reset(token)
+        if created.get("id") != sid:
+            logger.error("happy_live_frames: restore asked for %s and got %s", sid, created.get("id"))
+            return JSONResponse(status_code=500, content={"detail": "the session got another id", "code": "id_mismatch"})
+        # Only what the bridge needs: the takeover URL in a create answer carries the noVNC password.
+        return {"id": created.get("id"), "status": created.get("status")}
+
+    restore.__annotations__["request"] = Request
+    application.add_api_route("/happy/busy", busy, methods=["GET"], include_in_schema=False)
+    application.add_api_route("/happy/sessions/restore", restore, methods=["POST"], include_in_schema=False)
+
+
 # ── scroll ──────────────────────────────────────────────────────────────────
 #
 # Upstream's scroll action (app/browser/services/actions.py, BrowserActionService.scroll) is
@@ -2213,6 +2330,9 @@ if os.environ.get("HAPPY_LIVE_FRAMES_NO_AUTOLOAD") != "1":
     os.umask(0o007)
     verify()
     apply()
-    from app.main import app, manager  # noqa: E402 - what uvicorn serves
+    from app.main import app as _inner_app, manager  # noqa: E402
 
-    install_routes(app, manager)
+    install_routes(_inner_app, manager)
+    # What uvicorn serves: the app, with its in-flight requests counted (see "a graceful pod restart").
+    app = InflightCounter(_inner_app)
+    install_restart_routes(_inner_app, manager, app)
