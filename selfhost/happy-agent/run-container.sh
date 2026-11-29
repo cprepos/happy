@@ -3,6 +3,10 @@
 # The three security-opts let bubblewrap, the agent's command sandbox, create user namespaces
 # and mount /proc inside the container; Docker's default seccomp/AppArmor/masked-/proc block it
 # ("user namespaces unavailable"). The old container is stopped and renamed, never removed.
+# --pid host: the agent locks record its PID. In a private PID namespace that is always 1, so after
+# a hard reset the stale lock looks live and the agent crash-loops ("store is already owned by process 1").
+# --init: a minimal init (docker-init) is PID 1 of the container and reaps the processes the agent
+# leaves behind; it forwards docker stop's SIGTERM to the agent, which shuts down gracefully.
 set -euo pipefail
 IMG=${IMG:-happy-agent-runtime:0.4.113}
 TS=$(date +%Y%m%d_%H%M%S)
@@ -20,7 +24,7 @@ else
     PATH=/home/prep/.local/bin:/home/prep/.bun/bin:/home/prep/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     HAPPY_HOME_DIR=/home/prep/.local/share/happy-agent/.happy HAPPY_SERVER_URL=https://happy.girthbass.duckdns.org > "$ENVF"
 fi
-docker run -d --name happy-agent --restart unless-stopped --network host -u 1000:1000 \
+docker run -d --name happy-agent --restart unless-stopped --init --network host --pid host -u 1000:1000 \
   --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
   --env-file "$ENVF" ${WD:+-w "$WD"} \
   -v /etc/ssl/certs:/etc/ssl/certs:ro -v /usr/bin/node:/usr/local/bin/node:ro \
