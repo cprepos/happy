@@ -727,12 +727,42 @@ voice_url() { # voice_url LABEL PLIST ROOT: its HTTP check
     esac
 }
 
+# voice_gate: wait (bounded: HIVE_VOICE_WAIT s, default HIVE_BROWSER_WAIT) until no voice call is in
+# progress (a LiveKit room with a participant: mac-voice/agent/active-calls.py with the agent's
+# venv; secrets stay in agent.env). 1: still busy, every voice piece NOT READY and left running.
+voice_gate() {
+    local wait="${HIVE_VOICE_WAIT:-$BROWSER_WAIT}" n i py plist err name
+    plist="$HOME/Library/LaunchAgents/com.happy.voice-agent.plist"
+    [ -f "$plist" ] || return 0
+    ( voice_job com.happy.voice-agent "$plist"; echo "$py" ) > "$WORK/voice-py" || return 0
+    py="$(tail -1 "$WORK/voice-py")"
+    if [ "$CONFIRM" != 1 ]; then
+        say "    first: wait until no voice call is in progress (up to ${wait} s$([ "$FORCE" = 1 ] && echo '; FORCE=1: not waiting'), else every voice job NOT READY: busy, retried at the end)"
+        return 0
+    fi
+    [ "$FORCE" != 1 ] || { say "    FORCE=1: not waiting for the voice calls to end"; return 0; }
+    for i in $(seq 0 3 "$wait"); do
+        err=""
+        n="$("$py" -I "$SNAP/selfhost/mac-voice/agent/active-calls.py" 2>"$WORK/calls.err" < /dev/null)" || { err="$(head -1 "$WORK/calls.err")"; n=""; }
+        if [ -z "$n" ] && [ -z "$(job_pid com.happy.livekit)" ]; then say "    livekit is not running: no call can be in progress"; return 0; fi
+        [ "$n" != 0 ] || { say "    no voice call in progress"; return 0; }
+        sleep 3
+    done
+    for name in voice-livekit voice-stt voice-tts voice-agent; do
+        wanted "$name" || continue
+        if [ -n "$n" ]; then notready "$name" "busy: $n voice call(s) in progress after ${wait} s; left running"
+        else notready "$name" "cannot tell whether a voice call is in progress ($err); left running"; fi
+    done
+    return 1
+}
+
 restart_mac_voice() {
     local uv done_venvs="" name label plist want_args wd req_old req_new h_old h_new diffs old_pid pid ok i health url need_req
     local n arg0 arg1 suffix run_root py srcs env_repo env_venv
     local DOMAIN="gui/$(id -u)"
     mac_snapshot
-    say "  voice jobs: compared with the snapshot $SNAP"
+    say "  voice jobs: every one repointed to the snapshot $SNAP and restarted (the venvs stay in place)"
+    voice_gate || return 0
     for name in voice-livekit voice-stt voice-tts voice-agent; do
         wanted "$name" || continue
         label="$(voice_label "$name")"
@@ -747,14 +777,11 @@ restart_mac_voice() {
         file_sums "$SNAP" < "$WORK/$label.files" > "$WORK/$label.new"
         h_old="$(sha_stdin < "$WORK/$label.old")"; h_new="$(sha_stdin < "$WORK/$label.new")"
         old_pid="$(job_pid "$label")"
-        if [ "$h_old" = "$h_new" ]; then
-            if [ "$run_root" = "$SNAP" ]; then say "  $label: up to date (runs the snapshot, pid ${old_pid:-none})"
-            else say "  $label: up to date (runs $run_root, the same code as the snapshot; left there, no restart; pid ${old_pid:-none})"; fi
-            continue
-        fi
-        diffs="$(differing "$WORK/$label.old" "$WORK/$label.new")"
+        # Always onto the snapshot and restarted, whether or not its code changed.
+        if [ "$h_old" = "$h_new" ]; then diffs="none (the same code)"; else diffs="$(differing "$WORK/$label.old" "$WORK/$label.new")"; fi
         say "  $label: runs $run_root (pid ${old_pid:-none}); changed in the snapshot: $diffs"
-        [ -x "$py" ] || die "$label: its python $py is missing"
+        [ "$label" = com.happy.livekit ] || [ -x "$py" ] || die "$label: its python $py is missing"
+        [ "$label" != com.happy.livekit ] || [ -x "$arg0" ] || die "$label: $arg0 is missing"
         wd="$SNAP/selfhost/mac-voice"
         case "$label" in
             com.happy.livekit) want_args="[\"$arg0\",\"--config\",\"$SNAP/$suffix\"]" ;;
@@ -781,7 +808,10 @@ restart_mac_voice() {
         fi
         if [ "$need_req" = 1 ]; then
             uv="$(command -v uv 2>/dev/null || true)"; [ -n "$uv" ] || uv="$HOME/.local/bin/uv"
-            [ -x "$uv" ] || die "$label: requirements.txt changed and uv is not installed (it installs into the venv, which has no pip)"
+            if [ ! -x "$uv" ]; then
+                notready "$name" "its requirements.txt changed and uv is not installed, so its venv cannot take the snapshot (install uv: brew install uv); left running"
+                continue
+            fi
             say "    installing $req_new into $(dirname "$(dirname "$py")") with uv"
             "$uv" pip install --quiet --python "$py" -r "$req_new" </dev/null 2>&1 | sed 's/^/      /' \
                 || die "$label: uv pip install failed (nothing restarted)"
