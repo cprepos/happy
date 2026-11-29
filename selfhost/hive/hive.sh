@@ -364,8 +364,35 @@ same_scope_code() {
     git -C "$HIVE_SRC" diff --quiet "$ca" "$cb" -- "${scope[@]}" "${exclude[@]}"
 }
 
+# The hive first, then each node of NODES.
+services_hosts() {
+    local n hosts="$HIVE_HOST"
+    for n in $NODES; do is_hive "$n" || hosts="$hosts $n"; done
+    echo $hosts
+}
+
+# services_script HOST MODE EXPECT: node-services.sh for HOST, with its variables and the
+# registry (services.reg, comments dropped) in a quoted heredoc: no $(cat <<EOF), which bash
+# 3.2 mis-parses.
+services_script() {
+    local n="$1" mode="$2" expect="$3"
+    echo "export HIVE_CONFIRM='$CONFIRM' HIVE_NODE_NAME='$n' HIVE_EXPECT_ID='$expect' HIVE_SERVICES_MODE='$mode'"
+    echo "export HIVE_ONLY='${HIVE_ONLY:-}' HIVE_FORCE='${FORCE:-0}' HIVE_RUN_START='${HIVE_RUN_START:-0}' HIVE_BROWSER_WAIT='${BROWSER_WAIT:-120}'"
+    if is_hive "$n"; then
+        echo "export HIVE_ROLE=hive HIVE_SERVICES_SRC='$HIVE_SRC' HIVE_SELFHOST_DIR='$SELFHOST_DIR' HIVE_BROWSER_RESTART='$BROWSER_RESTART'"
+    else
+        echo "export HIVE_ROLE=node"
+    fi
+    echo "IFS= read -r -d '' HIVE_REGISTRY <<'HIVE_REG_EOF' || true"
+    sed 's/#.*//; /^[[:space:]]*$/d' "$HERE/services.reg"
+    echo "HIVE_REG_EOF"
+    echo "export HIVE_REGISTRY"
+    cat "$HERE/node-services.sh"
+}
+
 cmd_services() {
     local n rc=0 expect="${HIVE_EXPECT_ID:-}" tree
+    [ -f "$HERE/services.reg" ] || die "$HERE/services.reg (the service registry) is missing"
     snapshot_tree "$HIVE_SRC"
     tree="$SNAP_ID"
     # Alone (make hive-services): the snapshot is what the hive's current holds, and the checkout must match it.
@@ -385,14 +412,8 @@ cmd_services() {
         if [ "$CONFIRM" = 1 ]; then die "$HIVE_SRC is now $tree, not the snapshot $expect: the hive's services would load other code than the nodes; run make update-all again"; fi
         say "  note: $HIVE_SRC is now $tree, not $expect; a real run refuses until they match"
     fi
-    local hosts="$HIVE_HOST"
-    for n in $NODES; do is_hive "$n" || hosts="$hosts $n"; done
-    for n in $hosts; do
-        {
-            echo "export HIVE_CONFIRM='$CONFIRM' HIVE_NODE_NAME='$n' HIVE_EXPECT_ID='$expect'"
-            if is_hive "$n"; then echo "export HIVE_ROLE=hive HIVE_SERVICES_SRC='$HIVE_SRC' HIVE_SELFHOST_DIR='$SELFHOST_DIR' HIVE_BROWSER_RESTART='$BROWSER_RESTART'"; else echo "export HIVE_ROLE=node"; fi
-            cat "$HERE/node-services.sh"
-        } | on_host "$n" || { rc=1; break; }
+    for n in $(services_hosts); do
+        services_script "$n" restart "$expect" | on_host "$n" || { rc=1; break; }
     done
     if [ "$CONFIRM" != 1 ]; then
         [ "${HIVE_PLAN_OK:-0}" = 1 ] && return $rc
@@ -656,7 +677,7 @@ cmd_update_launch() {
     # to the checkout's hive.sh mid-run would otherwise break the running job.
     local code="$UPDATE_DIR/runs/$run.code"
     mkdir -p "$code"
-    cp "$HERE/hive.sh" "$HERE/hive-agent.mjs" "$HERE/node-apply.sh" "$HERE/node-repoint.sh" "$HERE/node-services.sh" "$code/"
+    cp "$HERE/hive.sh" "$HERE/hive-agent.mjs" "$HERE/node-apply.sh" "$HERE/node-repoint.sh" "$HERE/node-services.sh" "$HERE/services.reg" "$code/"
     export HIVE_RUN_ID="$run" HIVE_RUN_LOG="$log" HIVE_SELF_PIDS="$self" NODES DRY_RUN SELF HIVE_PROTECT HIVE_SRC BROWSER_RESTART
     export HIVE_SELFHOST_DIR="$SELFHOST_DIR"
     if [ "$FOREGROUND" = 1 ]; then

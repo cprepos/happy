@@ -1,15 +1,20 @@
-# node-services.sh: rebuild and restart the long-running services a host runs from this repo,
-# from the hive snapshot, then check each is healthy and on the new code (addons).
+# node-services.sh: restart the long-running services a host runs from this repo onto the hive
+# snapshot, or check them (addons). What there is, and in which order, is the service registry
+# (hive/services.reg, passed as HIVE_REGISTRY): each row this host runs names a restart_<fn> and a
+# check_<fn> below.
 #
-# Piped to each host by `make hive-services` / update-all as `/bin/bash -s` (over ssh for a
-# node, locally on the hive). bash 3.2 safe. Without HIVE_CONFIRM=1 it only prints the plan.
-# Stops at the first failure. Never signals a chat or the CLI daemon (the repoint step owns it).
+# Piped to each host by `make hive-services` / `make hive-ready` / update-all as `/bin/bash -s`
+# (over ssh for a node, locally on the hive). bash 3.2 safe. Never signals a chat or the CLI
+# daemon (the repoint step owns it).
 #
-# A service restarts only when the code it runs differs from the snapshot's (a sha256 over its
-# source files; the per-file list says which), so a run with nothing changed restarts nothing.
-# The hive's browser stack is the exception: with BROWSER_RESTART=always (the default) every
-# piece of it restarts, each once it is idle (below); BROWSER_RESTART=changed restarts only what
-# changed, as above, and leaves the per-chat pods alone.
+# HIVE_SERVICES_MODE=restart (the default): every restart_<fn> of this host's rows, once each, in
+# registry order. Without HIVE_CONFIRM=1 it only prints the plan. A real failure stops it; a piece
+# that stays busy past its bounded wait is left running and reported NOT READY (a tab-separated
+# "@@hive-notready host piece why" line, which update-all retries at the end), never forced.
+#
+# HIVE_SERVICES_MODE=check: one tab-separated "@@hive-ready host service code started health status
+# note" line per service (make hive-ready). status is OK, NOT READY, or external (not built from
+# this repo: reported only).
 #
 # The hive (Linux, compose project happy-browser): its containers bind-mount the hive's
 # checkout (HIVE_SERVICES_SRC), which is the snapshot's source, so a restart loads the snapshot.
@@ -21,8 +26,7 @@
 # and the new bridge adopts them), then each per-chat pod, one at a time.
 #
 # Graceful (browser-stack/browser/scripts/stack-restart.mjs does the checks): a piece restarts
-# only once it is idle, waiting at most HIVE_BROWSER_WAIT s (120); still busy then, it is left
-# running and reported "deferred: busy (why)", never forced. Idle means: docker-proxy and
+# only once it is idle, waiting at most HIVE_BROWSER_WAIT s (120). Idle means: docker-proxy and
 # launcher, no pod starting, stopping or restarting; controller and browser-node (the shared
 # browser), no live session in it; the bridge, also no request in flight, no held link (a human
 # takeover or a pending approval) and no live view open. After the bridge: healthy, the same
@@ -31,11 +35,7 @@
 # bridge): once no browser call, approval or takeover is pending and no live view is open, its
 # login is saved and it is recreated under the same name, slot, chat and agent instance id on
 # the same profile dir; its session comes back under the same id with the same tabs and the
-# same tab in front. A spare pod is just replaced. Last, the upstream Happy Agent's own stdio
-# MCP server for the browser (this repo's mcp.mjs, which the agent keeps running for weeks and
-# nothing else restarts): once the agent has no run under way, it is stopped with SIGTERM and
-# the agent starts it again on the current code (BROWSER_ONLY piece: agent-mcp). Stops at the
-# first failure.
+# same tab in front. A spare pod is just replaced.
 #
 # A Mac node (launchd): the voice jobs (com.happy.livekit, voice-stt, voice-tts, voice-agent)
 # run from the code dir their plist names (~/happy at first). A changed job's plist is copied to
@@ -48,14 +48,21 @@
 #
 # Env: HIVE_CONFIRM, HIVE_NODE_NAME, HIVE_EXPECT_ID (the snapshot; on a node, current must be
 # it), HIVE_ROLE (hive|node), HIVE_SERVICES_SRC and HIVE_SELFHOST_DIR (the hive's checkout),
-# HIVE_BROWSER_RESTART (always|changed), HIVE_BROWSER_WAIT (s), HIVE_BROWSER_ONLY (make
-# hive-browser-restart: the pieces to restart, e.g. "launcher bridge pod-3"; empty: all).
+# HIVE_SERVICES_MODE (restart|check), HIVE_REGISTRY (services.reg; default: the file beside this
+# script), HIVE_ONLY (registry service names, plus browser-pod-<slot>: only those; empty: all),
+# HIVE_RUN_START (epoch s: a restarted service must have started after it), HIVE_BROWSER_RESTART
+# (always|changed), HIVE_BROWSER_WAIT (s), HIVE_BROWSER_ONLY (make hive-browser-restart's old
+# spelling: browser piece names, e.g. "launcher bridge pod-3").
 
 set -euo pipefail
 CONFIRM="${HIVE_CONFIRM:-0}"
 NODE_NAME="${HIVE_NODE_NAME:-$(hostname -s 2>/dev/null || hostname)}"
 EXPECT="${HIVE_EXPECT_ID:-}"
 ROLE="${HIVE_ROLE:-node}"
+MODE="${HIVE_SERVICES_MODE:-restart}"
+ONLY="${HIVE_ONLY:-}"
+RUN_START="${HIVE_RUN_START:-0}"
+OS="$(uname -s)"
 say() { printf '[%s] %s\n' "$NODE_NAME" "$*"; }
 die() { say "ERROR: $*"; exit 1; }
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/hive-services.XXXXXX")"
@@ -67,9 +74,17 @@ CHANGED=0
 DEFERRED=0
 BROWSER_RESTART="${HIVE_BROWSER_RESTART:-always}"
 BROWSER_WAIT="${HIVE_BROWSER_WAIT:-120}"
-BROWSER_ONLY="${HIVE_BROWSER_ONLY:-}"   # make hive-browser-restart: only these pieces (svc names, pod-<slot>)
+BROWSER_ONLY="${HIVE_BROWSER_ONLY:-}"
+case "$MODE" in restart|check) ;; *) die "HIVE_SERVICES_MODE must be restart or check, not $MODE" ;; esac
 case "$BROWSER_RESTART" in always|changed) ;; *) die "BROWSER_RESTART must be always or changed, not $BROWSER_RESTART" ;; esac
 case "$BROWSER_WAIT" in ''|*[!0-9]*) die "HIVE_BROWSER_WAIT must be a number of seconds" ;; esac
+case "$RUN_START" in ''|*[!0-9]*) die "HIVE_RUN_START must be an epoch in seconds" ;; esac
+
+REGISTRY="${HIVE_REGISTRY:-}"
+if [ -z "$REGISTRY" ] && [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "$(dirname "${BASH_SOURCE[0]}")/services.reg" ]; then
+    REGISTRY="$(cat "$(dirname "${BASH_SOURCE[0]}")/services.reg")"
+fi
+[ -n "$REGISTRY" ] || die "no service registry: HIVE_REGISTRY is empty and there is no services.reg beside this script"
 
 sha_stdin() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | awk '{print $1}'; else shasum -a 256 | awk '{print $1}'; fi; }
 sha_file() { sha_stdin < "$1"; }
@@ -112,18 +127,186 @@ record() { # record NAME HASH
     mv "$REC_DIR/$1.json.tmp" "$REC_DIR/$1.json"
 }
 recorded_hash() { { sed -n 's/.*"hash":"\([0-9a-f]*\)".*/\1/p' "$REC_DIR/$1.json" 2>/dev/null || true; } | head -1; }
+recorded_field() { { sed -n "s/.*\"$2\":\"\\([^\"]*\\)\".*/\\1/p" "$REC_DIR/$1.json" 2>/dev/null || true; } | head -1; }
+
+# --- the registry ---------------------------------------------------------------------------
+
+in_list() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }
+has_prefix() { case " $2" in *" $1"*) return 0 ;; esac; return 1; }
+host_matches() {
+    case "$1" in
+        all) return 0 ;;
+        hive) [ "$ROLE" = hive ] ;;
+        node) [ "$ROLE" != hive ] ;;
+        mac) [ "$ROLE" != hive ] && [ "$OS" = Darwin ] ;;
+        linux-node) [ "$ROLE" != hive ] && [ "$OS" = Linux ] ;;
+        *) [ "$1" = "$NODE_NAME" ] ;;
+    esac
+}
+# This host's rows: "service build restart check", in registry order.
+reg_rows() {
+    local h s b r c rest
+    printf '%s\n' "$REGISTRY" | sed 's/#.*//' | while read -r h s b r c rest; do
+        [ -n "$c" ] || continue
+        host_matches "$h" && printf '%s %s %s %s\n' "$s" "$b" "$r" "$c"
+    done
+}
+# wanted SERVICE: in this pass (HIVE_ONLY and BROWSER_ONLY empty: everything).
+wanted() {
+    local s="$1" b
+    case "$s" in browser-node) b=browser-node ;; agent-browser-mcp) b=agent-mcp ;; browser-*) b="${s#browser-}" ;; *) b="$s" ;; esac
+    if [ -n "$ONLY" ] && ! in_list "$s" "$ONLY"; then
+        [ "$s" = browser-pods ] && has_prefix browser-pod- "$ONLY" || return 1
+    fi
+    if [ -n "$BROWSER_ONLY" ] && ! in_list "$b" "$BROWSER_ONLY"; then
+        [ "$s" = browser-pods ] && has_prefix pod- "$BROWSER_ONLY" || return 1
+    fi
+    return 0
+}
+wanted_pod() { # wanted_pod SLOT
+    if [ -n "$ONLY" ]; then in_list browser-pods "$ONLY" || in_list "browser-pod-$1" "$ONLY" || return 1; fi
+    if [ -n "$BROWSER_ONLY" ]; then in_list "pod-$1" "$BROWSER_ONLY" || return 1; fi
+    return 0
+}
+# A piece left running because it stayed busy (or could not be restarted here): NOT READY.
+notready() { # notready PIECE WHY
+    printf '@@hive-notready\t%s\t%s\t%s\n' "$NODE_NAME" "$1" "$2"
+    say "  NOT READY $1: $2"
+    DEFERRED=$((DEFERRED + 1))
+}
+# One readiness row. ready SERVICE CODE STARTED HEALTH STATUS [NOTE]
+ready() { printf '@@hive-ready\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$NODE_NAME" "$1" "${2:--}" "${3:--}" "${4:--}" "$5" "${6:-}"; }
+
+# Process and container start times, as epoch seconds; iso EPOCH for the table.
+pid_epoch() {
+    local e d=0 h=0 m=0 s=0 a b c
+    e="$(ps -o etime= -p "$1" 2>/dev/null | tr -d ' ')"
+    [ -n "$e" ] || return 1
+    case "$e" in *-*) d="${e%%-*}"; e="${e#*-}" ;; esac
+    IFS=: read -r a b c <<EOF
+$e
+EOF
+    if [ -n "$c" ]; then h="$a"; m="$b"; s="$c"; else m="$a"; s="$b"; fi
+    echo $(( $(date +%s) - ((10#$d * 24 + 10#$h) * 60 + 10#$m) * 60 - 10#$s ))
+}
+iso() { [ -n "${1:-}" ] || { echo -; return; }; date -d "@$1" +%Y-%m-%dT%H:%M:%S 2>/dev/null || date -r "$1" +%Y-%m-%dT%H:%M:%S; }
+docker_epoch() { date -d "$(docker inspect -f '{{.State.StartedAt}}' "$1")" +%s; }
+# fresh EPOCH: started after this update-all run began (always true outside a run).
+fresh() { [ "$RUN_START" = 0 ] || [ "${1:-0}" -ge "$RUN_START" ]; }
+STALE="started before this update-all run: not restarted"
+
+stamp_in() { { sed -n 's/^ *"id": *"\([^"]*\)".*/\1/p' "$1/packages/happy-cli/dist/hive-stamp.json" 2>/dev/null || true; } | head -1; }
+http_ok() { curl -fsS --max-time "${2:-5}" -o /dev/null "$1" 2>/dev/null; }
 
 # ============================================================================================
-# The hive: the browser stack's containers.
+# Every host: the CLI daemon (restarted by the repoint step; checked here).
 # ============================================================================================
-hive_services() {
+check_daemon() {
+    local pid args dir stamp started st=OK note=""
+    pid="$(pgrep -f 'packages/happy-cli/dist/index.mjs daemon start-sync' 2>/dev/null | head -1 || true)"
+    if [ -z "$pid" ]; then ready "$1" - - "not running" "NOT READY" "no happy-cli daemon (make hive-repoint)"; return; fi
+    args="$(ps -o args= -p "$pid")"
+    dir="$(printf '%s\n' "$args" | tr ' ' '\n' | sed -n 's#/packages/happy-cli/dist/index\.mjs$##p' | head -1)"
+    stamp="$(stamp_in "$dir")"
+    started="$(pid_epoch "$pid" || true)"
+    if [ -n "$EXPECT" ] && [ "$stamp" != "$EXPECT" ]; then st="NOT READY"; note="runs ${stamp:-an unstamped build} ($dir), not $EXPECT"
+    elif ! fresh "$started"; then st="NOT READY"; note="$STALE"
+    else note="$dir"; fi
+    ready "$1" "${stamp:-unstamped}" "$(iso "$started")" "pid $pid" "$st" "$note"
+}
+
+# ============================================================================================
+# The hive.
+# ============================================================================================
+if [ "$ROLE" = hive ]; then
     SRC="${HIVE_SERVICES_SRC:?}"
-    local SELFHOST="${HIVE_SELFHOST_DIR:?}" BDIR wd hashes svc c srcs files h rec started newest changed why drift want have before after i health
-    local launcher_ok=1 bridge_ok=1 out rc mcp_before mcp_left slot pstate pchat label npods
+    SELFHOST="${HIVE_SELFHOST_DIR:?}"
     BDIR="$(cd "$SRC/browser-stack/browser" && pwd -P)"
-    # The graceful checks and the pod restarts (stdin closed: this script itself is on stdin).
-    sr() { node "$BDIR/scripts/stack-restart.mjs" "$@" < /dev/null; }
-    # gate SVC: wait (bounded) until SVC may restart. 0: go; 1: still busy, reported, left running.
+fi
+# The graceful checks and the pod restarts (stdin closed: this script itself is on stdin).
+sr() { node "$BDIR/scripts/stack-restart.mjs" "$@" < /dev/null; }
+mk() { env -u DRY_RUN -u CONFIRM make -s -C "$SELFHOST" --no-print-directory "$@" < /dev/null; }
+
+# --- happy-server-rs (built and restarted by the hive-server step; checked here) -----------
+check_server() {
+    local c run img health started st=OK note="" rec
+    c="$(docker ps -a --filter label=com.docker.compose.project=happy-selfhost --filter label=com.docker.compose.service=happy-server-rs --format '{{.ID}}' | head -1)"
+    [ -n "$c" ] || { ready "$1" - - "no container" "NOT READY" "make hive-server"; return; }
+    run="$(docker inspect -f '{{.Image}}' "$c")"
+    img="$(docker image inspect -f '{{.Id}}' happy-selfhost/happy-server-rs:latest 2>/dev/null || true)"
+    health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$c")"
+    started="$(docker_epoch "$c")"
+    rec="$(recorded_field happy-server-rs snapshot)"
+    http_ok http://127.0.0.1:3005/health && health="$health, /health ok" || { st="NOT READY"; note="GET /health failed"; }
+    case "$health" in healthy*) ;; *) st="NOT READY"; note="${note:-container $health}" ;; esac
+    if [ "$st" = OK ]; then
+        if [ "$run" != "$img" ]; then st="NOT READY"; note="runs image ${run:7:12}, the built image is ${img:7:12}"
+        elif [ -z "$rec" ]; then st="NOT READY"; note="no build record: not built from a snapshot yet (make hive-server)"
+        elif [ "$(recorded_field happy-server-rs image)" != "$run" ]; then st="NOT READY"; note="the recorded build is image $(recorded_field happy-server-rs image | cut -c8-19), it runs ${run:7:12}"
+        elif [ -n "$EXPECT" ] && [ "$rec" != "$EXPECT" ]; then st="NOT READY"; note="built from $rec, not $EXPECT"
+        elif ! fresh "$started"; then st="NOT READY"; note="$STALE"
+        else note="image ${run:7:12}"; fi
+    fi
+    ready "$1" "${rec:-?}" "$(iso "$started")" "$health" "$st" "$note"
+}
+
+# --- the browser stack ------------------------------------------------------------------------
+browser_svc_of() { case "$1" in browser-node) echo browser-node ;; *) echo "${1#browser-}" ;; esac; }
+browser_srcs() {
+    case "$1" in
+        docker-proxy) echo "docker-proxy" ;;
+        # What the launcher reads at start; a pod's own mounts are read when the pod starts.
+        launcher)     echo "launcher compose.browser.yml seccomp scripts/screen-capture.py" ;;
+        controller)   echo "controller-patch/happy_live_frames.py" ;;
+        browser-node) echo "kiosk/policy.json kiosk/fluxbox kiosk/happy-kiosk.mjs scripts/browser-node-entrypoint.sh" ;;
+        bridge)       echo "bridge" ;;
+    esac
+}
+# The compose config each service would get now, once per run.
+browser_config_hashes() {
+    [ -f "$WORK/config-hashes" ] && return 0
+    mk browser-config-hash > "$WORK/config-hashes" 2>"$WORK/config-hash.err" \
+        || { sed 's/^/    /' "$WORK/config-hash.err"; rm -f "$WORK/config-hashes"; die "make browser-config-hash failed"; }
+}
+# browser_state SVC CONTAINER: sets h rec changed why want have drift for that service.
+browser_state() {
+    local svc="$1" c="$2" started newest f i files=""
+    # shellcheck disable=SC2046
+    list_files "$BDIR" $(browser_srcs "$svc") > "$WORK/$svc.files"
+    file_sums "$BDIR" < "$WORK/$svc.files" > "$WORK/$svc.sums"
+    h="$(sha_stdin < "$WORK/$svc.sums")"
+    rec="$(recorded_hash "browser-$svc")"
+    changed=0; why=""
+    if [ -n "$rec" ]; then
+        [ "$rec" = "$h" ] || { changed=1; why="its sources changed since its last restart by the hive (sha ${rec:0:12} -> ${h:0:12})"; }
+    else
+        started="$(docker_epoch "$c")"
+        newest=0
+        while IFS= read -r f; do
+            [ -f "$BDIR/$f" ] || continue
+            i="$(stat -c %Y "$BDIR/$f")"; [ "$i" -gt "$newest" ] && newest="$i" && files="$f"
+        done < "$WORK/$svc.files"
+        [ "$newest" -le "$started" ] || { changed=1; why="no record; $files (and maybe more) is newer than the container's start"; }
+    fi
+    browser_config_hashes
+    want="$(awk -v s="$svc" '$1 == s {print $2}' "$WORK/config-hashes")"
+    have="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$c")"
+    drift=0
+    [ -n "$want" ] && [ "$want" != "$have" ] && drift=1
+    return 0
+}
+browser_running() { [ -n "$(docker ps -q --filter label=com.docker.compose.project=happy-browser --filter label=com.docker.compose.service=bridge | head -1)" ]; }
+browser_from_checkout() {
+    local c wd
+    c="$(docker ps -q --filter label=com.docker.compose.project=happy-browser --filter label=com.docker.compose.service=bridge | head -1)"
+    wd="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$c")"
+    [ "$(cd "$wd" 2>/dev/null && pwd -P)" = "$BDIR" ] || die "the browser stack runs from $wd, not this checkout's $BDIR; refusing"
+}
+
+restart_browser_stack() {
+    local svc name c h rec changed why drift want have before after i health out rc mcp_before mcp_left slot pstate pchat label npods
+    local launcher_ok=1
+    # gate SVC: wait (bounded) until SVC may restart. 0: go; 1: still busy, reported NOT READY, left running.
     gate() {
         local o r=0
         case "$1" in
@@ -132,10 +315,9 @@ hive_services() {
             bridge) o="$(sr drain bridge "$BROWSER_WAIT" 2>&1)" || r=$? ;;
         esac
         if [ "$r" = 0 ]; then say "    $o"; return 0; fi
-        if [ "$r" = 3 ]; then say "    $1: $o; left running"; DEFERRED=$((DEFERRED + 1)); return 1; fi
+        if [ "$r" = 3 ]; then notready "$2" "$o; left running"; return 1; fi
         say "    $o"; die "the idle check for $1 failed"
     }
-    only() { [ -z "$BROWSER_ONLY" ] || case " $BROWSER_ONLY " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
     idle_means() {
         case "$1" in
             docker-proxy|launcher) echo "no pod starting, stopping or restarting" ;;
@@ -143,54 +325,30 @@ hive_services() {
             bridge) echo "no request in flight, no held link (takeover or approval), no live view open, no pod moving" ;;
         esac
     }
-    c="$(docker ps -q --filter label=com.docker.compose.project=happy-browser --filter label=com.docker.compose.service=bridge | head -1)"
-    if [ -z "$c" ]; then
-        say "  browser stack (compose project happy-browser): not running; nothing to restart (make browser-up starts it)"
+    if ! browser_running; then
+        for svc in docker-proxy launcher controller browser-node bridge; do
+            name="$( [ "$svc" = browser-node ] && echo browser-node || echo "browser-$svc")"
+            wanted "$name" && notready "$name" "the browser stack (compose project happy-browser) is not running; make browser-up starts it"
+        done
+        BRIDGE_DEFERRED=1
         return 0
     fi
-    wd="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$c")"
-    [ "$(cd "$wd" 2>/dev/null && pwd -P)" = "$BDIR" ] || die "the browser stack runs from $wd, not this checkout's $BDIR; refusing"
-    # The compose config each service would get now; a container on another config is recreated.
-    hashes="$WORK/config-hashes"
-    env -u DRY_RUN -u CONFIRM make -s -C "$SELFHOST" --no-print-directory browser-config-hash > "$hashes" 2>"$WORK/config-hash.err" \
-        || { sed 's/^/    /' "$WORK/config-hash.err"; die "make browser-config-hash failed"; }
+    browser_from_checkout
     say "  browser stack: compose project happy-browser from $BDIR (the hive's checkout)"
     for svc in docker-proxy launcher controller browser-node bridge; do
-        case "$svc" in
-            docker-proxy) srcs="docker-proxy" ;;
-            # What the launcher reads at start; a pod's own mounts are read when the pod starts.
-            launcher)     srcs="launcher compose.browser.yml seccomp scripts/screen-capture.py" ;;
-            controller)   srcs="controller-patch/happy_live_frames.py" ;;
-            browser-node) srcs="kiosk/policy.json kiosk/fluxbox kiosk/happy-kiosk.mjs scripts/browser-node-entrypoint.sh" ;;
-            bridge)       srcs="bridge" ;;
-        esac
+        name="$( [ "$svc" = browser-node ] && echo browser-node || echo "browser-$svc")"
+        wanted "$name" || continue
         c="happy-browser-$svc-1"
-        if ! docker inspect "$c" >/dev/null 2>&1; then say "  $svc: no container $c; skipped"; continue; fi
-        if ! only "$svc"; then say "  $svc: not in BROWSER_ONLY ($BROWSER_ONLY); skipped"; continue; fi
-        # shellcheck disable=SC2086
-        list_files "$BDIR" $srcs > "$WORK/$svc.files"
-        file_sums "$BDIR" < "$WORK/$svc.files" > "$WORK/$svc.sums"
-        h="$(sha_stdin < "$WORK/$svc.sums")"
-        rec="$(recorded_hash "browser-$svc")"
-        changed=0; why=""
-        if [ -n "$rec" ]; then
-            [ "$rec" = "$h" ] || { changed=1; why="its sources changed since its last restart by the hive (sha ${rec:0:12} -> ${h:0:12})"; }
-        else
-            started="$(date -d "$(docker inspect -f '{{.State.StartedAt}}' "$c")" +%s)"
-            newest=0
-            while IFS= read -r f; do
-                [ -f "$BDIR/$f" ] || continue
-                i="$(stat -c %Y "$BDIR/$f")"; [ "$i" -gt "$newest" ] && newest="$i" && files="$f"
-            done < "$WORK/$svc.files"
-            [ "$newest" -le "$started" ] || { changed=1; why="no record; $files (and maybe more) is newer than the container's start"; }
+        if ! docker inspect "$c" >/dev/null 2>&1; then
+            notready "$name" "no container $c (make browser-up creates it)"
+            [ "$svc" = launcher ] && launcher_ok=0
+            [ "$svc" = bridge ] && BRIDGE_DEFERRED=1
+            continue
         fi
-        want="$(awk -v s="$svc" '$1 == s {print $2}' "$hashes")"
-        have="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$c")"
-        drift=0
-        [ -n "$want" ] && [ "$want" != "$have" ] && drift=1
+        browser_state "$svc" "$c"
         if [ "$changed" = 0 ] && [ "$drift" = 0 ]; then
             if [ "$BROWSER_RESTART" = changed ]; then
-                say "  $svc: up to date (sources sha ${h:0:12}, compose config unchanged)"
+                say "  $svc: up to date (sources sha ${h:0:12}, compose config unchanged); not restarted (BROWSER_RESTART=changed)"
                 [ -n "$rec" ] || [ "$CONFIRM" != 1 ] || record "browser-$svc" "$h"
                 continue
             fi
@@ -204,12 +362,12 @@ hive_services() {
             *) say "    $([ "$CONFIRM" = 1 ] && echo 'restarting' || echo 'would restart') $c$([ "$drift" = 1 ] && echo ' (recreate: make browser-svc-recreate)')" ;;
         esac
         if [ "$CONFIRM" != 1 ]; then
-            say "    once idle ($(idle_means "$svc"); waits up to ${BROWSER_WAIT} s, else deferred: busy)$([ "$svc" = bridge ] && echo '; then checks: healthy, the same pods, chats and session ids, the stdio MCP servers still up and a new one listing the tools')"
+            say "    once idle ($(idle_means "$svc"); waits up to ${BROWSER_WAIT} s, else NOT READY: busy, retried at the end)$([ "$svc" = bridge ] && echo '; then checks: healthy, the same pods, chats and session ids, the stdio MCP servers still up and a new one listing the tools')"
             CHANGED=$((CHANGED + 1)); continue
         fi
-        if ! gate "$svc"; then
+        if ! gate "$svc" "$name"; then
             [ "$svc" = launcher ] && launcher_ok=0
-            [ "$svc" = bridge ] && bridge_ok=0
+            [ "$svc" = bridge ] && BRIDGE_DEFERRED=1
             continue
         fi
         if [ "$svc" = bridge ]; then
@@ -218,11 +376,9 @@ hive_services() {
         fi
         before="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$c")"
         if [ "$svc" = bridge ]; then
-            env -u DRY_RUN -u CONFIRM make -s -C "$SELFHOST" --no-print-directory browser-bridge-restart $([ "$drift" = 1 ] && echo BRIDGE_ENV=1) 2>&1 \
-                | sed 's/^/      /' || die "make browser-bridge-restart failed"
+            mk browser-bridge-restart $([ "$drift" = 1 ] && echo BRIDGE_ENV=1) 2>&1 | sed 's/^/      /' || die "make browser-bridge-restart failed"
         elif [ "$drift" = 1 ]; then
-            env -u DRY_RUN -u CONFIRM make -s -C "$SELFHOST" --no-print-directory browser-svc-recreate BROWSER_SVC="$svc" 2>&1 \
-                | sed 's/^/      /' || die "make browser-svc-recreate BROWSER_SVC=$svc failed"
+            mk browser-svc-recreate BROWSER_SVC="$svc" 2>&1 | sed 's/^/      /' || die "make browser-svc-recreate BROWSER_SVC=$svc failed"
         else
             docker restart -t 20 "$c" >/dev/null
         fi
@@ -250,119 +406,150 @@ hive_services() {
         fi
     done
     # The per-chat pods, one at a time, each once idle (the bridge's POST /api/pod/restart).
+    wanted browser-pods || return 0
     npods="$(docker ps -q --filter label=happy-browser.pod=1 --filter label=happy-browser.project=happy-browser --filter label=happy-browser.role=controller | wc -l | tr -d ' ')"
     [ "$npods" != 0 ] || npods="$(docker ps -q --filter label=happy-browser.pod=1 --filter label=happy-browser.project=happy-browser | wc -l | tr -d ' ')"
+    if [ "$npods" = 0 ]; then say "  per-chat pods: none running"; return 0; fi
+    sr pods > "$WORK/pods" 2>&1 || { sed 's/^/    /' "$WORK/pods"; die "listing the pods failed"; }
     if [ "$BROWSER_RESTART" = changed ]; then
-        [ "$npods" = 0 ] || say "  skipped: the per-chat browser pods (BROWSER_RESTART=changed); each new pod starts on the checkout's files"
-    elif [ "$npods" = 0 ]; then
-        say "  per-chat pods: none running"
-    elif [ "$launcher_ok" = 0 ]; then
-        say "  per-chat pods: skipped: the launcher was not restarted onto this code (deferred), so it cannot restart a pod in place"
-    else
-        sr pods > "$WORK/pods" 2>&1 || { sed 's/^/    /' "$WORK/pods"; die "listing the pods failed"; }
-        while read -r slot pstate pchat; do
-            if ! only "pod-$slot"; then say "  pod slot $slot: not in BROWSER_ONLY; skipped"; continue; fi
-            case "$pstate" in
-                assigned) label="slot $slot (chat $pchat…)" ;;
-                ready) label="slot $slot (a spare)" ;;
-                *) say "  pod slot $slot: $pstate; skipped (neither in use nor a ready spare)"; continue ;;
-            esac
-            if [ "$CONFIRM" != 1 ]; then
-                if [ "$pstate" = ready ]; then say "  pod $label: would replace it with a new spare on this code"
-                else say "  pod $label: would restart it once idle (no browser call, approval or takeover pending, no live view open; waits up to ${BROWSER_WAIT} s, else deferred: busy), keeping its name, chat, agent instance id, profile and login, its session id and its tabs; then checks the same session and tabs"; fi
-                CHANGED=$((CHANGED + 1)); continue
-            fi
-            rc=0; out="$(sr pod-restart "$slot" "$BROWSER_WAIT" 2>&1)" || rc=$?
-            case "$rc" in
-                0) say "  pod $out"; CHANGED=$((CHANGED + 1)) ;;
-                3) say "  pod $out; left running"; DEFERRED=$((DEFERRED + 1)) ;;
-                4) say "  per-chat pods: $out; skipped (the bridge was not restarted onto this code)"; break ;;
-                *) say "  pod $out"; die "restarting the pod in slot $slot failed" ;;
-            esac
-        done < "$WORK/pods"
+        say "  per-chat pods: not restarted (BROWSER_RESTART=changed); each new pod starts on the checkout's files"
+        return 0
     fi
-    # The upstream Happy Agent's long-lived browser MCP server (its chats' bridge client).
-    if ! only agent-mcp; then
-        :
-    elif [ "$bridge_ok" = 0 ]; then
-        say "  Happy Agent browser MCP server: skipped: the bridge was deferred, so it stays on the code that matches it"
-    elif [ "$CONFIRM" != 1 ]; then
-        out="$(sr agent-mcp "$BROWSER_RESTART" "$BDIR/bridge/mcp.mjs" plan 2>&1)" || die "$out"
-        while IFS= read -r line; do say "  $line"; done <<< "$out"
-        case "$out" in *"would stop"*) CHANGED=$((CHANGED + 1)) ;; esac
-    else
-        rc=0; out="$(sr agent-mcp "$BROWSER_RESTART" "$BDIR/bridge/mcp.mjs" "$BROWSER_WAIT" 2>&1)" || rc=$?
-        say "  $(printf '%s' "$out" | paste -sd ';' - | sed 's/;/; /g')"
-        case "$rc" in
-            0) case "$out" in *stopped*) CHANGED=$((CHANGED + 1)) ;; esac ;;
-            3) DEFERRED=$((DEFERRED + 1)) ;;
-            *) die "refreshing the Happy Agent browser MCP server failed" ;;
+    while read -r slot pstate pchat; do
+        wanted_pod "$slot" || continue
+        if [ "$launcher_ok" = 0 ]; then notready "browser-pod-$slot" "the launcher is not on this code yet (it was not restarted), so it cannot restart the pod in place"; continue; fi
+        case "$pstate" in
+            assigned) label="slot $slot (chat $pchat…)" ;;
+            ready) label="slot $slot (a spare)" ;;
+            *) notready "browser-pod-$slot" "the pod is $pstate (neither in use nor a ready spare)"; continue ;;
         esac
-    fi
-    # The secret filler runs a reviewed release as its own account; only reported here.
-    local rel
-    rel="$({ readlink /srv/happy-filler/current 2>/dev/null || true; } | sed -n 's#.*releases/\([0-9a-f]\{40\}\)$#\1#p')"
-    if [ -n "$rel" ]; then
-        if git -C "$SRC" cat-file -e "$rel^{commit}" 2>/dev/null && git -C "$SRC" diff --quiet "$rel" -- browser-stack/browser/filler 2>/dev/null; then
-            say "  skipped: happy-filler (release ${rel:0:12}): its code is unchanged in this checkout"
-        else
-            say "  skipped: happy-filler (release ${rel:0:12}): its code differs from this checkout; it installs only a reviewed commit, as its own account: make filler-install COMMIT=<sha>"
+        if [ "$CONFIRM" != 1 ]; then
+            if [ "$pstate" = ready ]; then say "  pod $label: would replace it with a new spare on this code"
+            else say "  pod $label: would restart it once idle (no browser call, approval or takeover pending, no live view open; waits up to ${BROWSER_WAIT} s, else NOT READY: busy, retried at the end), keeping its name, chat, agent instance id, profile and login, its session id and its tabs; then checks the same session and tabs"; fi
+            CHANGED=$((CHANGED + 1)); continue
         fi
+        rc=0; out="$(sr pod-restart "$slot" "$BROWSER_WAIT" 2>&1)" || rc=$?
+        case "$rc" in
+            0) say "  pod $out"; CHANGED=$((CHANGED + 1)) ;;
+            3) notready "browser-pod-$slot" "$out; left running" ;;
+            4) notready "browser-pod-$slot" "$out (the bridge is not on this code yet)" ;;
+            *) say "  pod $out"; die "restarting the pod in slot $slot failed" ;;
+        esac
+    done < "$WORK/pods"
+}
+
+check_browser_svc() {
+    local svc c h rec changed why drift want have health started st=OK note=""
+    svc="$(browser_svc_of "$1")"
+    c="happy-browser-$svc-1"
+    docker inspect "$c" >/dev/null 2>&1 || { ready "$1" - - "no container" "NOT READY" "no $c (make browser-up)"; return; }
+    browser_state "$svc" "$c"
+    health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$c")"
+    started="$(docker_epoch "$c")"
+    case "$health" in healthy|running) ;; *) st="NOT READY"; note="container $health" ;; esac
+    if [ "$st" = OK ]; then
+        if [ "$changed" = 1 ]; then st="NOT READY"; note="$why"
+        elif [ "$drift" = 1 ]; then st="NOT READY"; note="compose config changed (container ${have:0:12}, compose now ${want:0:12})"
+        elif ! fresh "$started"; then st="NOT READY"; note="$STALE"; fi
     fi
+    ready "$1" "src ${h:0:12}" "$(iso "$started")" "$health" "$st" "$note"
+}
+
+check_browser_pods() {
+    local slot pstate pchat c started lstart st note any=0
+    browser_running || { ready "$1" - - "no bridge" "NOT READY" "the browser stack is not running"; return; }
+    sr pods > "$WORK/pods" 2>&1 || { ready "$1" - - "?" "NOT READY" "listing the pods failed: $(head -1 "$WORK/pods")"; return; }
+    lstart="$(docker_epoch happy-browser-launcher-1 2>/dev/null || echo 0)"
+    while read -r slot pstate pchat; do
+        any=1; st=OK; note=""
+        c="$(docker ps -q --filter label=happy-browser.pod=1 --filter label=happy-browser.project=happy-browser --filter "name=pod-$slot-controller" | head -1)"
+        started=""; [ -z "$c" ] || started="$(docker_epoch "$c")"
+        case "$pstate" in
+            assigned) note="chat $pchat…" ;;
+            ready) note="a spare" ;;
+            *) st="NOT READY"; note="pod is $pstate" ;;
+        esac
+        if [ "$st" = OK ]; then
+            if [ -z "$started" ]; then st="NOT READY"; note="$note; no controller container"
+            elif [ "$started" -lt "$lstart" ]; then st="NOT READY"; note="$note; started before the launcher now running (older pod templates)"
+            elif ! fresh "$started"; then st="NOT READY"; note="$note; $STALE"; fi
+        fi
+        ready "browser-pod-$slot" "launcher $(iso "$lstart" | cut -c6-16)" "$(iso "$started")" "$pstate" "$st" "$note"
+    done < "$WORK/pods"
+    [ "$any" = 1 ] || ready "$1" - - "none running" OK "no per-chat pod running"
 }
 
 # ============================================================================================
 # A Mac node: the voice jobs.
 # ============================================================================================
-mac_services() {
-    local DOMAIN cur uv done_venvs="" label plist suffix arg0 arg1 n run_root want_args wd env_repo env_venv py req_old req_new \
-          h_old h_new diffs old_pid pid ok i health port url
-    DOMAIN="gui/$(id -u)"
-    cur="$HOME/happy-hive/current"
+voice_label() { case "$1" in voice-livekit) echo com.happy.livekit ;; *) echo "com.happy.$1" ;; esac; }
+mac_snapshot() {
+    local cur="$HOME/happy-hive/current" stamp
     [ -d "$cur" ] || die "$cur missing: run make hive-rollout first"
     SNAP="$(cd "$cur" && pwd -P)"
-    local stamp
-    stamp="$({ sed -n 's/^ *"id": *"\([^"]*\)".*/\1/p' "$SNAP/packages/happy-cli/dist/hive-stamp.json" 2>/dev/null || true; } | head -1)"
+    stamp="$(stamp_in "$SNAP")"
     if [ -n "$EXPECT" ] && [ "$stamp" != "$EXPECT" ]; then
-        [ "$CONFIRM" = 1 ] && die "~/happy-hive/current is ${stamp:-unstamped}, not $EXPECT: run the rollout first"
-        say "  dry run ahead of the rollout: current is ${stamp:-unstamped}; the jobs are compared with that until $EXPECT is installed"
+        [ "$CONFIRM" = 1 ] && [ "$MODE" = restart ] && die "~/happy-hive/current is ${stamp:-unstamped}, not $EXPECT: run the rollout first"
+        [ "$MODE" = restart ] && say "  dry run ahead of the rollout: current is ${stamp:-unstamped}; the jobs are compared with that until $EXPECT is installed"
     fi
     [ -f "$SNAP/.hive/done" ] || die "$SNAP is not a finished hive build"
+}
+pl_json() { plutil -extract "$2" json -o - "$1" 2>/dev/null | sed 's#\\/#/#g'; }
+pl_raw() { plutil -extract "$2" raw -o - "$1" 2>/dev/null || true; }
+job_pid() { { launchctl print "gui/$(id -u)/$1" 2>/dev/null || true; } | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -1; }
+# voice_job LABEL PLIST: sets n arg0 arg1 suffix run_root py srcs env_repo env_venv from the plist.
+voice_job() {
+    local label="$1" plist="$2"
+    n=0; while plutil -extract "ProgramArguments.$n" raw -o - "$plist" >/dev/null 2>&1; do n=$((n + 1)); done
+    arg0="$(pl_raw "$plist" ProgramArguments.0)"
+    arg1="$(pl_raw "$plist" ProgramArguments.1)"
+    env_repo=""; env_venv=""; py=""
+    case "$label" in
+        com.happy.livekit)
+            suffix=selfhost/mac-voice/livekit.yaml
+            [ "$n" = 3 ] && [ "$arg1" = --config ] || die "$label: ProgramArguments is $(pl_json "$plist" ProgramArguments), not <livekit-server> --config <yaml>; refusing"
+            run_root="$(pl_raw "$plist" ProgramArguments.2)"; srcs="$suffix" ;;
+        com.happy.voice-stt|com.happy.voice-tts)
+            suffix="selfhost/mac-voice/${label#com.happy.voice-}_server.py"
+            [ "$n" = 2 ] || die "$label: ProgramArguments is $(pl_json "$plist" ProgramArguments), not <python> <server.py>; refusing"
+            run_root="$arg1"; py="$arg0"; srcs="$suffix selfhost/mac-voice/requirements.txt" ;;
+        com.happy.voice-agent)
+            suffix=selfhost/mac-voice/agent/run-agent.sh
+            [ "$n" = 2 ] && [ "$arg0" = /bin/sh ] || die "$label: ProgramArguments is $(pl_json "$plist" ProgramArguments), not /bin/sh <run-agent.sh>; refusing"
+            run_root="$arg1"; srcs="$suffix packages/happy-voice-agent/agent.py packages/happy-voice-agent/happy_voice packages/happy-voice-agent/requirements.txt"
+            env_repo="$(pl_raw "$plist" EnvironmentVariables.HAPPY_REPO)"
+            env_venv="$(pl_raw "$plist" EnvironmentVariables.VOICE_AGENT_VENV)" ;;
+    esac
+    case "$run_root" in */"$suffix") run_root="${run_root%/"$suffix"}" ;; *) die "$label runs $run_root, not <repo>/$suffix; refusing to guess" ;; esac
+    [ "$label" != com.happy.voice-agent ] || [ -z "$env_repo" ] || [ "$env_repo" = "$run_root" ] \
+        || die "$label: HAPPY_REPO=$env_repo but it runs $run_root/$suffix; refusing to guess"
+    if [ "$label" = com.happy.voice-agent ]; then
+        py="${env_venv:-$run_root/packages/happy-voice-agent/.venv}/bin/python"
+        env_venv="${env_venv:-$run_root/packages/happy-voice-agent/.venv}"
+    fi
+}
+voice_url() { # voice_url LABEL PLIST ROOT: its HTTP check
+    local port
+    case "$1" in
+        com.happy.livekit) echo "http://127.0.0.1:$(sed -n 's/^port: *\([0-9]*\).*/\1/p' "$3/selfhost/mac-voice/livekit.yaml" | head -1)/" ;;
+        com.happy.voice-stt) port="$(pl_raw "$2" EnvironmentVariables.STT_PORT)"; echo "http://127.0.0.1:${port:-8090}/health" ;;
+        com.happy.voice-tts) port="$(pl_raw "$2" EnvironmentVariables.TTS_PORT)"; echo "http://127.0.0.1:${port:-8880}/health" ;;
+        com.happy.voice-agent) echo "http://127.0.0.1:8791/" ;;
+    esac
+}
+
+restart_mac_voice() {
+    local uv done_venvs="" name label plist want_args wd req_old req_new h_old h_new diffs old_pid pid ok i health url need_req
+    local n arg0 arg1 suffix run_root py srcs env_repo env_venv
+    local DOMAIN="gui/$(id -u)"
+    mac_snapshot
     say "  voice jobs: compared with the snapshot $SNAP"
-    pl_json() { plutil -extract "$2" json -o - "$1" 2>/dev/null | sed 's#\\/#/#g'; }
-    pl_raw() { plutil -extract "$2" raw -o - "$1" 2>/dev/null || true; }
-    job_pid() { { launchctl print "$DOMAIN/$1" 2>/dev/null || true; } | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -1; }
-    for label in com.happy.livekit com.happy.voice-stt com.happy.voice-tts com.happy.voice-agent; do
+    for name in voice-livekit voice-stt voice-tts voice-agent; do
+        wanted "$name" || continue
+        label="$(voice_label "$name")"
         plist="$HOME/Library/LaunchAgents/$label.plist"
-        [ -f "$plist" ] || { say "  $label: not installed; skipped"; continue; }
-        n=0; while plutil -extract "ProgramArguments.$n" raw -o - "$plist" >/dev/null 2>&1; do n=$((n + 1)); done
-        arg0="$(pl_raw "$plist" ProgramArguments.0)"
-        arg1="$(pl_raw "$plist" ProgramArguments.1)"
-        env_repo=""; env_venv=""; py=""; req_old=""
-        # Each job's code dir (run_root) from its own plist, and the shape it must have.
-        case "$label" in
-            com.happy.livekit)
-                suffix=selfhost/mac-voice/livekit.yaml
-                [ "$n" = 3 ] && [ "$arg1" = --config ] || die "$label: ProgramArguments is $(pl_json "$plist" ProgramArguments), not <livekit-server> --config <yaml>; refusing"
-                run_root="$(pl_raw "$plist" ProgramArguments.2)"; srcs="$suffix" ;;
-            com.happy.voice-stt|com.happy.voice-tts)
-                suffix="selfhost/mac-voice/${label#com.happy.voice-}_server.py"
-                [ "$n" = 2 ] || die "$label: ProgramArguments is $(pl_json "$plist" ProgramArguments), not <python> <server.py>; refusing"
-                run_root="$arg1"; py="$arg0"; srcs="$suffix selfhost/mac-voice/requirements.txt" ;;
-            com.happy.voice-agent)
-                suffix=selfhost/mac-voice/agent/run-agent.sh
-                [ "$n" = 2 ] && [ "$arg0" = /bin/sh ] || die "$label: ProgramArguments is $(pl_json "$plist" ProgramArguments), not /bin/sh <run-agent.sh>; refusing"
-                run_root="$arg1"; srcs="$suffix packages/happy-voice-agent/agent.py packages/happy-voice-agent/happy_voice packages/happy-voice-agent/requirements.txt"
-                env_repo="$(pl_raw "$plist" EnvironmentVariables.HAPPY_REPO)"
-                env_venv="$(pl_raw "$plist" EnvironmentVariables.VOICE_AGENT_VENV)" ;;
-        esac
-        case "$run_root" in */"$suffix") run_root="${run_root%/"$suffix"}" ;; *) die "$label runs $run_root, not <repo>/$suffix; refusing to guess" ;; esac
-        [ "$label" != com.happy.voice-agent ] || [ -z "$env_repo" ] || [ "$env_repo" = "$run_root" ] \
-            || die "$label: HAPPY_REPO=$env_repo but it runs $run_root/$suffix; refusing to guess"
-        if [ "$label" = com.happy.voice-agent ]; then
-            py="${env_venv:-$run_root/packages/happy-voice-agent/.venv}/bin/python"
-            env_venv="${env_venv:-$run_root/packages/happy-voice-agent/.venv}"
-        fi
+        [ -f "$plist" ] || { notready "$name" "$label is not installed (no $plist; selfhost/mac-voice installs it)"; continue; }
+        voice_job "$label" "$plist"
         # The snapshot's file list, summed in both dirs: a file only the running dir has (an
         # untracked experiment) does not count.
         # shellcheck disable=SC2086
@@ -390,10 +577,9 @@ mac_services() {
             com.happy.voice-stt|com.happy.voice-tts) req_new="$SNAP/selfhost/mac-voice/requirements.txt"; req_old="$run_root/selfhost/mac-voice/requirements.txt" ;;
             com.happy.voice-agent) req_new="$SNAP/packages/happy-voice-agent/requirements.txt"; req_old="$run_root/packages/happy-voice-agent/requirements.txt" ;;
         esac
-        local need_req=0
+        need_req=0
         if [ -n "$req_new" ] && ! cmp -s "$req_old" "$req_new"; then
-            in_venvs() { case " $done_venvs " in *" $1 "*) return 0 ;; esac; return 1; }
-            in_venvs "$py" || need_req=1
+            in_list "$py" "$done_venvs" || need_req=1
         fi
         if [ "$CONFIRM" != 1 ]; then
             say "    would back up $plist to $TRASH/ and set ProgramArguments to $want_args, WorkingDirectory to $wd$([ "$label" = com.happy.voice-agent ] && echo ", HAPPY_REPO to $SNAP, VOICE_AGENT_VENV to $env_venv")"
@@ -432,12 +618,8 @@ mac_services() {
         for i in 1 2 3 4 5; do launchctl bootstrap "$DOMAIN" "$plist" 2>/dev/null && { ok=1; break; }; sleep 2; done
         [ "$ok" = 1 ] || die "$label: launchctl bootstrap failed 5 times (the old plist is in $TRASH/)"
         # Health: an HTTP check where the job has one, then the pid must be new, on the snapshot, and stay up.
-        url=""
-        case "$label" in
-            com.happy.livekit) url="http://127.0.0.1:$(sed -n 's/^port: *\([0-9]*\).*/\1/p' "$SNAP/$suffix" | head -1)/" ;;
-            com.happy.voice-stt) port="$(pl_raw "$plist" EnvironmentVariables.STT_PORT)"; url="http://127.0.0.1:${port:-8090}/health" ;;
-            com.happy.voice-tts) port="$(pl_raw "$plist" EnvironmentVariables.TTS_PORT)"; url="http://127.0.0.1:${port:-8880}/health" ;;
-        esac
+        url="$(voice_url "$label" "$plist" "$SNAP")"
+        [ "$label" != com.happy.voice-agent ] || url=""
         pid=""; health=""
         for i in $(seq 1 90); do
             sleep 2
@@ -469,17 +651,79 @@ mac_services() {
     fi
 }
 
-case "$(uname -s)" in
-    Linux)
-        if [ "$ROLE" = hive ]; then
-            hive_services
-            say "  skipped: happy-cli-daemon (the repoint step), happy-server-rs (the hive-server step), chats and their stdio MCP servers (the relaunch step), vaultwarden, agentgateway, the upstream happy-agent itself (not built from this repo; its browser MCP server is refreshed above)"
-        else
-            say "  no services from this repo here beyond happy-cli-daemon (the repoint step); skipped: anything else (the upstream happy-agent, llama-server: not built from this repo)"
-        fi ;;
-    Darwin)
-        mac_services
-        say "  skipped: com.happy.cli-daemon (the repoint step), com.happy.agent-daemon (the upstream happy-agent), livekit-server's own binary (Homebrew), other jobs (not from this repo)" ;;
-    *) die "unsupported OS $(uname -s)" ;;
-esac
-if [ "$CONFIRM" = 1 ]; then say "  services: $CHANGED restarted, all healthy$([ "$DEFERRED" = 0 ] || echo "; $DEFERRED deferred: busy (left running)")"; else say "  services: $CHANGED would restart"; fi
+check_voice() {
+    local label plist pid started url st=OK note="" health want
+    local n arg0 arg1 suffix run_root py srcs env_repo env_venv
+    mac_snapshot
+    want="$HOME/happy-hive/${EXPECT:-$(basename "$SNAP")}"
+    label="$(voice_label "$1")"
+    plist="$HOME/Library/LaunchAgents/$label.plist"
+    [ -f "$plist" ] || { ready "$1" - - "not installed" "NOT READY" "no $plist"; return; }
+    voice_job "$label" "$plist"
+    pid="$(job_pid "$label")"
+    [ -n "$pid" ] || { ready "$1" "$(basename "$run_root")" - "not running" "NOT READY" "$label has no pid"; return; }
+    started="$(pid_epoch "$pid" || true)"
+    url="$(voice_url "$label" "$plist" "$run_root")"
+    if http_ok "$url" 3; then health="pid $pid, GET ${url#http://127.0.0.1} ok"; else health="pid $pid, GET ${url#http://127.0.0.1} failed"; st="NOT READY"; note="its HTTP check failed"; fi
+    if [ "$st" = OK ]; then
+        if [ "$run_root" != "$(cd "$want" 2>/dev/null && pwd -P || echo "$want")" ]; then st="NOT READY"; note="runs $run_root, not the snapshot $want"
+        elif ! fresh "$started"; then st="NOT READY"; note="$STALE"
+        else note="$label"; fi
+    fi
+    ready "$1" "$(basename "$run_root")" "$(iso "$started")" "$health" "$st" "$note"
+}
+
+# ============================================================================================
+# Not built from this repo: reported only (status "external"), never restarted.
+# ============================================================================================
+check_external() {
+    local h
+    if [ "$ROLE" = hive ]; then
+        h="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' happy-selfhost-postgres-1 2>/dev/null || echo 'no container')"
+        ready postgres "$(docker inspect -f '{{.Config.Image}}' happy-selfhost-postgres-1 2>/dev/null || echo -)" \
+            "$(iso "$(docker_epoch happy-selfhost-postgres-1 2>/dev/null || true)")" "$h" external "compose happy-selfhost; restarted only by make server-rs when its config changes"
+        h="$(systemctl is-active vllm-sr-router.service 2>/dev/null || true)"
+        ready vllm-sr-router - - "${h:-unknown}" external "removed from the gateway path 2026-11-07 (agentgateway config); not ours"
+    elif [ "$OS" = Darwin ]; then
+        h="$(/opt/homebrew/bin/livekit-server --version 2>/dev/null | head -1 || true)"
+        ready livekit-server "${h:-missing}" - "$([ -x /opt/homebrew/bin/livekit-server ] && echo installed || echo missing)" external "the Homebrew binary com.happy.livekit runs; its config is voice-livekit"
+    else
+        local port pid
+        for port in 8081 8082; do
+            pid="$(ss -ltnpH "( sport = :$port )" 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1)"
+            ready "llm-:$port" "$( [ -n "$pid" ] && ps -o comm= -p "$pid" || echo -)" "$( [ -n "$pid" ] && iso "$(pid_epoch "$pid")" || echo -)" \
+                "$(http_ok "http://127.0.0.1:$port/v1/models" 3 && echo '/v1/models ok' || echo 'not answering')" external "llama-server / vLLM from ~/gpu-setup; not ours"
+        done
+        pid="$(pgrep -f 'vllm serve' 2>/dev/null | head -1 || true)"
+        [ -z "$pid" ] || ready vllm "$(ps -o args= -p "$pid" | tr ' ' '\n' | grep -m1 '/models/' | xargs basename 2>/dev/null || echo vllm)" "$(iso "$(pid_epoch "$pid")")" "pid $pid" external "~/gpu-setup; not ours"
+    fi
+}
+
+# ============================================================================================
+# The run: this host's registry rows, restarted (once per restart fn, in order) or checked.
+# ============================================================================================
+case "$OS" in Linux|Darwin) ;; *) die "unsupported OS $OS" ;; esac
+BRIDGE_DEFERRED=0
+reg_rows > "$WORK/rows"
+if [ "$MODE" = check ]; then
+    while read -r s b r c; do
+        type "check_$c" >/dev/null 2>&1 || die "the registry names check '$c' for $s, but node-services.sh has no check_$c"
+        "check_$c" "$s" < /dev/null
+    done < "$WORK/rows"
+    exit 0
+fi
+[ -z "$ONLY" ] || say "  only: $ONLY"
+fn_wanted() { local s b r c; while read -r s b r c; do [ "$r" = "$1" ] && wanted "$s" && return 0; done < "$WORK/rows"; return 1; }
+for fn in $(awk '$3 !~ /^step:/ && $3 != "report" && $3 != "-" && !seen[$3]++ {print $3}' "$WORK/rows"); do
+    fn_wanted "$fn" || continue
+    type "restart_$fn" >/dev/null 2>&1 || die "the registry names restart '$fn', but node-services.sh has no restart_$fn"
+    "restart_$fn" < /dev/null
+done
+if [ "$ROLE" = hive ]; then
+    say "  skipped: happy-cli-daemon (the repoint step), happy-server-rs (the hive-server step), chats and their stdio MCP servers (the relaunch step), vaultwarden, agentgateway, the upstream happy-agent itself (not built from this repo)"
+elif [ "$OS" = Darwin ]; then
+    say "  skipped: com.happy.cli-daemon (the repoint step), com.happy.agent-daemon (the upstream happy-agent), livekit-server's own binary (Homebrew), other jobs (not from this repo)"
+else
+    say "  no services from this repo here beyond happy-cli-daemon (the repoint step); skipped: anything else (the upstream happy-agent, llama-server: not built from this repo)"
+fi
+if [ "$CONFIRM" = 1 ]; then say "  services: $CHANGED restarted, all healthy$([ "$DEFERRED" = 0 ] || echo "; $DEFERRED NOT READY (left running)")"; else say "  services: $CHANGED would restart$([ "$DEFERRED" = 0 ] || echo "; $DEFERRED NOT READY")"; fi
