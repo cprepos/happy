@@ -40,6 +40,15 @@ export HAPPY_BROWSER_DIR := $(BROWSER_DIR)
 export HAPPY_DOCKER_SOCKET ?= /var/run/docker.sock
 export DOCKER_SOCKET_GID ?= $(shell stat -c %g $(HAPPY_DOCKER_SOCKET) 2>/dev/null)
 BROWSER_LOCAL_ENV := $(BROWSER_DIR)/.env.browser
+# The bridge's LAN clients: what .env.browser's BRIDGE_LAN_ALLOW lists (the hive itself, any
+# extra machine) plus every node update-all loads in (NODES, selfhost/nodes.mk, each one's
+# address from its ssh alias), so a new node needs no edit here. Exported, so it beats the
+# --env-file value in compose; only when .env.browser turns the LAN listener on.
+-include $(BROWSER_DIR)/../../selfhost/nodes.mk
+BRIDGE_LAN_ALLOW_FILE := $(shell sed -nE 's/^BRIDGE_LAN_ALLOW=([^[:space:]]*)[[:space:]]*$$/\1/p' $(BROWSER_LOCAL_ENV) 2>/dev/null | tail -1)
+ifneq ($(BRIDGE_LAN_ALLOW_FILE),)
+export BRIDGE_LAN_ALLOW ?= $(call nodes_join,$(sort $(subst $(nodes_comma),$(nodes_space),$(BRIDGE_LAN_ALLOW_FILE)) $(NODE_IPS)))
+endif
 # The browser node's browser (BROWSER_NODE_CHROME in .env.browser): 0, the default, the upstream
 # image's bundled Chrome for Testing; 1, Google Chrome stable, from the image node-chrome/Dockerfile
 # builds locally (make browser-node-chrome; browser-up builds it first). compose runs it for

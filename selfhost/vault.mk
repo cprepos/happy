@@ -45,8 +45,15 @@ export $(VAULT_ENV_VARS)
 ifneq ($(LAN_IP),)
 export BROWSER_STACK_LAN_BIND ?= $(LAN_IP)
 endif
-ifneq ($(LAN_CLIENTS),)
-export BROWSER_STACK_MACS ?= $(LAN_CLIENTS)
+# The gateway's clients: every node in NODES (selfhost/nodes.mk, its address from ssh), plus
+# any other LAN_CLIENTS lists; a node's own entry in LAN_CLIENTS is replaced by its ssh address.
+-include $(dir $(VAULT_DIR))nodes.mk
+# LAN_CLIENTS' order is kept (the gateway config is written in this order); new nodes go last.
+LAN_CLIENT_NAMES := $(foreach p,$(subst $(nodes_comma),$(nodes_space),$(LAN_CLIENTS)),$(firstword $(subst =, ,$(p))))
+LAN_CLIENT_LIST := $(foreach p,$(subst $(nodes_comma),$(nodes_space),$(LAN_CLIENTS)),$(or $(filter $(firstword $(subst =, ,$(p)))=%,$(NODE_PAIRS)),$(p))) \
+	$(foreach p,$(NODE_PAIRS),$(if $(filter $(firstword $(subst =, ,$(p))),$(LAN_CLIENT_NAMES)),,$(p)))
+ifneq ($(strip $(LAN_CLIENT_LIST)),)
+export BROWSER_STACK_MACS ?= $(call nodes_join,$(LAN_CLIENT_LIST))
 endif
 VAULT_URL ?= http://127.0.0.1:8222
 VAULT_SITE ?= $(VAULT_DOMAIN)

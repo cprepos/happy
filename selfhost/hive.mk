@@ -123,7 +123,7 @@
 HIVE_MK_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 HIVE_SH := $(HIVE_MK_DIR)/hive/hive.sh
 
-NODES ?= prep-air prep-max
+include $(dir $(lastword $(MAKEFILE_LIST)))nodes.mk # the one list of nodes
 DRY_RUN ?= 1
 SWITCH ?= 1
 CHATS ?= 0
