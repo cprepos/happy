@@ -13,6 +13,11 @@
 #   make browser-controller-scroll-test the patch's scroll against a real Chromium (throwaway containers)
 #   make browser-bridge-smoke  end-to-end against the running stack: session, link, page, frame, takeover, done
 #   make browser-bridge-restart  restart only the bridge container; lists the held links it releases on the way down
+#   make browser-config-hash     each service's compose config hash, "<service> <hash>" (read-only; the
+#                                running container's is its com.docker.compose.config-hash label)
+#   make browser-svc-recreate BROWSER_SVC=<service>
+#                                recreate one service from compose (--no-deps), e.g. after its compose
+#                                config changed; never a pod. make hive-services uses both.
 #   make browser-pod-bench     pod start times, cold and warm (test project only)
 #   make browser-pod-smoke     per-chat pods end to end (bridge with BRIDGE_PODS=1)
 #   make browser-pods-reap     remove pods no chat is using (asks first; DRY_RUN=1 lists only, FORCE=1 removes all;
@@ -112,6 +117,7 @@ BROWSER_IMAGES = $(call COMPOSE_IMAGE,browser-node) $(call COMPOSE_IMAGE,control
 POD_FILTER = --filter label=happy-browser.pod=1 --filter label=happy-browser.project=$(BROWSER_PROJECT)
 
 .PHONY: browser-init browser-up browser-down browser-status browser-logs browser-verify browser-bridge-test browser-bridge-smoke browser-bridge-restart \
+	browser-config-hash browser-svc-recreate \
 	browser-pull browser-pods-status browser-pods-reap browser-entrypoint-check \
 	browser-pod-bench browser-pod-smoke browser-controller-patch-test browser-controller-scroll-test browser-node-chrome browser-acl-tools
 
@@ -252,6 +258,14 @@ browser-bridge-restart:
 	$(if $(filter 1,$(BRIDGE_ENV)),$(BROWSER_COMPOSE) up -d --no-deps --force-recreate --timeout 20 bridge,docker restart -t 20 $(BROWSER_PROJECT)-bridge-1)
 	@for i in $$(seq 1 30); do curl -fsS --max-time 2 $(BROWSER_BRIDGE)/healthz >/dev/null 2>&1 && break; sleep 1; done
 	@printf "bridge /healthz: "; curl -fsS --max-time 5 $(BROWSER_BRIDGE)/healthz || { echo unreachable; exit 1; }; echo
+
+browser-config-hash:
+	@$(BROWSER_COMPOSE) config --hash '*'
+
+browser-svc-recreate: browser-init $(if $(filter 1,$(BROWSER_NODE_CHROME)),browser-node-chrome)
+	@case "$(BROWSER_SVC)" in docker-proxy|launcher|controller|browser-node|bridge) ;; \
+		*) echo "usage: make browser-svc-recreate BROWSER_SVC=docker-proxy|launcher|controller|browser-node|bridge" >&2; exit 1 ;; esac
+	$(BROWSER_COMPOSE) up -d --no-deps --force-recreate --wait --timeout 20 $(BROWSER_SVC)
 
 browser-bridge-smoke:
 	@BROWSER_API="$(BROWSER_API)" BROWSER_BRIDGE="$(BROWSER_BRIDGE)" HAPPY_BROWSER_HOME="$(HAPPY_BROWSER_HOME)" \

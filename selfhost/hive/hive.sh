@@ -10,6 +10,7 @@
 #   hive.sh repoint    CONFIRM=1 [NODES]  (NODES may name the hive itself)
 #   hive.sh relaunch   CONFIRM=1 [NODES]  (NODES may name the hive itself)
 #   hive.sh server     [DRY_RUN]          rebuild and redeploy the hive's server (make server-rs-build, server-rs)
+#   hive.sh services   CONFIRM=1 [NODES]  restart each host's services from this repo onto the snapshot (node-services.sh)
 #   hive.sh update     [DRY_RUN] [SELF] [FOREGROUND]
 #                                         everything, as one detached job (make update-all); see cmd_update_job
 #   hive.sh update-status | update-wait
@@ -49,7 +50,9 @@ UPDATE_DIR="${HIVE_UPDATE_DIR:-$HOME/.happy/hive-update}"
 LOG_DIR="${HIVE_LOG_DIR:-$HOME/.happy/logs}"
 SELFHOST_DIR="${HIVE_SELFHOST_DIR:-$(cd "$HERE/.." && pwd)}"
 HIVE_SH="$HERE/hive.sh"
-HIVE_SCOPE="${HIVE_SCOPE:-packages/happy-cli packages/happy-wire package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches scripts/postinstall.cjs packages/*/package.json}"
+# The happy-cli build's inputs, and the code of the services hive-services restarts (the browser
+# stack on the hive, the voice jobs on a Mac).
+HIVE_SCOPE="${HIVE_SCOPE:-packages/happy-cli packages/happy-wire package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches scripts/postinstall.cjs packages/*/package.json browser-stack/browser browser-stack/client selfhost/mac-voice packages/happy-voice-agent}"
 HIVE_EXCLUDE="${HIVE_EXCLUDE:-.env* *.pem *.key *.p8 *.p12 logs trash .dev node_modules dist packages/happy-app}"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30)
 TMP="$(mktemp -d)"
@@ -336,6 +339,44 @@ cmd_relaunch() {
     return $rc
 }
 
+# --- services: what each host runs from this repo besides the daemon --------------------
+#
+# node-services.sh on each host (the hive locally): the hive's browser stack containers run the
+# checkout through bind mounts, so on the hive the snapshot is the checkout, which must still be
+# the snapshot (HIVE_EXPECT_ID); a node's voice jobs move onto ~/happy-hive/<id>. Each restarts
+# only if its code changed, then is checked healthy and on the new code.
+
+cmd_services() {
+    local n rc=0 expect="${HIVE_EXPECT_ID:-}" tree
+    snapshot_tree "$HIVE_SRC"
+    tree="$SNAP_ID"
+    # Alone (make hive-services): the snapshot is what the hive's current holds, and the checkout must match it.
+    [ -n "$expect" ] || expect="$(stamp_of "$HOME/happy-hive/current")"
+    [ -n "$expect" ] || die "the hive's ~/happy-hive/current has no stamp: make hive-build CONFIRM=1 first"
+    if [ "$CONFIRM" != 1 ]; then
+        say "hive-services $([ "${HIVE_PLAN_OK:-0}" = 1 ] && echo 'DRY RUN' || echo 'refuses without CONFIRM=1 (it restarts services)'). Plan for the hive ($HIVE_HOST) and $NODES, snapshot $expect:"
+    fi
+    if [ "$tree" != "$expect" ]; then
+        # The hive's services load the checkout itself: it must be the snapshot the nodes get.
+        if [ "$CONFIRM" = 1 ]; then die "$HIVE_SRC is now $tree, not the snapshot $expect: the hive's services would load other code than the nodes; run make update-all again"; fi
+        say "  note: $HIVE_SRC is now $tree, not $expect; a real run refuses until they match"
+    fi
+    local hosts="$HIVE_HOST"
+    for n in $NODES; do is_hive "$n" || hosts="$hosts $n"; done
+    for n in $hosts; do
+        {
+            echo "export HIVE_CONFIRM='$CONFIRM' HIVE_NODE_NAME='$n' HIVE_EXPECT_ID='$expect'"
+            if is_hive "$n"; then echo "export HIVE_ROLE=hive HIVE_SERVICES_SRC='$HIVE_SRC' HIVE_SELFHOST_DIR='$SELFHOST_DIR'"; else echo "export HIVE_ROLE=node"; fi
+            cat "$HERE/node-services.sh"
+        } | on_host "$n" || { rc=1; break; }
+    done
+    if [ "$CONFIRM" != 1 ]; then
+        [ "${HIVE_PLAN_OK:-0}" = 1 ] && return $rc
+        say "  make hive-services CONFIRM=1 NODES='$NODES'"; exit 2
+    fi
+    return $rc
+}
+
 # --- the hive's server ----------------------------------------------------------------
 #
 # The selfhost server on the hive is the Rust server: compose service happy-server-rs of
@@ -450,6 +491,7 @@ run_step() { # run_step NAME COMMAND...   (in a subshell; update-all stops at th
 step_hive_repoint() { NODES="$HIVE_HOST" CONFIRM="$U_CONFIRM" HIVE_PLAN_OK="$U_PLAN" HIVE_EXPECT_ID="$BUILD_ID" cmd_repoint; }
 step_rollout()      { HIVE_SNAPSHOT_ID="$BUILD_ID" cmd_rollout; }
 step_repoint()      { CONFIRM="$U_CONFIRM" HIVE_PLAN_OK="$U_PLAN" HIVE_EXPECT_ID="$BUILD_ID" cmd_repoint; }
+step_services()     { CONFIRM="$U_CONFIRM" HIVE_PLAN_OK="$U_PLAN" HIVE_EXPECT_ID="$BUILD_ID" cmd_services; }
 # The relaunch output carries machine-readable @@hive-* lines for the summary; the log gets the rest.
 step_relaunch() {
     NODES="$HIVE_HOST $NODES" CONFIRM="$U_CONFIRM" HIVE_PLAN_OK="$U_PLAN" HIVE_EXPECT_ID="$BUILD_ID" cmd_relaunch \
@@ -527,8 +569,10 @@ summary_line() {
 #   3 hive-server   make server-rs-build + server-rs; healthy, /health, every daemon reconnected
 #   4 rollout       the same snapshot onto NODES
 #   5 repoint       NODES' daemons onto it
-#   6 relaunch      idle chats on the hive and NODES (busy, keyless and calling chats skipped)
-#   7 status        the table; then the summary (last.json); then, last, the calling chat
+#   6 services      the services each host runs from this repo (the hive's browser stack, a Mac's
+#                   voice jobs) restarted onto the snapshot where their code changed; healthy, on it
+#   7 relaunch      idle chats on the hive and NODES (busy, keyless and calling chats skipped)
+#   8 status        the table; then the summary (last.json); then, last, the calling chat
 cmd_update_job() {
     RUN_ID="${HIVE_RUN_ID:?}"
     RUN_LOG="${HIVE_RUN_LOG:?}"
@@ -552,6 +596,7 @@ cmd_update_job() {
         run_step hive-server cmd_server &&
         run_step rollout step_rollout &&
         run_step repoint step_repoint &&
+        run_step services step_services &&
         run_step relaunch step_relaunch &&
         run_step status step_status
     } || rc=$?
@@ -587,7 +632,7 @@ cmd_update_launch() {
     # to the checkout's hive.sh mid-run would otherwise break the running job.
     local code="$UPDATE_DIR/runs/$run.code"
     mkdir -p "$code"
-    cp "$HERE/hive.sh" "$HERE/hive-agent.mjs" "$HERE/node-apply.sh" "$HERE/node-repoint.sh" "$code/"
+    cp "$HERE/hive.sh" "$HERE/hive-agent.mjs" "$HERE/node-apply.sh" "$HERE/node-repoint.sh" "$HERE/node-services.sh" "$code/"
     export HIVE_RUN_ID="$run" HIVE_RUN_LOG="$log" HIVE_SELF_PIDS="$self" NODES DRY_RUN SELF HIVE_PROTECT HIVE_SRC
     export HIVE_SELFHOST_DIR="$SELFHOST_DIR"
     if [ "$FOREGROUND" = 1 ]; then
@@ -660,14 +705,15 @@ case "${1:-}" in
     repoint) cmd_repoint ;;
     relaunch) cmd_relaunch ;;
     server) cmd_server ;;
+    services) cmd_services ;;
     update) cmd_update_launch ;;
     update-job) cmd_update_job ;;
     update-status) cmd_update_status ;;
     update-wait) cmd_update_wait ;;
     step) # one update-all step in its own process (see run_step)
         case "${2:-}" in
-            cmd_build|cmd_server|step_hive_repoint|step_rollout|step_repoint|step_relaunch|step_status) "$2" ;;
+            cmd_build|cmd_server|step_hive_repoint|step_rollout|step_repoint|step_services|step_relaunch|step_status) "$2" ;;
             *) die "unknown step ${2:-}" ;;
         esac ;;
-    *) die "usage: hive.sh status|snapshot|build|rollout|repoint|relaunch|server|update|update-status|update-wait" ;;
+    *) die "usage: hive.sh status|snapshot|build|rollout|repoint|relaunch|server|services|update|update-status|update-wait" ;;
 esac
