@@ -218,6 +218,24 @@ use. To add a machine:
 3. Register/authenticate it
 4. It appears in the app's machine picker
 
+To make it a node of the hive (prep-ml), which update-all keeps on the hive's code:
+
+1. Give it an ssh alias in `~/.ssh/config` on the hive, with `HostName` set to its LAN
+   IPv4 address.
+2. Add the alias to `NODES` in `selfhost/nodes.mk`.
+3. Run `make -C selfhost update-all`.
+
+update-all loads it in: the code, the CLI daemon and the agent daemon. It also sets up the
+node's browser access:
+
+- its address in the bridge's allowlist and the gateway's clients
+- its gateway key
+- a host workspace on its agent daemon, which is the phone's way to the node's live browser
+
+If the node's `browser-access` row says NOT READY because a firewall times out, the hive
+needs the one LAN-wide firewall rule, run once by hand. See
+[browser-stack/browser/README.md, Firewall](../browser-stack/browser/README.md#firewall).
+
 `cli-service/install-service.sh` keeps the daemon running across reboots: a launchd agent on macOS, a systemd user service on Linux.
 
 For voice services on a separate Mac, see Option B above — the Mac runs STT/TTS

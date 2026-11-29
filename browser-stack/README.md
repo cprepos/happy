@@ -80,13 +80,9 @@ harness put under that key. The servers read it only in `BROWSER_CHAT_FROM_META=
 refuse a call that has none. Tool arguments never choose a chat. The chat key is unchanged:
 `sha256("<source>:<id>")`, first 32 hex characters.
 
-The firewall must admit the Macs to 8904 (root, once):
-
-```
-sudo ufw allow proto tcp from 192.168.2.55 to 192.168.2.72 port 8904
-sudo ufw allow proto tcp from 192.168.2.56 to 192.168.2.72 port 8904
-sudo ufw allow proto tcp from 192.168.2.87 to 192.168.2.72 port 8904   # prep-max (Linux)
-```
+The hive's firewall must admit the nodes to 8904. One LAN-wide rule, run once by hand, opens
+both 6090 and 8904. See [browser/README.md, Firewall](browser/README.md#firewall).
+update-all's `browser-access` row reports a node the firewall still drops.
 
 ## Embedding the live view
 

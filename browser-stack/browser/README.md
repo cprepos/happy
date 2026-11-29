@@ -84,6 +84,10 @@ BRIDGE_LAN_ALLOW=192.168.2.55,192.168.2.56,192.168.2.87
 
 then `make browser-bridge-restart BRIDGE_ENV=1` (a plain restart keeps the old environment).
 
+That line lists the hive and any extra machines. browser.mk adds every node in `NODES`
+(`selfhost/nodes.mk`), with the address from its ssh alias (`ssh -G <node>`). So a new node
+needs no edit here: update-all sees the bridge's changed config and restarts it.
+
 - Only port 6090 is exposed. noVNC's files and its websocket go through the bridge
   (`/live/<id>/vnc/...`), so take control needs nothing else. 6080, 8010, 9223, the pods'
   ports and the filler's 6091 stay on 127.0.0.1.
@@ -105,30 +109,48 @@ then `make browser-bridge-restart BRIDGE_ENV=1` (a plain restart keeps the old e
 - `make browser-status` then accepts `192.168.2.72:6090` as the one bind beyond 127.0.0.1
   and fails on any other.
 
-**Firewall, as root (no target applies it).** prep-ml runs ufw, enabled with
-`DEFAULT_INPUT_POLICY="DROP"`, so until it admits the Macs and prep-max (192.168.2.87), their connections to
-`192.168.2.72:6090` time out (seen 2026-11-06): the ufw rules below are required there, not
-only defence in depth. On a host without a firewall, the iptables form is the optional
-second layer; it is inserted in this order so the accepts sit above the drop:
+### Firewall
+
+One rule, run by hand, once per hive. No make target and no update-all step runs sudo.
+
+prep-ml runs ufw with `DEFAULT_INPUT_POLICY="DROP"`. Until it admits a node, that node's
+connections to the bridge (`192.168.2.72:6090`) and the LAN gateway (`192.168.2.72:8904`)
+time out (seen 2026-11-06, and again for prep-max on 2026-11-29). update-all's readiness
+check for each node (`browser-access`) probes both ports from the node. A timeout is
+reported as NOT READY, pointing to this section.
+
+Open both ports to the whole LAN, so a node added later needs no new rule:
 
 ```
-sudo iptables -I INPUT -p tcp -d 192.168.2.72 --dport 6090 -j DROP
-sudo iptables -I INPUT -p tcp -d 192.168.2.72 --dport 6090 -s 192.168.2.56 -j ACCEPT
-sudo iptables -I INPUT -p tcp -d 192.168.2.72 --dport 6090 -s 192.168.2.55 -j ACCEPT
-sudo iptables -I INPUT -p tcp -d 192.168.2.72 --dport 6090 -s 192.168.2.87 -j ACCEPT
+sudo ufw allow proto tcp from 192.168.2.0/24 to 192.168.2.72 port 6090,8904
 ```
 
-or, where ufw is enabled with its default deny incoming (prep-ml):
+On a host with iptables and no ufw:
 
 ```
-sudo ufw allow proto tcp from 192.168.2.55 to 192.168.2.72 port 6090
-sudo ufw allow proto tcp from 192.168.2.56 to 192.168.2.72 port 6090
-sudo ufw allow proto tcp from 192.168.2.87 to 192.168.2.72 port 6090
+sudo iptables -I INPUT -p tcp -s 192.168.2.0/24 -d 192.168.2.72 -m multiport --dports 6090,8904 -j ACCEPT
 ```
+
+- **Check:** run `sudo ufw status | grep -E '6090|8904'`. Then rerun update-all and confirm
+  that each node's `browser-access` row is OK.
+- **Undo:** run
+  `sudo ufw delete allow proto tcp from 192.168.2.0/24 to 192.168.2.72 port 6090,8904`.
+  The per-address rules added before this one (`.55`, `.56` and `.87`, each on port 6090
+  and on 8904) are covered by it and can be deleted the same way, address by address.
+
+**Why it is safe.** The firewall only decides who can connect. It does not decide who can
+watch or take over the browser:
+
+- The bridge drops any connection from an address not in `BRIDGE_LAN_ALLOW`, and refuses
+  such a request with 403. update-all builds that exact list from `NODES`
+  (`selfhost/nodes.mk`).
+- The gateway requires each node's own key, sent from that node's own address.
+- Live links are 128 random bits each.
+
+So another device on the LAN gets through the firewall, and then no further.
 
 The bridge runs with host networking and publishes no port, so these INPUT rules apply to it
-directly (Docker's own chains are not involved). Undo with `sudo ufw delete allow proto tcp from 192.168.2.55 to 192.168.2.72 port 6090`
-(and `.56`).
+directly. Docker's own chains are not involved.
 
 Rollback: remove (or comment out) the two lines from `.env.browser` (back it up to
 `~/trash/<ts>_env-browser/` first), run `make browser-bridge-restart BRIDGE_ENV=1`, and check
