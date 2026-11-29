@@ -79,7 +79,7 @@ listens a second time, on `<BRIDGE_LAN_BIND>:6090`, beside `127.0.0.1:6090`:
 
 ```
 BRIDGE_LAN_BIND=192.168.2.72
-BRIDGE_LAN_ALLOW=192.168.2.55,192.168.2.56
+BRIDGE_LAN_ALLOW=192.168.2.55,192.168.2.56,192.168.2.87
 ```
 
 then `make browser-bridge-restart BRIDGE_ENV=1` (a plain restart keeps the old environment).
@@ -106,7 +106,7 @@ then `make browser-bridge-restart BRIDGE_ENV=1` (a plain restart keeps the old e
   and fails on any other.
 
 **Firewall, as root (no target applies it).** prep-ml runs ufw, enabled with
-`DEFAULT_INPUT_POLICY="DROP"`, so until it admits the Macs their connections to
+`DEFAULT_INPUT_POLICY="DROP"`, so until it admits the Macs and prep-max (192.168.2.87), their connections to
 `192.168.2.72:6090` time out (seen 2026-11-06): the ufw rules below are required there, not
 only defence in depth. On a host without a firewall, the iptables form is the optional
 second layer; it is inserted in this order so the accepts sit above the drop:
@@ -115,6 +115,7 @@ second layer; it is inserted in this order so the accepts sit above the drop:
 sudo iptables -I INPUT -p tcp -d 192.168.2.72 --dport 6090 -j DROP
 sudo iptables -I INPUT -p tcp -d 192.168.2.72 --dport 6090 -s 192.168.2.56 -j ACCEPT
 sudo iptables -I INPUT -p tcp -d 192.168.2.72 --dport 6090 -s 192.168.2.55 -j ACCEPT
+sudo iptables -I INPUT -p tcp -d 192.168.2.72 --dport 6090 -s 192.168.2.87 -j ACCEPT
 ```
 
 or, where ufw is enabled with its default deny incoming (prep-ml):
@@ -122,6 +123,7 @@ or, where ufw is enabled with its default deny incoming (prep-ml):
 ```
 sudo ufw allow proto tcp from 192.168.2.55 to 192.168.2.72 port 6090
 sudo ufw allow proto tcp from 192.168.2.56 to 192.168.2.72 port 6090
+sudo ufw allow proto tcp from 192.168.2.87 to 192.168.2.72 port 6090
 ```
 
 The bridge runs with host networking and publishes no port, so these INPUT rules apply to it
