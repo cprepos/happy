@@ -244,4 +244,37 @@ describe('claudeRemote', () => {
             isCompactSummary: true,
         }));
     });
+
+    it('sends each prompt with its uuid and waits for the next prompt once across several results', async () => {
+        const received: unknown[] = [];
+        let releaseNext!: (next: unknown) => void;
+        vi.mocked(query).mockImplementation(({ prompt }) => ({
+            async *[Symbol.asyncIterator]() {
+                const input = (prompt as AsyncIterable<unknown>)[Symbol.asyncIterator]();
+                received.push((await input.next()).value);
+                yield { type: 'result', subtype: 'success', is_error: false, result: 'done' };
+                // Turns Claude Code starts on its own (task notifications) end in results too.
+                yield { type: 'result', subtype: 'success', is_error: false, result: 'notified' };
+                yield { type: 'result', subtype: 'success', is_error: false, result: 'notified again' };
+                releaseNext({ message: 'Follow-up', mode, uuid: 'uuid-follow-up' });
+                received.push((await input.next()).value);
+            },
+        } as any));
+        const nextMessage = vi.fn()
+            .mockResolvedValueOnce({ message: 'Original prompt', mode, uuid: 'uuid-original' })
+            .mockImplementationOnce(() => new Promise(resolve => { releaseNext = resolve; }))
+            .mockResolvedValue(null);
+        await claudeRemote({
+            sessionId: null, path: '/fixture/project', allowedTools: [], hookSettingsPath: '/fixture/settings.json',
+            nextMessage, onReady: vi.fn(),
+            canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }),
+            isAborted: () => false, onSessionFound: vi.fn(), onMessage: vi.fn(),
+        });
+        expect(received).toEqual([
+            expect.objectContaining({ uuid: 'uuid-original', message: { role: 'user', content: 'Original prompt' } }),
+            expect.objectContaining({ uuid: 'uuid-follow-up', message: { role: 'user', content: 'Follow-up' } }),
+        ]);
+        // The initial prompt, then one wait for all three results.
+        expect(nextMessage).toHaveBeenCalledTimes(2);
+    });
 });

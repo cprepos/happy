@@ -186,9 +186,10 @@ export class MessageQueue2<T> {
     }
 
     /**
-     * Push a message to the beginning of the queue with a mode.
+     * Push a message to the beginning of the queue with a mode, optionally
+     * keeping the attachments and isolation it was queued with.
      */
-    unshift(message: string, mode: T): void {
+    unshift(message: string, mode: T, attachments?: PendingAttachment[], isolate = false): void {
         if (this.closed) {
             throw new Error('Cannot unshift to closed queue');
         }
@@ -200,7 +201,8 @@ export class MessageQueue2<T> {
             message,
             mode,
             modeHash,
-            isolate: false
+            isolate,
+            attachments,
         });
 
         // Trigger message handler if set

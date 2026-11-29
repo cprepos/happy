@@ -19,6 +19,7 @@ import { getToolName } from "./utils/getToolName";
 import { getAskUserQuestionToolCallIds } from "./utils/questionNotification";
 import { launchFailureMessage } from "./utils/launchFailureMessage";
 import { cleanupStdinAfterInk } from "@/utils/terminalStdinCleanup";
+import { createUnconsumedPrompts } from "./utils/unconsumedPrompts";
 import type { ContentBlockParam } from '@anthropic-ai/sdk/resources';
 
 interface PermissionsField {
@@ -137,7 +138,12 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
     let ongoingToolCalls = new Map<string, { parentToolCallId: string | null }>();
     let notifiedQuestionToolCalls = new Set<string>();
 
+    // Prompt batches sent to Claude Code that no turn has taken yet.
+    type QueuedBatch = NonNullable<Awaited<ReturnType<Session['queue']['waitForMessagesAndGetAsString']>>>;
+    let unconsumed = createUnconsumedPrompts<QueuedBatch>();
+
     function onMessage(message: SDKMessage) {
+        unconsumed.observe(message);
 
         // Write to message log
         formatClaudeMessageForInk(message, messageBuffer);
@@ -305,6 +311,10 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             const controller = new AbortController();
             abortController = controller;
             abortFuture = new Future<void>();
+            // Ends this run's wait for a prompt once it is over, so a prompt
+            // sent during the relaunch is not taken by a run that is gone.
+            const waitController = new AbortController();
+            unconsumed = createUnconsumedPrompts();
             let modeHash: string | null = null;
             let mode: EnhancedMode | null = null;
             try {
@@ -324,7 +334,12 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                         // still needs the same image conversion as a fresh one.
                         const held = pending;
                         pending = null;
-                        const msg = held ?? await session.queue.waitForMessagesAndGetAsString(controller.signal);
+                        const msg = held ?? await session.queue.waitForMessagesAndGetAsString(AbortSignal.any([controller.signal, waitController.signal]));
+                        if (msg && !held && waitController.signal.aborted) {
+                            // Taken just as this run ended: leave it to the next.
+                            session.queue.unshift(msg.message, msg.mode, msg.attachments, msg.isolate);
+                            return null;
+                        }
 
                         // Check if mode has changed
                         if (msg) {
@@ -340,6 +355,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                             // Per-message attachments are already claimed by the message
                             // when it was pushed onto the queue, so there is no race window
                             // to wait out here — just consume what travelled with the batch.
+                            const uuid = unconsumed.handOver(msg);
                             const attachments = msg.attachments ?? [];
                             if (attachments.length > 0) {
                                 const contentBlocks: ContentBlockParam[] = [];
@@ -370,12 +386,14 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                                 return {
                                     message: contentBlocks,
                                     mode: msg.mode,
+                                    uuid,
                                 };
                             }
 
                             return {
                                 message: msg.message,
-                                mode: msg.mode
+                                mode: msg.mode,
+                                uuid,
                             }
                         }
 
@@ -445,8 +463,24 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                     signal: abortController.signal,
                 });
                 
+                waitController.abort();
+
                 // Consume one-time Claude flags after spawn
                 session.consumeOneTimeFlags();
+
+                // Prompts Claude Code had queued but no turn took die with the
+                // process (a denied tool, a stop). Put them back in front, in
+                // order, ahead of a batch held for the next query; after a stop
+                // too, so the next run answers them.
+                const untaken = unconsumed.take();
+                if (untaken.length > 0 && !session.queue.isClosed()) {
+                    logger.debug(`[remote]: requeueing ${untaken.length} prompt batch(es) no turn took`);
+                    if (pending) untaken.push(pending);
+                    pending = null;
+                    for (const batch of untaken.reverse()) {
+                        session.queue.unshift(batch.message, batch.mode, batch.attachments, batch.isolate);
+                    }
+                }
                 
                 if (!exitReason && abortController.signal.aborted) {
                     session.client.closeClaudeSessionTurn('cancelled');
@@ -482,6 +516,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                 logger.debug('[remote]: message queue flushed');
 
                 // Reset abort controller and future
+                waitController.abort();
                 abortController = null;
                 abortFuture?.resolve(undefined);
                 abortFuture = null;

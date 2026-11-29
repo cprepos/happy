@@ -514,4 +514,14 @@ describe('MessageQueue2', () => {
         expect(batch3?.message).toBe('after-isolated');
         expect(batch3?.mode.type).toBe('B');
     });
+
+    it('should put a batch back in front with its attachments and isolation', async () => {
+        const queue = new MessageQueue2<{ type: string }>((mode) => mode.type);
+        const image = { data: new Uint8Array([1]), mimeType: 'image/png', name: 'a.png' };
+        queue.push('later', { type: 'A' });
+        queue.unshift('requeued', { type: 'A' }, [image], true);
+
+        expect(await queue.waitForMessagesAndGetAsString()).toMatchObject({ message: 'requeued', isolate: true, attachments: [image] });
+        expect(await queue.waitForMessagesAndGetAsString()).toMatchObject({ message: 'later', isolate: false });
+    });
 });

@@ -4,6 +4,7 @@ import { claudeRemoteLauncher } from './claudeRemoteLauncher';
 import { closeClaudeTurnWithStatus, mapClaudeLogMessageToSessionEnvelopes, type ClaudeSessionProtocolState } from './utils/sessionProtocolMapper';
 import { CLAUDE_LOGIN_EXPIRED_MESSAGE } from './utils/providerAuth';
 import type { SessionEnvelope } from '@slopus/happy-wire';
+import { MessageQueue2 } from '@/utils/MessageQueue2';
 
 // Exercise the real outgoing queue, SDK converter and protocol mapper without
 // a terminal, credential store, provider process, relay or push service.
@@ -165,5 +166,61 @@ describe('claudeRemoteLauncher model metadata', () => {
             });
         await claudeRemoteLauncher(session as any);
         expect(metadata).toMatchObject({ currentModelCode: 'claude-sonnet-5-5', tools: ['Bash'] });
+    });
+});
+describe('claudeRemoteLauncher prompts no turn took', () => {
+    beforeEach(() => { vi.mocked(claudeRemote).mockReset(); });
+
+    const mode = { permissionMode: 'default' as const };
+    const started = (uuid: string | undefined) => ({ type: 'command_lifecycle', command_uuid: uuid, state: 'started' }) as any;
+
+    function queueFixture() {
+        const fx = fixture();
+        const queue = new MessageQueue2<typeof mode>(() => 'default');
+        (fx.session as any).queue = queue;
+        return { ...fx, queue };
+    }
+
+    it('puts back, in front and in order, prompts Claude Code still had queued when a turn ended by a denied tool or a stop', async () => {
+        const { session, queue, stop } = queueFixture();
+        queue.push('first', mode);
+        const runs: string[][] = [];
+        vi.mocked(claudeRemote)
+            .mockImplementationOnce(async opts => {
+                const first = (await opts.nextMessage())!;
+                opts.onMessage(started(first.uuid));
+                // A turn of Claude Code's own is running; two prompts arrive and are sent to it.
+                queue.push('second', mode);
+                const second = (await opts.nextMessage())!;
+                queue.push('third', mode);
+                const third = (await opts.nextMessage())!;
+                runs.push([first, second, third].map(next => next.message as string));
+                queue.push('fourth', mode);
+                // That turn ends by a denied tool (or a stop): the process goes before taking them.
+            })
+            .mockImplementationOnce(async opts => {
+                const received: string[] = [];
+                for (let next = await opts.nextMessage(); next; next = queue.size() > 0 ? await opts.nextMessage() : null) {
+                    opts.onMessage(started(next.uuid));
+                    received.push(next.message as string);
+                }
+                runs.push(received);
+                stop();
+            });
+        await claudeRemoteLauncher(session as any);
+        // Back in front of the later prompt, batched with it as the queue batches same-mode prompts.
+        expect(runs).toEqual([['first', 'second', 'third'], ['second\nthird\nfourth']]);
+    });
+
+    it('does not put back a prompt a turn took, even when that turn is stopped', async () => {
+        const { session, queue, stop } = queueFixture();
+        queue.push('first', mode);
+        vi.mocked(claudeRemote).mockImplementationOnce(async opts => {
+            const first = (await opts.nextMessage())!;
+            opts.onMessage(started(first.uuid));
+            stop();
+        });
+        await claudeRemoteLauncher(session as any);
+        expect(queue.size()).toBe(0);
     });
 });

@@ -36,7 +36,8 @@ export async function claudeRemote(opts: {
     jsRuntime?: JsRuntime,
 
     // Dynamic parameters
-    nextMessage: () => Promise<{ message: MessageParam['content'], mode: EnhancedMode } | null>,
+    /** `uuid` is sent with the prompt, so Claude Code can say which turn took it. */
+    nextMessage: () => Promise<{ message: MessageParam['content'], mode: EnhancedMode, uuid?: string } | null>,
     onReady: (status?: 'failed') => void | Promise<void>,
     isAborted: (toolCallId: string) => boolean,
 
@@ -164,11 +165,17 @@ export async function claudeRemote(opts: {
     messages.push({
         type: 'user',
         parent_tool_use_id: null,
+        uuid: initial.uuid as SDKUserMessage['uuid'],
         message: {
             role: 'user',
             content: initial.message,
         },
     });
+    // One wait for the next prompt at a time: Claude Code can produce several
+    // results before it arrives (turns of its own), and the queue has one
+    // waiter slot. Once the prompt stream has ended, nothing more is taken.
+    let awaitingNext = false;
+    let inputEnded = false;
 
     // Start the loop
     const response = query({
@@ -363,16 +370,23 @@ export async function claudeRemote(opts: {
                 // Wait for next user message without blocking the message loop.
                 // Background task messages (task_started, task_progress, task_notification)
                 // continue flowing through while we wait for user input.
-                opts.nextMessage().then((next) => {
-                    if (!next) {
+                if (!awaitingNext && !inputEnded) {
+                    awaitingNext = true;
+                    opts.nextMessage().then((next) => {
+                        awaitingNext = false;
+                        if (!next) {
+                            inputEnded = true;
+                            messages.end();
+                        } else {
+                            mode = next.mode;
+                            messages.push({ type: 'user', parent_tool_use_id: null, uuid: next.uuid as SDKUserMessage['uuid'], message: { role: 'user', content: next.message } });
+                        }
+                    }).catch(() => {
+                        awaitingNext = false;
+                        inputEnded = true;
                         messages.end();
-                    } else {
-                        mode = next.mode;
-                        messages.push({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: next.message } });
-                    }
-                }).catch(() => {
-                    messages.end();
-                });
+                    });
+                }
             }
 
             // Handle tool result
