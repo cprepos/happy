@@ -48,8 +48,13 @@
 #                                    instance id on its profile dir (cookies, logins), its login saved first;
 #                                    its session comes back under the same id with the same tabs and the same
 #                                    tab in front, so the next browser call and the live link keep working.
+#                                    Last, the upstream happy-agent's own browser MCP server (this repo's
+#                                    mcp.mjs, kept running for weeks; without this its chats' browser results
+#                                    lack the box the app routes by): once the agent has no run under way, a
+#                                    SIGTERM, and the agent starts it again on the current code.
 #                                    BROWSER_RESTART=changed: only the containers whose code or compose config
-#                                    changed, and no pod. Skipped, and listed in the output: chats and the CLI
+#                                    changed, no pod, and the agent's MCP server only if older than the
+#                                    code. Skipped, and listed in the output: chats and the CLI
 #                                    daemon (other steps), happy-filler (a reviewed release as its own account:
 #                                    filler-install), and what is not built from this repo (vaultwarden,
 #                                    agentgateway, the upstream happy-agent, llama-server, Homebrew livekit).
@@ -58,7 +63,7 @@
 #                                    the hive's browser stack alone, as hive-services restarts it
 #                                    (BROWSER_RESTART=always, gracefully), from this checkout and with no
 #                                    snapshot check; run it on the hive. BROWSER_ONLY: only those pieces
-#                                    (docker-proxy launcher controller browser-node bridge pod-<slot>).
+#                                    (docker-proxy launcher controller browser-node bridge pod-<slot> agent-mcp).
 #                                    Without CONFIRM=1: the plan.
 #   make hive-relaunch-chats CONFIRM=1
 #                                    SIGTERM each idle chat still on older code and resume it in

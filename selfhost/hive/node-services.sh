@@ -31,7 +31,11 @@
 # bridge): once no browser call, approval or takeover is pending and no live view is open, its
 # login is saved and it is recreated under the same name, slot, chat and agent instance id on
 # the same profile dir; its session comes back under the same id with the same tabs and the
-# same tab in front. A spare pod is just replaced. Stops at the first failure.
+# same tab in front. A spare pod is just replaced. Last, the upstream Happy Agent's own stdio
+# MCP server for the browser (this repo's mcp.mjs, which the agent keeps running for weeks and
+# nothing else restarts): once the agent has no run under way, it is stopped with SIGTERM and
+# the agent starts it again on the current code (BROWSER_ONLY piece: agent-mcp). Stops at the
+# first failure.
 #
 # A Mac node (launchd): the voice jobs (com.happy.livekit, voice-stt, voice-tts, voice-agent)
 # run from the code dir their plist names (~/happy at first). A changed job's plist is copied to
@@ -115,7 +119,7 @@ recorded_hash() { { sed -n 's/.*"hash":"\([0-9a-f]*\)".*/\1/p' "$REC_DIR/$1.json
 hive_services() {
     SRC="${HIVE_SERVICES_SRC:?}"
     local SELFHOST="${HIVE_SELFHOST_DIR:?}" BDIR wd hashes svc c srcs files h rec started newest changed why drift want have before after i health
-    local launcher_ok=1 out rc mcp_before mcp_left slot pstate pchat label npods
+    local launcher_ok=1 bridge_ok=1 out rc mcp_before mcp_left slot pstate pchat label npods
     BDIR="$(cd "$SRC/browser-stack/browser" && pwd -P)"
     # The graceful checks and the pod restarts (stdin closed: this script itself is on stdin).
     sr() { node "$BDIR/scripts/stack-restart.mjs" "$@" < /dev/null; }
@@ -205,6 +209,7 @@ hive_services() {
         fi
         if ! gate "$svc"; then
             [ "$svc" = launcher ] && launcher_ok=0
+            [ "$svc" = bridge ] && bridge_ok=0
             continue
         fi
         if [ "$svc" = bridge ]; then
@@ -275,6 +280,24 @@ hive_services() {
                 *) say "  pod $out"; die "restarting the pod in slot $slot failed" ;;
             esac
         done < "$WORK/pods"
+    fi
+    # The upstream Happy Agent's long-lived browser MCP server (its chats' bridge client).
+    if ! only agent-mcp; then
+        :
+    elif [ "$bridge_ok" = 0 ]; then
+        say "  Happy Agent browser MCP server: skipped: the bridge was deferred, so it stays on the code that matches it"
+    elif [ "$CONFIRM" != 1 ]; then
+        out="$(sr agent-mcp "$BROWSER_RESTART" "$BDIR/bridge/mcp.mjs" plan 2>&1)" || die "$out"
+        while IFS= read -r line; do say "  $line"; done <<< "$out"
+        case "$out" in *"would stop"*) CHANGED=$((CHANGED + 1)) ;; esac
+    else
+        rc=0; out="$(sr agent-mcp "$BROWSER_RESTART" "$BDIR/bridge/mcp.mjs" "$BROWSER_WAIT" 2>&1)" || rc=$?
+        say "  $(printf '%s' "$out" | paste -sd ';' - | sed 's/;/; /g')"
+        case "$rc" in
+            0) case "$out" in *stopped*) CHANGED=$((CHANGED + 1)) ;; esac ;;
+            3) DEFERRED=$((DEFERRED + 1)) ;;
+            *) die "refreshing the Happy Agent browser MCP server failed" ;;
+        esac
     fi
     # The secret filler runs a reviewed release as its own account; only reported here.
     local rel
@@ -450,7 +473,7 @@ case "$(uname -s)" in
     Linux)
         if [ "$ROLE" = hive ]; then
             hive_services
-            say "  skipped: happy-cli-daemon (the repoint step), happy-server-rs (the hive-server step), chats and their stdio MCP servers (the relaunch step), vaultwarden, agentgateway, the upstream happy-agent (not built from this repo)"
+            say "  skipped: happy-cli-daemon (the repoint step), happy-server-rs (the hive-server step), chats and their stdio MCP servers (the relaunch step), vaultwarden, agentgateway, the upstream happy-agent itself (not built from this repo; its browser MCP server is refreshed above)"
         else
             say "  no services from this repo here beyond happy-cli-daemon (the repoint step); skipped: anything else (the upstream happy-agent, llama-server: not built from this repo)"
         fi ;;
