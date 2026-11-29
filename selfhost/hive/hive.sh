@@ -11,6 +11,7 @@
 #   hive.sh relaunch   CONFIRM=1 [NODES]  (NODES may name the hive itself)
 #   hive.sh server     [DRY_RUN]          rebuild the hive's server from the snapshot tree and recreate it (make server-rs-build, server-rs-recreate)
 #   hive.sh services   CONFIRM=1 [NODES]  restart each host's services from this repo onto the snapshot (node-services.sh)
+#   hive.sh ready      [NODES]            the readiness table of every host (read-only); exit 1 when NOT READY
 #   hive.sh update     [DRY_RUN] [SELF] [FOREGROUND]
 #                                         everything, as one detached job (make update-all); see cmd_update_job
 #   hive.sh update-status | update-wait
@@ -413,14 +414,74 @@ cmd_services() {
         if [ "$CONFIRM" = 1 ]; then die "$HIVE_SRC is now $tree, not the snapshot $expect: the hive's services would load other code than the nodes; run make update-all again"; fi
         say "  note: $HIVE_SRC is now $tree, not $expect; a real run refuses until they match"
     fi
+    local out="${HIVE_SERVICES_OUT:-$TMP/services.out}" nr
     for n in $(services_hosts); do
-        services_script "$n" restart "$expect" | on_host "$n" || { rc=1; break; }
+        services_script "$n" restart "$expect" | on_host "$n" | tee -a "$out" | sed '/^@@hive-/d' || { rc=1; break; }
     done
+    nr="$(notready_list "$out")"
+    if [ -n "$nr" ]; then
+        say "  NOT READY so far ($(printf '%s\n' "$nr" | grep -c .); update-all retries them at the end):"
+        printf '%s\n' "$nr" | awk -F'\t' '{ printf "    %-9s %-24s %s\n", $1, $2, $3 }'
+    fi
     if [ "$CONFIRM" != 1 ]; then
         [ "${HIVE_PLAN_OK:-0}" = 1 ] && return $rc
         say "  make hive-services CONFIRM=1 NODES='$NODES'"; exit 2
     fi
     return $rc
+}
+
+# --- readiness: the table (make hive-ready, and update-all's last step) ---------------------
+
+# print_upfront: what update-all will touch, from the registry, per host (node-services.sh list).
+print_upfront() {
+    local n f="$TMP/upfront"
+    say ""
+    say "== update-all will touch (services.reg):"
+    say "   steps: hive-build, agent-build ($(agent_build_state)), hive-repoint ($HIVE_HOST), hive-server, rollout ($NODES), repoint ($NODES),"
+    say "          services, relaunch (every idle chat on $HIVE_HOST $NODES), retry (pieces left busy), ready (the readiness table)"
+    for n in $(services_hosts); do
+        : > "$f"
+        if ! services_script "$n" list "${BUILD_ID:-}" | on_host "$n" > "$f" 2>&1; then
+            say "   $n: could not list its services ($(grep -v '^@@' "$f" | tail -1))"; continue
+        fi
+        say "   $n:"
+        awk -F'\t' '/^@@hive-list\t/ {
+            how = $5 ~ /^step:/ ? "the " substr($5, 6) " step" : $5 == "report" ? "reported only (not ours)" : "restart_" $5
+            printf "     %-22s %-28s %s\n", $3, how, $6 }' "$f" | while IFS= read -r l; do say "$l"; done
+    done
+}
+
+# notready_list FILE...: "host<TAB>piece<TAB>why", one per piece (the last word wins).
+notready_list() { cat "$@" 2>/dev/null | awk -F'\t' '/^@@hive-notready\t/ { k = $2 "\t" $3; if (!(k in w)) o[++n] = k; w[k] = $4 } END { for (i = 1; i <= n; i++) print o[i] "\t" w[o[i]] }'; }
+
+# cmd_ready: every host's check rows, a table, the NOT READY list and the verdict.
+# HIVE_NOTREADY_FILES: the update-all run's @@hive-notready lines (what stayed busy), merged in.
+cmd_ready() {
+    local n expect="${BUILD_ID:-$(stamp_of "$HOME/happy-hive/current")}" f="$TMP/ready.out" nr="$TMP/notready" bad
+    [ -f "$HERE/services.reg" ] || die "$HERE/services.reg (the service registry) is missing"
+    : > "$f"
+    for n in $(services_hosts); do
+        if ! services_script "$n" check "$expect" | on_host "$n" > "$TMP/ready.$n" 2>&1; then
+            printf '@@hive-ready\t%s\t(check)\t-\t-\t-\tNOT READY\t%s\n' "$n" "the check failed: $(grep -v '^@@' "$TMP/ready.$n" | tail -1 | cut -c1-160)" >> "$TMP/ready.$n"
+        fi
+        grep '^@@hive-ready' "$TMP/ready.$n" >> "$f" || true
+    done
+    # shellcheck disable=SC2086
+    notready_list ${HIVE_NOTREADY_FILES:-} > "$nr"
+    say "== readiness, snapshot ${expect:-?}$([ "${HIVE_RUN_START:-0}" != 0 ] && echo ", restarted since $(date -d "@$HIVE_RUN_START" +%H:%M:%S)") ($(date +%H:%M:%S))"
+    awk -F'\t' 'BEGIN { printf "%-9s %-24s %-10s %-26s %-19s %s\n", "HOST", "SERVICE", "STATUS", "CODE", "STARTED", "HEALTH / NOTE" }
+        { code = length($4) > 26 ? substr($4, 1, 25) "~" : $4
+          printf "%-9s %-24s %-10s %-26s %-19s %s%s\n", $2, $3, $7, code, $5, $6, ($8 != "" ? "  | " $8 : "") }' "$f" | while IFS= read -r l; do say "$l"; done
+    bad="$(awk -F'\t' '$7 == "NOT READY" { printf "%s\t%s\t%s\n", $2, $3, $8 }' "$f")"
+    if [ -s "$nr" ]; then bad="$(printf '%s\n%s' "$bad" "$(cat "$nr")" | awk -F'\t' 'NF && !s[$1 "\t" $2]++')"; fi
+    say ""
+    if [ -z "$bad" ]; then
+        say "== READY: every service on every host is up, healthy and on the snapshot"
+        return 0
+    fi
+    say "== NOT READY ($(printf '%s\n' "$bad" | grep -c .)):"
+    printf '%s\n' "$bad" | awk -F'\t' 'NF { printf "   %-9s %-24s %s\n", $1, $2, $3 }' | while IFS= read -r l; do say "$l"; done
+    return 1
 }
 
 # --- the hive's server ----------------------------------------------------------------
@@ -551,7 +612,47 @@ run_step() { # run_step NAME COMMAND...   (in a subshell; update-all stops at th
 step_hive_repoint() { NODES="$HIVE_HOST" CONFIRM="$U_CONFIRM" HIVE_PLAN_OK="$U_PLAN" HIVE_EXPECT_ID="$BUILD_ID" cmd_repoint; }
 step_rollout()      { HIVE_SNAPSHOT_ID="$BUILD_ID" cmd_rollout; }
 step_repoint()      { CONFIRM="$U_CONFIRM" HIVE_PLAN_OK="$U_PLAN" HIVE_EXPECT_ID="$BUILD_ID" cmd_repoint; }
-step_services()     { CONFIRM="$U_CONFIRM" HIVE_PLAN_OK="$U_PLAN" HIVE_EXPECT_ID="$BUILD_ID" cmd_services; }
+step_services()     { CONFIRM="$U_CONFIRM" HIVE_PLAN_OK="$U_PLAN" HIVE_EXPECT_ID="$BUILD_ID" HIVE_SERVICES_OUT="$UPDATE_DIR/runs/$RUN_ID.services.out" cmd_services; }
+# agent-build: the Happy Agent from this repo (make agent-build-all, from agent.mk), once that target exists.
+agent_build_state() {
+    if make -s -C "$SELFHOST_DIR" --no-print-directory -n agent-build-all >/dev/null 2>&1; then echo "make agent-build-all"
+    else echo "pending: agent.mk not included yet"; fi
+}
+step_agent_build() {
+    local st
+    st="$(agent_build_state)"
+    case "$st" in pending*) say "agent-build: $st (no make agent-build-all target); nothing to build"; return 0 ;; esac
+    if [ "$DRY_RUN" = 1 ]; then say "[would] make -C $SELFHOST_DIR agent-build-all"; return 0; fi
+    env -u DRY_RUN -u CONFIRM make -C "$SELFHOST_DIR" --no-print-directory agent-build-all < /dev/null
+}
+# retry: every piece the services step left NOT READY (busy, blocked), once more, per host, with
+# HIVE_ONLY set to them; what is still NOT READY after it ends up in the readiness verdict.
+step_retry() {
+    local f="$UPDATE_DIR/runs/$RUN_ID.services.out" out="$UPDATE_DIR/runs/$RUN_ID.retry.out" h only rc=0
+    : > "$out"
+    notready_list "$f" > "$TMP/nr"
+    if [ ! -s "$TMP/nr" ]; then say "the services step left nothing NOT READY: nothing to retry"; return 0; fi
+    for h in $(cut -f1 "$TMP/nr" | awk '!s[$0]++'); do
+        only="$(awk -F'\t' -v h="$h" '$1 == h { print $2 }' "$TMP/nr" | awk '!s[$0]++' | tr '\n' ' ' | sed 's/ *$//')"
+        if [ "$DRY_RUN" = 1 ]; then
+            say "[would] $h: retry $only (HIVE_ONLY), each with its bounded idle wait$([ "${FORCE:-0}" = 1 ] && echo '; FORCE=1: without waiting')"
+            awk -F'\t' -v h="$h" '$1 == h { printf "@@hive-notready\t%s\t%s\t%s\n", $1, $2, $3 }' "$TMP/nr" >> "$out"
+            continue
+        fi
+        say "$h: retrying $only"
+        HIVE_ONLY="$only" CONFIRM="$U_CONFIRM" HIVE_EXPECT_ID="$BUILD_ID" services_script "$h" restart "$BUILD_ID" \
+            | on_host "$h" | tee -a "$out" | sed '/^@@hive-/d' || rc=1
+    done
+    return $rc
+}
+# ready: the readiness table and the verdict (READY / NOT READY), with what the retry left busy.
+step_ready() {
+    local rc=0 v="$UPDATE_DIR/runs/$RUN_ID.verdict"
+    HIVE_NOTREADY_FILES="$UPDATE_DIR/runs/$RUN_ID.retry.out" cmd_ready | tee "$UPDATE_DIR/runs/$RUN_ID.ready.txt" || rc=$?
+    if [ "$rc" = 0 ]; then echo READY > "$v"; else echo "NOT READY" > "$v"; fi
+    [ "$DRY_RUN" != 1 ] || say "(dry run: this is the state now, before anything was restarted; a real run must end READY)"
+    return 0
+}
 # The relaunch output carries machine-readable @@hive-* lines for the summary; the log gets the rest.
 step_relaunch() {
     NODES="$HIVE_HOST $NODES" CONFIRM="$U_CONFIRM" HIVE_PLAN_OK="$U_PLAN" HIVE_EXPECT_ID="$BUILD_ID" cmd_relaunch \
@@ -566,7 +667,8 @@ write_summary() { # write_summary EXIT_CODE
     local f="$UPDATE_DIR/runs/$RUN_ID.json"
     RC="$1" RUN_ID="$RUN_ID" RUN_LOG="$RUN_LOG" DRY="$DRY_RUN" FAILED="${FAILED_STEP:-}" BUILD_ID="${BUILD_ID:-}" \
     STEPS="${STEPS_DONE[*]:-}" HOSTS="$HIVE_HOST $NODES" SELF_ON="$SELF" SELF_LOG="$SELF_LOG" SELF_PIDS="${HIVE_SELF_PIDS:-}" \
-    STATUS_JSONL="$UPDATE_DIR/runs/$RUN_ID.status.jsonl" RELAUNCH_OUT="$UPDATE_DIR/runs/$RUN_ID.relaunch.out" node -e '
+    STATUS_JSONL="$UPDATE_DIR/runs/$RUN_ID.status.jsonl" RELAUNCH_OUT="$UPDATE_DIR/runs/$RUN_ID.relaunch.out" \
+    STEPS_RC="${steps_rc:-$1}" VERDICT_FILE="$UPDATE_DIR/runs/$RUN_ID.verdict" READY_TXT="$UPDATE_DIR/runs/$RUN_ID.ready.txt" node -e '
         const fs = require("fs"), e = process.env;
         const tagged = (f, tag) => { try { return fs.readFileSync(f, "utf8").split("\n").filter((l) => l.startsWith(tag)).map((l) => JSON.parse(l.slice(tag.length))); } catch { return []; } };
         let nodes = [];
@@ -582,17 +684,24 @@ write_summary() { # write_summary EXIT_CODE
         // run (an earlier step failed), the pids found at launch still name them.
         let self = tagged(e.RELAUNCH_OUT, "@@hive-self ");
         if (!self.length && (e.SELF_PIDS || "").trim()) self = [{ pids: e.SELF_PIDS.trim().split(/\s+/).map(Number), sessions: [] }];
-        const ok = e.RC === "0";
+        const ok = e.RC === "0", stepsOk = e.STEPS_RC === "0";
+        let verdict = null, notReady = [];
+        try { verdict = fs.readFileSync(e.VERDICT_FILE, "utf8").trim(); } catch {}
+        try {
+            const t = fs.readFileSync(e.READY_TXT, "utf8").split("\n"), i = t.findIndex((l) => l.startsWith("== NOT READY"));
+            if (i >= 0) notReady = t.slice(i + 1).filter((l) => /^ {3}\S/.test(l)).map((l) => { const m = l.trim().match(/^(\S+)\s+(\S+)\s*(.*)$/); return m ? { host: m[1], piece: m[2], why: m[3] } : { why: l.trim() }; });
+        } catch {}
         const out = {
             runId: e.RUN_ID, ok, exitCode: Number(e.RC), failedStep: e.FAILED || null, dryRun: e.DRY === "1",
             snapshot: e.BUILD_ID || null, steps: e.STEPS ? e.STEPS.split(" ") : [], hosts: e.HOSTS.split(" "), log: e.RUN_LOG,
+            readiness: verdict, notReady,
             nodes,
             chats: { relaunched: pick(["relaunched"]), wouldRelaunch: pick(["would-relaunch"]), skipped: pick(["skipped"]), failed: pick(["failed"]) },
             self: e.SELF_ON !== "1" ? { skipped: "SELF=0" } : {
                 pids: self.flatMap((s) => s.pids), sessions: self.flatMap((s) => s.sessions),
-                plan: !self.length ? "no calling chat" : !ok ? "not relaunched: update-all failed"
+                plan: !self.length ? "no calling chat" : !stepsOk ? "not relaunched: update-all failed"
                     : e.DRY === "1" ? "dry run: would be relaunched last by a detached helper" : "handed to the detached helper, last",
-                helperLog: self.length && ok && e.DRY !== "1" ? e.SELF_LOG : null },
+                helperLog: self.length && stepsOk && e.DRY !== "1" ? e.SELF_LOG : null },
             finishedAt: new Date().toISOString(),
         };
         process.stdout.write(JSON.stringify(out, null, 2) + "\n");' > "$f.tmp"
@@ -620,7 +729,7 @@ step_self() {
 }
 
 summary_line() {
-    jq -r '"ok \(.ok), exit \(.exitCode)\(if .failedStep then ", failed at \(.failedStep)" else "" end); chats relaunched \(.chats.relaunched|length), would relaunch \(.chats.wouldRelaunch|length), skipped \(.chats.skipped|length), failed \(.chats.failed|length); self: \(.self.plan // .self.skipped)"' "$1"
+    jq -r '"ok \(.ok), exit \(.exitCode)\(if .failedStep then ", failed at \(.failedStep)" else "" end); \(.readiness // "no readiness verdict")\(if (.notReady // []) | length > 0 then " (\(.notReady | length))" else "" end); chats relaunched \(.chats.relaunched|length), would relaunch \(.chats.wouldRelaunch|length), left running \(.chats.skipped|length), failed \(.chats.failed|length); self: \(.self.plan // .self.skipped)"' "$1"
 }
 
 # The job body, run by update (detached) or inline with FOREGROUND=1. Holds the lock on fd 9.
@@ -632,8 +741,16 @@ summary_line() {
 #   5 repoint       NODES' daemons onto it
 #   6 services      the services each host runs from this repo (the hive's browser stack, a Mac's
 #                   voice jobs) restarted onto the snapshot where their code changed; healthy, on it
-#   7 relaunch      idle chats on the hive and NODES (busy, keyless and calling chats skipped)
-#   8 status        the table; then the summary (last.json); then, last, the calling chat
+#   1b agent-build  make agent-build-all (the Happy Agent from this repo, agent.mk), once that target exists
+#   7 relaunch      every idle chat on the hive and NODES (HIVE_RELAUNCH_ALL=1, the default); a busy,
+#                   keyless or calling chat is left running
+#   8 status        the daemons and chats per host
+#   9 retry         every piece the services step left NOT READY (busy past its wait, blocked), once
+#                   more on its host (HIVE_ONLY); never forced unless FORCE=1
+#  10 ready         the readiness table (make hive-ready) and the verdict: READY, or NOT READY with
+#                   (host, piece, why); a real run that ends NOT READY exits 3. Then the summary
+#                   (last.json); then, last, the calling chat.
+# First, the up-front list of every step and every service per host (services.reg).
 cmd_update_job() {
     RUN_ID="${HIVE_RUN_ID:?}"
     RUN_LOG="${HIVE_RUN_LOG:?}"
@@ -650,27 +767,42 @@ cmd_update_job() {
     BUILD_ID="$SNAP_ID"
     say "   snapshot $BUILD_ID (commit ${SNAP_COMMIT:0:12}, $SNAP_CHANGES changed paths in scope)"
     : > "$UPDATE_DIR/runs/$RUN_ID.relaunch.out"
-    export RUN_ID RUN_LOG SELF_LOG BUILD_ID U_PLAN U_CONFIRM
+    : > "$UPDATE_DIR/runs/$RUN_ID.services.out"
+    : > "$UPDATE_DIR/runs/$RUN_ID.retry.out"
+    rm -f "$UPDATE_DIR/runs/$RUN_ID.verdict"
+    # A real run: every restarted service must have started after this (the readiness check).
+    HIVE_RUN_START=0
+    [ "$DRY_RUN" = 1 ] || HIVE_RUN_START="$(date +%s)"
+    export RUN_ID RUN_LOG SELF_LOG BUILD_ID U_PLAN U_CONFIRM HIVE_RUN_START
+    print_upfront
     {
         run_step hive-build cmd_build &&
+        run_step agent-build step_agent_build &&
         run_step hive-repoint step_hive_repoint &&
         run_step hive-server cmd_server &&
         run_step rollout step_rollout &&
         run_step repoint step_repoint &&
         run_step services step_services &&
         run_step relaunch step_relaunch &&
-        run_step status step_status
+        run_step status step_status &&
+        run_step retry step_retry &&
+        run_step ready step_ready
     } || rc=$?
-    write_state "${FAILED_STEP:-done}" "$([ "$rc" = 0 ] && echo finished || echo failed)"
+    local steps_rc="$rc" verdict
+    verdict="$(cat "$UPDATE_DIR/runs/$RUN_ID.verdict" 2>/dev/null || echo "NOT READY")"
+    [ "$rc" != 0 ] || [ "$verdict" = READY ] || [ "$DRY_RUN" = 1 ] || rc=3
+    write_state "${FAILED_STEP:-done}" "$([ "$rc" = 0 ] && echo finished || { [ "$rc" = 3 ] && echo "not ready" || echo failed; })"
     write_summary "$rc"
     say ""
     say "=== summary ($UPDATE_DIR/last.json -> runs/$RUN_ID.json): $(summary_line "$UPDATE_DIR/last.json")"
-    if [ "$rc" = 0 ]; then
+    if [ "$steps_rc" = 0 ]; then
         say ""
         say "=== $(date +%H:%M:%S) last step: the calling chat$([ "$DRY_RUN" = 1 ] && echo ' (dry run)')"
         step_self || say "the self-relaunch helper could not be started"
     fi
-    say "== update-all $mode $([ "$rc" = 0 ] && echo finished || echo FAILED), $(date)"
+    if [ "$steps_rc" != 0 ]; then say "== update-all $mode FAILED at ${FAILED_STEP:-?}: NOT READY, $(date)"
+    elif [ "$DRY_RUN" = 1 ]; then say "== update-all DRY RUN finished, $(date); the readiness above is today's state (a real run must end READY)"
+    else say "== update-all REAL finished: $verdict, $(date)"; fi
     return "$rc"
 }
 
@@ -729,11 +861,12 @@ cmd_update_status() {
     say "log $log"
     if [ -f "$UPDATE_DIR/runs/$run.json" ]; then
         jq -r '"ok \(.ok), exit \(.exitCode)\(if .failedStep then ", failed at \(.failedStep)" else "" end), snapshot \(.snapshot), finished \(.finishedAt)",
-            "chats: relaunched \(.chats.relaunched|length), would relaunch \(.chats.wouldRelaunch|length), skipped \(.chats.skipped|length), failed \(.chats.failed|length)",
+            "readiness: \(.readiness // "none")\(if (.notReady // []) | length > 0 then "; NOT READY: " + (.notReady | map("\(.host) \(.piece)") | join(", ")) else "" end)",
+            "chats: relaunched \(.chats.relaunched|length), would relaunch \(.chats.wouldRelaunch|length), left running \(.chats.skipped|length), failed \(.chats.failed|length)",
             (.chats.relaunched[] | "  relaunched      \(.node) pid \(.pid) \(.sessionId) \(.path // "")"),
             (.chats.wouldRelaunch[] | "  would relaunch  \(.node) pid \(.pid) \(.sessionId) \(.path // "")"),
             (.chats.failed[] | "  FAILED          \(.node) pid \(.pid) \(.sessionId): \(.reason)"),
-            (.chats.skipped[] | "  skipped         \(.node) pid \(.pid) \(.sessionId // "-"): \(.reason)"),
+            (.chats.skipped[] | "  left running    \(.node) pid \(.pid) \(.sessionId // "-"): \(.reason)"),
             "self: \(.self.plan // .self.skipped)\(if (.self.pids // []) | length > 0 then " pid \(.self.pids | map(tostring) | join(","))" else "" end)\(if .self.helperLog then " (helper log \(.self.helperLog))" else "" end)"' "$UPDATE_DIR/runs/$run.json"
     else
         say "no result file for run $run; the end of its log:"
@@ -769,12 +902,13 @@ case "${1:-}" in
     services) cmd_services ;;
     update) cmd_update_launch ;;
     update-job) cmd_update_job ;;
+    ready) cmd_ready ;;
     update-status) cmd_update_status ;;
     update-wait) cmd_update_wait ;;
     step) # one update-all step in its own process (see run_step)
         case "${2:-}" in
-            cmd_build|cmd_server|step_hive_repoint|step_rollout|step_repoint|step_services|step_relaunch|step_status) "$2" ;;
+            cmd_build|step_agent_build|cmd_server|step_hive_repoint|step_rollout|step_repoint|step_services|step_relaunch|step_status|step_retry|step_ready) "$2" ;;
             *) die "unknown step ${2:-}" ;;
         esac ;;
-    *) die "usage: hive.sh status|snapshot|build|rollout|repoint|relaunch|server|services|update|update-status|update-wait" ;;
+    *) die "usage: hive.sh status|snapshot|build|rollout|repoint|relaunch|server|services|ready|update|update-status|update-wait" ;;
 esac

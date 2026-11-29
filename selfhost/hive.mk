@@ -56,11 +56,19 @@
 #                                    SIGTERM, and the agent starts it again on the current code.
 #                                    BROWSER_RESTART=changed: only the containers whose code or compose config
 #                                    changed, no pod, and the agent's MCP server only if older than the
-#                                    code. Skipped, and listed in the output: chats and the CLI
-#                                    daemon (other steps), happy-filler (a reviewed release as its own account:
-#                                    filler-install), and what is not built from this repo (vaultwarden,
-#                                    agentgateway, the upstream happy-agent, llama-server, Homebrew livekit).
-#                                    Without CONFIRM=1: the plan.
+#                                    code. What runs where is hive/services.reg: also the stdio MCP servers
+#                                    of the agent and of agentgateway, vaultwarden, agentgateway (needs a
+#                                    NOPASSWD sudo rule, else NOT READY: BLOCKED), the happy-filler review
+#                                    gate (NOT READY with the filler-install command until installed), and
+#                                    on every node the MCP gateway client (installed from the snapshot,
+#                                    then probed against the LAN gateway). A piece still busy after its wait
+#                                    is left running and reported NOT READY (host, piece, why); FORCE=1
+#                                    restarts it anyway (never SIGKILL). ONLY="svc ..." restricts the run to
+#                                    those registry services. Without CONFIRM=1: the plan.
+#   make hive-ready                  read-only: every host's readiness table (host, service, status, code,
+#                                    started, health, note) from services.reg, then READY or NOT READY with
+#                                    (host, piece, why); exits 1 when NOT READY. Not built from this repo
+#                                    (postgres, vllm-sr-router, llama/vLLM, Homebrew livekit): status external.
 #   make hive-browser-restart CONFIRM=1 [BROWSER_ONLY="launcher bridge pod-3"]
 #                                    the hive's browser stack alone, as hive-services restarts it
 #                                    (BROWSER_RESTART=always, gracefully), from this checkout and with no
@@ -72,11 +80,16 @@
 #                                    place with resume-happy-session; never HIVE_PROTECT's session
 #   make update-all                  everything, as one detached job (setsid nohup, own process group;
 #                                    it survives the calling chat, the hive daemon and the server
-#                                    restarting). Prints its pid and log, exits 0. In order, stopping at
-#                                    the first failure: hive-build, hive-repoint of the hive, hive-server,
-#                                    hive-rollout + hive-repoint of NODES, hive-services (the hive and
-#                                    NODES; the browser stack per BROWSER_RESTART, gracefully by default),
-#                                    hive-relaunch-chats on the hive and NODES, hive-status. Then it writes ~/.happy/hive-update/
+#                                    restarting). Prints its pid and log, exits 0. First the up-front list:
+#                                    every step and, per host, every service of services.reg. Then, in
+#                                    order, stopping at the first failure: hive-build, agent-build (make
+#                                    agent-build-all once agent.mk is included; until then "pending"),
+#                                    hive-repoint of the hive, hive-server, hive-rollout + hive-repoint of
+#                                    NODES, hive-services (the hive and NODES; the browser stack per
+#                                    BROWSER_RESTART, gracefully by default), hive-relaunch-chats on the
+#                                    hive and NODES (every idle chat), hive-status, a retry of every piece
+#                                    left NOT READY, and hive-ready: READY, or NOT READY with (host, piece,
+#                                    why) and exit 3 (make update-all-wait). Then it writes ~/.happy/hive-update/
 #                                    last.json and, last of all, hands the chat that ran it (its process
 #                                    ancestry) to a detached helper that relaunches it (SELF=0: not).
 #                                    Log ~/.happy/logs/hive-update-<ts>.log (newest: hive-update-current).
@@ -86,6 +99,8 @@
 #   make update-all-wait             block until the running job ends; exit with its exit code
 #
 # Variables: NODES (default "prep-air prep-max"), DRY_RUN, SWITCH, CHATS, CONFIRM, SELF (default 1),
+# FORCE (1: restart busy pieces without waiting for them to be idle), ONLY (registry services only),
+# BROWSER_WAIT (seconds each piece may take to become idle; default 120),
 # BROWSER_RESTART (always, the default: the whole browser stack, each piece once idle; changed: only
 # what changed, no per-chat pod),
 # HIVE_TERMINAL_WATCH (seconds hive-repoint watches a restarted daemon; default 60),
@@ -107,12 +122,16 @@ FOREGROUND ?= 0
 HIVE_PROTECT ?=
 BROWSER_RESTART ?= always
 BROWSER_ONLY ?=
+FORCE ?= 0
+ONLY ?=
+BROWSER_WAIT ?= 120
 HIVE_VARS = NODES="$(NODES)" DRY_RUN="$(DRY_RUN)" SWITCH="$(SWITCH)" CHATS="$(CHATS)" CONFIRM="$(CONFIRM)" \
-	SELF="$(SELF)" FOREGROUND="$(FOREGROUND)" HIVE_PROTECT="$(HIVE_PROTECT)" BROWSER_RESTART="$(BROWSER_RESTART)"
+	SELF="$(SELF)" FOREGROUND="$(FOREGROUND)" HIVE_PROTECT="$(HIVE_PROTECT)" BROWSER_RESTART="$(BROWSER_RESTART)" \
+	FORCE="$(FORCE)" HIVE_ONLY="$(ONLY)" BROWSER_WAIT="$(BROWSER_WAIT)"
 # update-all is real unless DRY_RUN is given on the command line or in the environment.
 UPDATE_DRY_RUN = $(if $(filter command line environment,$(origin DRY_RUN)),$(DRY_RUN),0)
 
-.PHONY: server-rs-recreate hive-status hive-snapshot hive-build hive-rollout hive-repoint hive-relaunch-chats hive-server hive-services hive-browser-restart \
+.PHONY: server-rs-recreate hive-status hive-snapshot hive-build hive-rollout hive-repoint hive-relaunch-chats hive-server hive-services hive-ready hive-browser-restart \
 	update-all update-all-status update-all-wait
 
 hive-status:
@@ -139,9 +158,13 @@ hive-server:
 hive-services:
 	@$(HIVE_VARS) $(HIVE_SH) services
 
+hive-ready:
+	@$(HIVE_VARS) $(HIVE_SH) ready
+
 hive-browser-restart:
 	@HIVE_CONFIRM="$(CONFIRM)" HIVE_ROLE=hive HIVE_NODE_NAME="$$(hostname -s)" HIVE_SERVICES_SRC="$(abspath $(HIVE_MK_DIR)/..)" \
 		HIVE_SELFHOST_DIR="$(HIVE_MK_DIR)" HIVE_BROWSER_RESTART="$(BROWSER_RESTART)" HIVE_BROWSER_ONLY="$(BROWSER_ONLY)" \
+		HIVE_FORCE="$(FORCE)" HIVE_BROWSER_WAIT="$(BROWSER_WAIT)" \
 		bash $(HIVE_MK_DIR)/hive/node-services.sh < /dev/null
 
 # The Rust server, always on a new container (hive-server, after server-rs-build from the snapshot):

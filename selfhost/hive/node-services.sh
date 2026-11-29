@@ -10,7 +10,10 @@
 # HIVE_SERVICES_MODE=restart (the default): every restart_<fn> of this host's rows, once each, in
 # registry order. Without HIVE_CONFIRM=1 it only prints the plan. A real failure stops it; a piece
 # that stays busy past its bounded wait is left running and reported NOT READY (a tab-separated
-# "@@hive-notready host piece why" line, which update-all retries at the end), never forced.
+# "@@hive-notready host piece why" line, which update-all retries at the end), never forced
+# unless HIVE_FORCE=1 (make FORCE=1: restart busy pieces without waiting; still never SIGKILL).
+#
+# HIVE_SERVICES_MODE=list: this host's registry rows as "@@hive-list" lines (the up-front list).
 #
 # HIVE_SERVICES_MODE=check: one tab-separated "@@hive-ready host service code started health status
 # note" line per service (make hive-ready). status is OK, NOT READY, or external (not built from
@@ -76,7 +79,7 @@ DEFERRED=0
 BROWSER_RESTART="${HIVE_BROWSER_RESTART:-always}"
 BROWSER_WAIT="${HIVE_BROWSER_WAIT:-120}"
 BROWSER_ONLY="${HIVE_BROWSER_ONLY:-}"
-case "$MODE" in restart|check) ;; *) die "HIVE_SERVICES_MODE must be restart or check, not $MODE" ;; esac
+case "$MODE" in restart|check|list) ;; *) die "HIVE_SERVICES_MODE must be restart, check or list, not $MODE" ;; esac
 case "$BROWSER_RESTART" in always|changed) ;; *) die "BROWSER_RESTART must be always or changed, not $BROWSER_RESTART" ;; esac
 case "$BROWSER_WAIT" in ''|*[!0-9]*) die "HIVE_BROWSER_WAIT must be a number of seconds" ;; esac
 case "$RUN_START" in ''|*[!0-9]*) die "HIVE_RUN_START must be an epoch in seconds" ;; esac
@@ -226,7 +229,7 @@ if [ "$ROLE" = hive ]; then
 fi
 # The graceful checks and the pod restarts (stdin closed: this script itself is on stdin).
 sr() { node "$BDIR/scripts/stack-restart.mjs" "$@" < /dev/null; }
-mk() { env -u DRY_RUN -u CONFIRM make -s -C "$SELFHOST" --no-print-directory "$@" < /dev/null; }
+mk() { env -u DRY_RUN -u CONFIRM -u FORCE make -s -C "$SELFHOST" --no-print-directory "$@" < /dev/null; }
 
 # --- happy-server-rs (built and restarted by the hive-server step; checked here) -----------
 check_server() {
@@ -342,6 +345,7 @@ restart_browser_stack() {
     # gate SVC: wait (bounded) until SVC may restart. 0: go; 1: still busy, reported NOT READY, left running.
     gate() {
         local o r=0
+        if [ "$FORCE" = 1 ]; then say "    FORCE=1: $1 restarts without waiting until it is idle"; return 0; fi
         case "$1" in
             docker-proxy|launcher) o="$(sr drain launcher "$BROWSER_WAIT" 2>&1)" || r=$? ;;
             controller|browser-node) o="$(sr controller-idle "$BROWSER_WAIT" 2>&1)" || r=$? ;;
@@ -461,7 +465,7 @@ restart_browser_stack() {
             else say "  pod $label: would restart it once idle (no browser call, approval or takeover pending, no live view open; waits up to ${BROWSER_WAIT} s, else NOT READY: busy, retried at the end), keeping its name, chat, agent instance id, profile and login, its session id and its tabs; then checks the same session and tabs"; fi
             CHANGED=$((CHANGED + 1)); continue
         fi
-        rc=0; out="$(sr pod-restart "$slot" "$BROWSER_WAIT" 2>&1)" || rc=$?
+        rc=0; out="$(sr pod-restart "$slot" "$BROWSER_WAIT" $([ "$FORCE" = 1 ] && echo force) 2>&1)" || rc=$?
         case "$rc" in
             0) say "  pod $out"; CHANGED=$((CHANGED + 1)) ;;
             3) notready "browser-pod-$slot" "$out; left running" ;;
@@ -998,6 +1002,13 @@ check_external() {
 # ============================================================================================
 case "$OS" in Linux|Darwin) ;; *) die "unsupported OS $OS" ;; esac
 BRIDGE_DEFERRED=0
+if [ "$MODE" = list ]; then
+    # The up-front list (update-all): "@@hive-list host service build restart note" per row here.
+    printf '%s\n' "$REGISTRY" | sed 's/#.*//' | while read -r h s b r c note; do
+        if [ -n "$c" ] && host_matches "$h"; then printf '@@hive-list\t%s\t%s\t%s\t%s\t%s\n' "$NODE_NAME" "$s" "$b" "$r" "$note"; fi
+    done
+    exit 0
+fi
 reg_rows > "$WORK/rows"
 if [ "$MODE" = check ]; then
     while read -r s b r c; do
@@ -1013,11 +1024,4 @@ for fn in $(awk '$3 !~ /^step:/ && $3 != "report" && $3 != "-" && !seen[$3]++ {p
     type "restart_$fn" >/dev/null 2>&1 || die "the registry names restart '$fn', but node-services.sh has no restart_$fn"
     "restart_$fn" < /dev/null
 done
-if [ "$ROLE" = hive ]; then
-    say "  skipped: happy-cli-daemon (the repoint step), happy-server-rs (the hive-server step), chats and their stdio MCP servers (the relaunch step), vaultwarden, agentgateway, the upstream happy-agent itself (not built from this repo)"
-elif [ "$OS" = Darwin ]; then
-    say "  skipped: com.happy.cli-daemon (the repoint step), com.happy.agent-daemon (the upstream happy-agent), livekit-server's own binary (Homebrew), other jobs (not from this repo)"
-else
-    say "  no services from this repo here beyond happy-cli-daemon (the repoint step); skipped: anything else (the upstream happy-agent, llama-server: not built from this repo)"
-fi
 if [ "$CONFIRM" = 1 ]; then say "  services: $CHANGED restarted, all healthy$([ "$DEFERRED" = 0 ] || echo "; $DEFERRED NOT READY (left running)")"; else say "  services: $CHANGED would restart$([ "$DEFERRED" = 0 ] || echo "; $DEFERRED NOT READY")"; fi
