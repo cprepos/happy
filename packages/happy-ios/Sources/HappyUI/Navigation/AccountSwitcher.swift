@@ -157,7 +157,7 @@ final class AccountSwitcher: NSObject {
         button.maximumWidth = AccountSwitcherLayout.availableWidth(
             barWidth: navigation.navigationBar.bounds.width,
             safeArea: LayoutInsets(navigation.navigationBar.safeAreaInsets),
-            trailingItems: controller.navigationItem.rightBarButtonItems?.count ?? 0
+            trailingItems: (controller.navigationItem.rightBarButtonItems?.count ?? 0) + max(0, (controller.navigationItem.leftBarButtonItems?.count ?? 1) - 1) // addons
         )
     }
 

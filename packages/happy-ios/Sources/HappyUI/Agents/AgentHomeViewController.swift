@@ -167,7 +167,7 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
         switcher = AccountSwitcher(context: context, controller: self)
         if usesDrawer {
             v2.botsAndTasksOnly = true
-            switcher?.onTap = { [weak self] in self?.drawer?.open() }
+            // addons: the face opens the accounts' menu; the drawer has its ☰ (`leadingItems`)
         }
         switcher?.onRefresh = { [weak self] in self?.v2.refresh() } // addons
         headerWatch = Session.session(for: id, context: context)?.watchHeader { [weak self] in self?.headerState = $0 }
@@ -324,7 +324,7 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
     /// drawer's.
     private func updateBar() {
         guard let switcher else { return }
-        navigationItem.leftBarButtonItem = switcher.barItem
+        navigationItem.leftBarButtonItems = leadingItems(switcher, drawer: usesDrawer) // addons
         navigationItem.rightBarButtonItems = traitCollection.isSidebarColumn ? [] : HeaderBar.trailing([
             .call: mayWrite ? callItem : nil,
             .settings: usesDrawer ? nil : settingsItem,
