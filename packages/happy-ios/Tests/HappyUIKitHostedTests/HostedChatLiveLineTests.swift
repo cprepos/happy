@@ -247,6 +247,8 @@ final class HostedChatLiveLineTests: XCTestCase {
         let computer = LineComputer(daemon: daemon, turns: 6)
         await computer.setCalls(1)
         let session = try await session(computer)
+        // Each call is a row of its own, so each newest one is measured.
+        session.localSettings.groupsToolCalls = false
         let (chat, window) = try await open(session)
         try await until("the running turn") { chat.plans.contains { $0.id == "live-0" } }
         try await until("the line", 15) { indicator(in: chat)?.isHidden == false }
