@@ -543,6 +543,33 @@ check_stdio_mcp() {
     done < "$WORK/stdio.check"
 }
 
+# --- vaultwarden (standalone container, the vault the filler reads) -----------------------------
+VW_URL="http://127.0.0.1:8222/alive"
+restart_vaultwarden() {
+    local before after i
+    docker inspect vaultwarden >/dev/null 2>&1 || { notready vaultwarden "no vaultwarden container"; return 0; }
+    before="$(docker inspect -f '{{.State.StartedAt}}' vaultwarden)"
+    if [ "$CONFIRM" != 1 ]; then
+        say "  vaultwarden: would run docker restart -t 30 vaultwarden (up since ${before:0:19}), then wait for GET /alive and a new start time"
+        CHANGED=$((CHANGED + 1)); return 0
+    fi
+    docker restart -t 30 vaultwarden >/dev/null
+    for i in $(seq 1 60); do http_ok "$VW_URL" 3 && break; sleep 2; done
+    after="$(docker inspect -f '{{.State.StartedAt}}' vaultwarden)"
+    [ "$after" != "$before" ] || die "vaultwarden did not restart (still started $before)"
+    http_ok "$VW_URL" 3 || die "vaultwarden: GET /alive failed 120 s after its restart"
+    CHANGED=$((CHANGED + 1))
+    say "  vaultwarden: restarted (started ${after:0:19}), GET /alive ok"
+}
+check_vaultwarden() {
+    local started h st=OK note
+    docker inspect vaultwarden >/dev/null 2>&1 || { ready "$1" - - "no container" "NOT READY" "no vaultwarden container"; return; }
+    started="$(docker_epoch vaultwarden)"
+    if http_ok "$VW_URL" 3; then h="GET /alive ok"; note="$(docker inspect -f '{{.Config.Image}}' vaultwarden | cut -d@ -f1)"; else h="GET /alive failed"; st="NOT READY"; note="not answering"; fi
+    [ "$st" != OK ] || fresh "$started" || { st="NOT READY"; note="$STALE"; }
+    ready "$1" "$(docker inspect -f '{{.Config.Image}}' vaultwarden | cut -d@ -f1 | sed 's/.*://')" "$(iso "$started")" "$h" "$st" "$note"
+}
+
 # ============================================================================================
 # A Mac node: the voice jobs.
 # ============================================================================================
