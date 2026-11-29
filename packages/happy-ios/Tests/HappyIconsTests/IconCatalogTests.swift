@@ -58,7 +58,10 @@ final class IconCatalogTests: XCTestCase {
             }
         }
         XCTAssertFalse(named.isEmpty, "found no icon names in \(sources.path)")
-        for icon in named.sorted(by: { $0.name < $1.name }) {
+        // Drawn from SF Symbols by `Fonts.image`, not from the tables
+        // (Happy Cloud's cloud), so never an empty square.
+        let drawnBySymbol: Set<Icon> = [.ionicons("cloud-outline")]
+        for icon in named.subtracting(drawnBySymbol).sorted(by: { $0.name < $1.name }) {
             XCTAssertNotNil(IconCatalog.glyph(for: icon), "\(icon.family.rawValue) \(icon.name) is named in HappyUI but not generated")
         }
     }

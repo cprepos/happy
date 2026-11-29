@@ -133,10 +133,10 @@ final class SessionDetailsFormattingTests: XCTestCase {
             "client": .object(["id": .string("rig")]),
             "provider": .object(["id": .string("anthropic"), "name": .string("Anthropic")]),
         ])
-        XCTAssertEqual(SessionDetails.aiProvider(rig), "Anthropic")
+        XCTAssertEqual(SessionDetails.addonsAIProvider(rig), "Anthropic")
         XCTAssertNil(SessionDetails.harness(rig))
         // And the other way round for every non-rig session.
-        XCTAssertNil(SessionDetails.aiProvider(.object(["flavor": .string("opencode")])))
+        XCTAssertNil(SessionDetails.addonsAIProvider(.object(["flavor": .string("opencode")])))
     }
 
     func testRigIdentityModelFromTheModelList() {

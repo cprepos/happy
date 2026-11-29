@@ -22,7 +22,7 @@ final class ComposerModesAddonsTests: XCTestCase {
         let models = Options.hardcodedModelModes(flavor: "codex")
         XCTAssertEqual(models.first, ModeOption(key: "default", name: "Default model"), "names no model and no provider")
         XCTAssertEqual(models.filter { $0.key == "default" }.count, 1)
-        XCTAssertEqual(models.dropFirst().first?.name, "GPT-6 Astra")
+        XCTAssertEqual(models.dropFirst().first?.name, "GPT-6.2 Astra")
     }
 
     func testTheDefaultOrAListedCodexModelAddsNoRow() {
