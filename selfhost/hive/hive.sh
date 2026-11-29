@@ -3,13 +3,22 @@
 # Driven by selfhost/hive.mk; see the targets there. Runs on the hive (prep-ml).
 #
 #   hive.sh status
-#   hive.sh snapshot                      print the snapshot of the hive daemon's tree
-#   hive.sh build      CONFIRM=1          build the hive daemon's checkout in place, write the stamp
+#   hive.sh snapshot                      print the snapshot of the source tree (HIVE_SRC)
+#   hive.sh build      [DRY_RUN]          build the source tree into ~/happy-hive/<id>/ on the hive, stamp it,
+#                                         switch the hive's ~/happy-hive/current (the checkout's dist is never touched)
 #   hive.sh rollout    [NODES] [DRY_RUN] [CHATS] [SWITCH]
-#   hive.sh repoint    CONFIRM=1 [NODES]
-#   hive.sh relaunch   CONFIRM=1 [NODES]
+#   hive.sh repoint    CONFIRM=1 [NODES]  (NODES may name the hive itself)
+#   hive.sh relaunch   CONFIRM=1 [NODES]  (NODES may name the hive itself)
+#   hive.sh server     [DRY_RUN]          rebuild and redeploy the hive's server (make server-rs-build, server-rs)
+#   hive.sh update     [DRY_RUN] [SELF] [FOREGROUND]
+#                                         everything, as one detached job (make update-all); see cmd_update_job
+#   hive.sh update-status | update-wait
 #
-# A snapshot is the commit the hive daemon's checkout is on plus one binary patch
+# The source is HIVE_SRC (default: this checkout, /home/prep/happy on the hive),
+# whatever the hive daemon runs: once repointed, the hive's daemon runs
+# ~/happy-hive/current like every node, and the checkout stays the source.
+#
+# A snapshot is the commit the source checkout is on plus one binary patch
 # holding every tracked change and every untracked source file under the paths
 # the happy-cli build reads (HIVE_SCOPE), minus HIVE_EXCLUDE. Its id is
 # <commit:12>-<sha256(patch):12>. The patch is made against a throwaway index,
@@ -31,7 +40,15 @@ CHATS="${CHATS:-0}"
 SWITCH="${SWITCH:-1}"
 CONFIRM="${CONFIRM:-0}"
 # Never relaunched, whatever its state: matched against the happy and the agent session id.
-HIVE_PROTECT="${HIVE_PROTECT:-6cb7151a-5ebc-4b29-9af6-dd20ad874c2e}"
+# Opt-in: empty by default, so every chat is covered (the calling chat last, unless SELF=0).
+HIVE_PROTECT="${HIVE_PROTECT:-}"
+HIVE_SRC="${HIVE_SRC:-$REPO_DEFAULT}"
+SELF="${SELF:-1}"
+FOREGROUND="${FOREGROUND:-0}"
+UPDATE_DIR="${HIVE_UPDATE_DIR:-$HOME/.happy/hive-update}"
+LOG_DIR="${HIVE_LOG_DIR:-$HOME/.happy/logs}"
+SELFHOST_DIR="${HIVE_SELFHOST_DIR:-$(cd "$HERE/.." && pwd)}"
+HIVE_SH="$HERE/hive.sh"
 HIVE_SCOPE="${HIVE_SCOPE:-packages/happy-cli packages/happy-wire package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches scripts/postinstall.cjs packages/*/package.json}"
 HIVE_EXCLUDE="${HIVE_EXCLUDE:-.env* *.pem *.key *.p8 *.p12 logs trash .dev node_modules dist packages/happy-app}"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30)
@@ -114,28 +131,45 @@ store_snapshot() {
 stamp_of() { local f="$1/packages/happy-cli/dist/hive-stamp.json"; [ -f "$f" ] && jq -r '.id // empty' "$f" || true; }
 
 # What hive-rollout installs: the stamped snapshot if there is one, else the tree.
+load_stored() { # load_stored ID: that snapshot from the hive's store into $TMP, SNAP_* from its manifest
+    cp "$HIVE_STORE/$1/patch.diff" "$HIVE_STORE/$1/manifest.json" "$TMP/"
+    SNAP_ID="$1"
+    SNAP_COMMIT="$(jq -r .commit "$TMP/manifest.json")"
+    SNAP_PATCH_SHA="$(jq -r .patchSha256 "$TMP/manifest.json")"
+}
+
 resolve_snapshot() {
     local code stamped
     code="$(hive_code_dir)"
     HIVE_CODE="$code"
     stamped="$(stamp_of "$code")"
-    snapshot_tree "$code"
+    snapshot_tree "$HIVE_SRC"
     TREE_ID="$SNAP_ID"
+    if [ -n "${HIVE_SNAPSHOT_ID:-}" ]; then
+        # update-all: the snapshot its hive-build step built (or, in a dry run, would build).
+        SNAP_STAMPED=1
+        if [ "$HIVE_SNAPSHOT_ID" = "$TREE_ID" ]; then
+            SNAP_NOTE="the snapshot update-all's hive-build step builds from $HIVE_SRC"
+        elif [ -f "$HIVE_STORE/$HIVE_SNAPSHOT_ID/manifest.json" ]; then
+            load_stored "$HIVE_SNAPSHOT_ID"
+            SNAP_NOTE="the snapshot update-all's hive-build step built (the tree has moved on since: $TREE_ID)"
+        else
+            die "snapshot $HIVE_SNAPSHOT_ID is neither the tree ($TREE_ID) nor in $HIVE_STORE"
+        fi
+        return
+    fi
     if [ -n "$stamped" ]; then
         if [ "$stamped" != "$TREE_ID" ]; then
             [ -f "$HIVE_STORE/$stamped/manifest.json" ] || die "the daemon runs stamped snapshot $stamped, but $HIVE_STORE/$stamped is gone"
-            cp "$HIVE_STORE/$stamped/patch.diff" "$HIVE_STORE/$stamped/manifest.json" "$TMP/"
-            SNAP_ID="$stamped"
-            SNAP_COMMIT="$(jq -r .commit "$TMP/manifest.json")"
-            SNAP_PATCH_SHA="$(jq -r .patchSha256 "$TMP/manifest.json")"
-            SNAP_NOTE="stamped build of $code (the tree has moved on since: $TREE_ID; make hive-build to roll that)"
+            load_stored "$stamped"
+            SNAP_NOTE="stamped build the hive daemon runs ($code); $HIVE_SRC has moved on since: $TREE_ID (make update-all rolls that)"
         else
-            SNAP_NOTE="stamped build of $code, same as its tree"
+            SNAP_NOTE="stamped build the hive daemon runs ($code), same as $HIVE_SRC"
         fi
         SNAP_STAMPED=1
     else
         SNAP_STAMPED=0
-        SNAP_NOTE="UNSTAMPED: $code has no dist/hive-stamp.json, so this is its tree now, not necessarily what the daemon loaded (make hive-build CONFIRM=1)"
+        SNAP_NOTE="UNSTAMPED: the hive daemon runs $code, which has no dist/hive-stamp.json; this is $HIVE_SRC's tree now, not necessarily what the daemon loaded (make update-all builds and stamps it)"
     fi
 }
 
@@ -143,10 +177,16 @@ resolve_snapshot() {
 
 # Runs hive-agent.mjs on a host with its own node: the agent rides in a heredoc,
 # so the host's stdin carries both the bash prelude and the script.
-agent_script() {
-    local cmd="$1" ; shift
+is_hive() { [ "$1" = "$HIVE_HOST" ] || [ "$1" = local ]; }
+
+agent_script() { # agent_script HOST COMMAND [ARGS]
+    local host="$1" cmd="$2" role=node self=""
+    shift 2
+    # The calling chats are pids on the hive: never hand them to another host.
+    if is_hive "$host"; then role=hive; self="${HIVE_SELF_PIDS:-}"; fi
     cat <<EOF
-export HIVE_PROTECT='$HIVE_PROTECT' HIVE_ROLE='${HIVE_ROLE:-node}' HIVE_NODE_NAME='${HIVE_NODE_NAME:-}' HIVE_LISTEN_MS='${HIVE_LISTEN_MS:-6000}'
+export HIVE_PROTECT='$HIVE_PROTECT' HIVE_ROLE='$role' HIVE_NODE_NAME='$host' HIVE_LISTEN_MS='${HIVE_LISTEN_MS:-6000}' HIVE_SELF_PIDS='$self'
+export HIVE_SELF_IDLE_WAIT='${HIVE_SELF_IDLE_WAIT:-300}' HIVE_SELF_DELAY='${HIVE_SELF_DELAY:-5}'
 pid=\$(pgrep -f 'packages/happy-cli/dist/index.mjs daemon start-sync' 2>/dev/null | head -1 || true)
 bin=""
 [ -n "\$pid" ] && bin=\$(ps -o args= -p "\$pid" | awk '{print \$1}')
@@ -163,7 +203,7 @@ EOF
 wrap_main() { echo '__hive_main() {'; cat; echo; echo '}'; echo '__hive_main </dev/null'; }
 
 on_host() { # on_host HOST  (stdin: a bash script)
-    if [ "$1" = "$HIVE_HOST" ] || [ "$1" = local ]; then
+    if is_hive "$1"; then
         wrap_main | /bin/bash -s
     else
         wrap_main | "${SSH[@]}" "$1" /bin/bash -s 2> >(grep -v -e 'post-quantum' -e 'store now, decrypt later' -e 'openssh.com/pq.html' >&2)
@@ -183,10 +223,11 @@ cmd_snapshot() {
 cmd_status() {
     resolve_snapshot
     {
-        HIVE_ROLE=hive HIVE_NODE_NAME="$HIVE_HOST" agent_script status | on_host local || echo "{\"node\":\"$HIVE_HOST\",\"error\":\"agent failed\"}"
+        agent_script "$HIVE_HOST" status | on_host "$HIVE_HOST" || echo "{\"node\":\"$HIVE_HOST\",\"error\":\"agent failed\"}"
         local n
         for n in $NODES; do
-            HIVE_ROLE=node HIVE_NODE_NAME="$n" agent_script status | on_host "$n" || echo "{\"node\":\"$n\",\"error\":\"ssh or agent failed\"}"
+            is_hive "$n" && continue
+            agent_script "$n" status | on_host "$n" || echo "{\"node\":\"$n\",\"error\":\"ssh or agent failed\"}"
         done
     } > "$TMP/status.jsonl"
     # Compare against the snapshot a rollout would install, stamped or not.
@@ -194,11 +235,13 @@ cmd_status() {
         node "$HERE/hive-agent.mjs" render < "$TMP/status.jsonl"
 }
 
-node_apply_script() {
+node_apply_script() { # node_apply_script HOST
+    local local_=0
+    is_hive "$1" && local_=1
     cat <<EOF
 export HIVE_ID='$SNAP_ID' HIVE_COMMIT='$SNAP_COMMIT' HIVE_PATCH_SHA='$SNAP_PATCH_SHA'
 export HIVE_HOST='$HIVE_HOST' HIVE_REPO='$SNAP_REPO' HIVE_STORE='$HIVE_STORE'
-export HIVE_DRY_RUN='$DRY_RUN' HIVE_SWITCH='$SWITCH'
+export HIVE_DRY_RUN='$DRY_RUN' HIVE_SWITCH='$SWITCH' HIVE_LOCAL='$local_' HIVE_NODE_NAME='$1'
 ${HIVE_INSTALL_ARGS:+export HIVE_INSTALL_ARGS='$HIVE_INSTALL_ARGS'}
 EOF
     cat "$HERE/node-apply.sh"
@@ -221,7 +264,7 @@ cmd_rollout() {
     for n in $NODES; do
         say ""
         say "-- $n"
-        node_apply_script | on_host "$n" || { say "-- $n FAILED"; rc=1; }
+        node_apply_script "$n" | on_host "$n" || { say "-- $n FAILED"; rc=1; }
     done
     say ""
     say "Daemons are not touched by a rollout. Next, each gated:"
@@ -230,53 +273,47 @@ cmd_rollout() {
     if [ "$CHATS" = 1 ]; then
         say ""
         say "CHATS=1: relaunch plan (read-only):"
-        for n in $NODES; do agent_script relaunch | on_host "$n" || true; done
+        for n in $NODES; do agent_script "$n" relaunch | on_host "$n" || true; done
     fi
     return $rc
 }
 
+# Builds HIVE_SRC's tree on the hive the way a node builds it: into ~/happy-hive/<id>/
+# (git archive of the commit + the snapshot patch, pnpm install --frozen-lockfile, tsc
+# --noEmit, npx pkgroll, stamp, smoke test), then switches ~/happy-hive/current. The
+# checkout's own dist, which the running daemon and its chats load, is never touched, so
+# nothing ever sees a missing or half-written bundle; the daemon moves at hive-repoint.
 cmd_build() {
-    local code
-    code="$(hive_code_dir)"
-    if [ "$CONFIRM" != 1 ]; then
-        cat <<EOF
-hive-build refuses without CONFIRM=1. It rebuilds $code/packages/happy-cli in place
-(npx tsc --noEmit + npx pkgroll for happy-wire and happy-cli, never pnpm build), which
-replaces dist/index.mjs under the running hive daemon: a supervised daemon then exits 75
-and systemd restarts it on the new bundle (chats keep running). Then it writes
-dist/hive-stamp.json and stores the snapshot for hive-rollout.
-  make hive-build CONFIRM=1
-EOF
-        exit 2
+    [ "$CONFIRM" = 1 ] && DRY_RUN=0   # the old spelling: make hive-build CONFIRM=1
+    snapshot_tree "$HIVE_SRC"
+    # In update-all, the build is the snapshot the run started with, which the later steps expect.
+    [ -z "${BUILD_ID:-}" ] || [ "$BUILD_ID" = "$SNAP_ID" ] || die "$HIVE_SRC changed after update-all started ($BUILD_ID, now $SNAP_ID); run it again"
+    say "== hive-build $([ "$DRY_RUN" = 1 ] && echo 'DRY RUN' || echo 'REAL'): $HIVE_SRC -> ~/happy-hive/$SNAP_ID on $HIVE_HOST"
+    say "  commit $SNAP_COMMIT, patch sha256 $SNAP_PATCH_SHA ($(wc -c < "$TMP/patch.diff" | tr -d ' ') bytes), $SNAP_CHANGES changed paths in scope"
+    if [ "$DRY_RUN" = 1 ]; then
+        say "  [would] store the snapshot in $HIVE_STORE/$SNAP_ID/"
+    else
+        store_snapshot
     fi
-    snapshot_tree "$code"
-    local pre="$SNAP_ID"
-    say "building $code at snapshot $pre"
-    ( cd "$code/packages/happy-wire" && npx --no-install tsc --noEmit && npx --no-install pkgroll )
-    ( cd "$code/packages/happy-cli" && npx --no-install tsc --noEmit && npx --no-install pkgroll )
-    snapshot_tree "$code"
-    [ "$SNAP_ID" = "$pre" ] || die "the tree changed during the build ($pre -> $SNAP_ID); run it again"
-    store_snapshot
-    local f="$code/packages/happy-cli/dist/hive-stamp.json"
-    if [ -f "$f" ]; then
-        local t="$code/trash/$(date +%Y%m%d_%H%M%S)_hive-stamp"
-        mkdir -p "$t"; mv "$f" "$t/"; echo "previous stamp, replaced by make hive-build on $(date)" > "$t/NOTE.txt"
-    fi
-    jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg on "$(hostname -s)" --arg node "$(node -v)" --arg dir "$code" \
-        '. + {builtAt: $at, builtOn: $on, node: $node, dir: $dir}' "$TMP/manifest.json" > "$f.tmp"
-    mv "$f.tmp" "$f"
-    say "stamped $f: $SNAP_ID"
+    node_apply_script "$HIVE_HOST" | on_host "$HIVE_HOST"
 }
 
 cmd_repoint() {
     local n rc=0
     if [ "$CONFIRM" != 1 ]; then
-        say "hive-repoint refuses without CONFIRM=1 (it restarts each node's daemon). Plan:"
+        say "hive-repoint $([ "${HIVE_PLAN_OK:-0}" = 1 ] && echo 'DRY RUN' || echo 'refuses without CONFIRM=1 (it restarts each daemon)'). Plan for $NODES:"
     fi
     for n in $NODES; do
-        { echo "export HIVE_CONFIRM='$CONFIRM'"; cat "$HERE/node-repoint.sh"; } | on_host "$n" || rc=1
+        {
+            echo "export HIVE_CONFIRM='$CONFIRM' HIVE_NODE_NAME='$n' HIVE_EXPECT_ID='${HIVE_EXPECT_ID:-}'"
+            if is_hive "$n"; then echo "export HIVE_REPOINT_BIN=1"; fi
+            cat "$HERE/node-repoint.sh"
+        } | on_host "$n" || rc=1
     done
-    if [ "$CONFIRM" != 1 ]; then say "  make hive-repoint CONFIRM=1 NODES='$NODES'"; exit 2; fi
+    if [ "$CONFIRM" != 1 ]; then
+        [ "${HIVE_PLAN_OK:-0}" = 1 ] && return $rc
+        say "  make hive-repoint CONFIRM=1 NODES='$NODES'"; exit 2
+    fi
     return $rc
 }
 
@@ -284,14 +321,332 @@ cmd_relaunch() {
     local n rc=0 flag=""
     [ "$CONFIRM" = 1 ] && flag="--confirm"
     [ "${HIVE_RELAUNCH_ALL:-0}" = 1 ] && flag="$flag --all"
+    [ -n "${HIVE_EXPECT_ID:-}" ] && flag="$flag --expect-id $HIVE_EXPECT_ID"
+    [ "$SELF" = 1 ] || flag="$flag --no-self"
     if [ "$CONFIRM" != 1 ]; then
-        say "hive-relaunch-chats refuses without CONFIRM=1 (it SIGTERMs idle chats and resumes them). Plan:"
+        say "hive-relaunch-chats $([ "${HIVE_PLAN_OK:-0}" = 1 ] && echo 'DRY RUN' || echo 'refuses without CONFIRM=1 (it SIGTERMs idle chats and resumes them)'). Plan for $NODES:"
     fi
     for n in $NODES; do
-        agent_script relaunch $flag | on_host "$n" || rc=1
+        agent_script "$n" relaunch $flag | on_host "$n" || rc=1
     done
-    if [ "$CONFIRM" != 1 ]; then say "  make hive-relaunch-chats CONFIRM=1 NODES='$NODES'"; exit 2; fi
+    if [ "$CONFIRM" != 1 ]; then
+        [ "${HIVE_PLAN_OK:-0}" = 1 ] && return $rc
+        say "  make hive-relaunch-chats CONFIRM=1 NODES='$NODES'"; exit 2
+    fi
     return $rc
+}
+
+# --- the hive's server ----------------------------------------------------------------
+#
+# The selfhost server on the hive is the Rust server: compose service happy-server-rs of
+# project happy-selfhost (selfhost/docker-compose.yml, profile rs), image
+# happy-selfhost/happy-server-rs:latest, built from this checkout's working tree with
+# Dockerfile.server. Its make targets: server-rs-build rebuilds the image and leaves the
+# running server alone; server-rs stops the TypeScript server and runs `compose up -d
+# --wait` for postgres + happy-server-rs, which recreates the container only when the
+# image changed (old one stopped first: one instance per database), then waits for healthy.
+# Nothing here reads or prints .env.
+
+server_container() {
+    docker ps -a --filter label=com.docker.compose.project=happy-selfhost \
+        --filter label=com.docker.compose.service=happy-server-rs --format '{{.ID}}' | head -1
+}
+
+server_health() { docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$1" 2>/dev/null || true; }
+
+server_show() {
+    local c img
+    c="$(server_container)"
+    img="$(docker image inspect -f '{{.Id}} built {{.Created}}' happy-selfhost/happy-server-rs:latest 2>/dev/null | sed -E 's#sha256:([0-9a-f]{12})[0-9a-f]*#\1#; s#(built [0-9T:-]{19})[^ ]*#\1#' || true)"
+    say "  image   happy-selfhost/happy-server-rs:latest ${img:-missing}"
+    if [ -n "$c" ]; then
+        say "  running $(docker inspect -f '{{.Name}} image {{.Image}} started {{.State.StartedAt}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$c" | sed -E 's#sha256:([0-9a-f]{12})[0-9a-f]*#\1#; s#^/##; s#(started [0-9T:-]{19})[^ ]*#\1#')"
+    else
+        say "  running (no happy-server-rs container)"
+    fi
+    say "  health  GET http://127.0.0.1:3005/health -> $(curl -fsS --max-time 5 http://127.0.0.1:3005/health 2>/dev/null | head -c 200 || echo unreachable)"
+}
+
+server_reconnects() { # every host's daemon is back on the server
+    local h rc=0
+    for h in $HIVE_HOST $NODES; do
+        agent_script "$h" online --timeout "${HIVE_RECONNECT_WAIT:-120}" | on_host "$h" || rc=1
+    done
+    return $rc
+}
+
+cmd_server() {
+    say "== hive-server $([ "$DRY_RUN" = 1 ] && echo 'DRY RUN' || echo 'REAL'): happy-server-rs from $(cd "$SELFHOST_DIR/.." && pwd)"
+    server_show
+    if [ "$DRY_RUN" = 1 ]; then
+        say "  [would] make -C $SELFHOST_DIR server-rs-build   # docker compose build happy-server-rs (cargo build in Docker); the running server is untouched"
+        say "  [would] make -C $SELFHOST_DIR server-rs         # compose up -d --wait postgres happy-server-rs: recreates the container only if the image changed"
+        say "  [would] check: container healthy, GET /health ok, and the daemons on $HIVE_HOST $NODES back on the server (their keep-alive seen)"
+        return 0
+    fi
+    local before after c i
+    before="$(docker inspect -f '{{.Image}}' "$(server_container)" 2>/dev/null || true)"
+    make -C "$SELFHOST_DIR" --no-print-directory server-rs-build
+    make -C "$SELFHOST_DIR" --no-print-directory server-rs
+    c="$(server_container)"
+    [ -n "$c" ] || die "no happy-server-rs container after make server-rs"
+    after="$(docker inspect -f '{{.Image}}' "$c")"
+    for i in $(seq 1 36); do
+        [ "$(server_health "$c")" = healthy ] && break
+        sleep 5
+    done
+    server_show
+    [ "$(server_health "$c")" = healthy ] || die "happy-server-rs is not healthy"
+    curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:3005/health || die "GET /health failed"
+    if [ "$before" = "$after" ]; then say "  image unchanged: the container was left running"; else say "  image changed: the container was recreated"; fi
+    server_reconnects || die "a daemon did not reconnect to the server"
+}
+
+# --- update-all: everything, as one detached job ------------------------------------------
+
+# The chats in this process's ancestry: the session that ran make, if any.
+caller_chats() {
+    local pid=$$ ppid args out="" i
+    for i in $(seq 1 64); do
+        ppid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
+        [ -n "$ppid" ] && [ "$ppid" -gt 1 ] || break
+        args="$(ps -o args= -p "$ppid" 2>/dev/null || true)"
+        if [[ "$args" =~ /packages/happy-cli/dist/index\.mjs\  ]] && ! [[ "$args" =~ index\.mjs\ daemon\  ]]; then out="$out $ppid"; fi
+        pid="$ppid"
+    done
+    echo $out
+}
+
+json_str() { node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$1"; }
+
+write_state() { # write_state STEP [STATUS]
+    local f="$UPDATE_DIR/state.json"
+    printf '{"runId":%s,"pid":%s,"log":%s,"dryRun":%s,"nodes":%s,"step":%s,"status":%s,"updatedAt":%s}\n' \
+        "$(json_str "$RUN_ID")" "${STATE_PID:-$$}" "$(json_str "$RUN_LOG")" "$([ "$DRY_RUN" = 1 ] && echo true || echo false)" \
+        "$(json_str "$NODES")" "$(json_str "$1")" "$(json_str "${2:-running}")" "$(json_str "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" > "$f.tmp.$$"
+    mv "$f.tmp.$$" "$f"
+}
+
+STEPS_DONE=()
+run_step() { # run_step NAME COMMAND...   (in a subshell; update-all stops at the first failure)
+    local name="$1" rc
+    shift
+    write_state "$name"
+    say ""
+    say "=== $(date +%H:%M:%S) step $name$([ "$DRY_RUN" = 1 ] && echo ' (dry run)')"
+    # A fresh process, not a subshell: run_step is called from an || list, where bash
+    # ignores set -e in every function and subshell under it, so a failing command in a
+    # step would not stop the step. hive.sh step runs it with set -e in force.
+    set +e; "$HIVE_SH" step "$@"; rc=$?; set -e
+    if [ "$rc" -ne 0 ]; then
+        FAILED_STEP="$name"
+        say "=== step $name FAILED (exit $rc); update-all stops here"
+        return "$rc"
+    fi
+    STEPS_DONE+=("$name")
+}
+
+# Each step with the variables it needs; the plan variants change nothing.
+step_hive_repoint() { NODES="$HIVE_HOST" CONFIRM="$U_CONFIRM" HIVE_PLAN_OK="$U_PLAN" HIVE_EXPECT_ID="$BUILD_ID" cmd_repoint; }
+step_rollout()      { HIVE_SNAPSHOT_ID="$BUILD_ID" cmd_rollout; }
+step_repoint()      { CONFIRM="$U_CONFIRM" HIVE_PLAN_OK="$U_PLAN" HIVE_EXPECT_ID="$BUILD_ID" cmd_repoint; }
+# The relaunch output carries machine-readable @@hive-* lines for the summary; the log gets the rest.
+step_relaunch() {
+    NODES="$HIVE_HOST $NODES" CONFIRM="$U_CONFIRM" HIVE_PLAN_OK="$U_PLAN" HIVE_EXPECT_ID="$BUILD_ID" cmd_relaunch \
+        | tee -a "$UPDATE_DIR/runs/$RUN_ID.relaunch.out" | sed '/^@@hive-/d'
+}
+step_status() {
+    cmd_status | tee "$UPDATE_DIR/runs/$RUN_ID.status.txt"
+    cp "$TMP/status.jsonl" "$UPDATE_DIR/runs/$RUN_ID.status.jsonl"
+}
+
+write_summary() { # write_summary EXIT_CODE
+    local f="$UPDATE_DIR/runs/$RUN_ID.json"
+    RC="$1" RUN_ID="$RUN_ID" RUN_LOG="$RUN_LOG" DRY="$DRY_RUN" FAILED="${FAILED_STEP:-}" BUILD_ID="${BUILD_ID:-}" \
+    STEPS="${STEPS_DONE[*]:-}" HOSTS="$HIVE_HOST $NODES" SELF_ON="$SELF" SELF_LOG="$SELF_LOG" \
+    STATUS_JSONL="$UPDATE_DIR/runs/$RUN_ID.status.jsonl" RELAUNCH_OUT="$UPDATE_DIR/runs/$RUN_ID.relaunch.out" node -e '
+        const fs = require("fs"), e = process.env;
+        const tagged = (f, tag) => { try { return fs.readFileSync(f, "utf8").split("\n").filter((l) => l.startsWith(tag)).map((l) => JSON.parse(l.slice(tag.length))); } catch { return []; } };
+        let nodes = [];
+        try {
+            nodes = fs.readFileSync(e.STATUS_JSONL, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).map((r) => r.error
+                ? { node: r.node, error: r.error }
+                : { node: r.node, daemonPid: r.daemon?.pid ?? null, snapshot: r.daemon ? (r.daemon.id || "unstamped") : null,
+                    current: r.hiveCurrent?.id ?? null, online: r.machine ? !!r.machine.active : null, chats: r.chats.length });
+        } catch {}
+        const results = tagged(e.RELAUNCH_OUT, "@@hive-result ");
+        const pick = (actions) => results.filter((r) => actions.includes(r.action)).map(({ node, pid, sessionId, path, reason }) => ({ node, pid, sessionId, path, reason: reason || undefined }));
+        const self = tagged(e.RELAUNCH_OUT, "@@hive-self ");
+        const ok = e.RC === "0";
+        const out = {
+            runId: e.RUN_ID, ok, exitCode: Number(e.RC), failedStep: e.FAILED || null, dryRun: e.DRY === "1",
+            snapshot: e.BUILD_ID || null, steps: e.STEPS ? e.STEPS.split(" ") : [], hosts: e.HOSTS.split(" "), log: e.RUN_LOG,
+            nodes,
+            chats: { relaunched: pick(["relaunched"]), wouldRelaunch: pick(["would-relaunch"]), skipped: pick(["skipped"]), failed: pick(["failed"]) },
+            self: e.SELF_ON !== "1" ? { skipped: "SELF=0" } : {
+                pids: self.flatMap((s) => s.pids), sessions: self.flatMap((s) => s.sessions),
+                plan: !self.length ? "no calling chat" : !ok ? "not relaunched: update-all failed"
+                    : e.DRY === "1" ? "dry run: would be relaunched last by a detached helper" : "handed to the detached helper, last",
+                helperLog: self.length && ok && e.DRY !== "1" ? e.SELF_LOG : null },
+            finishedAt: new Date().toISOString(),
+        };
+        process.stdout.write(JSON.stringify(out, null, 2) + "\n");' > "$f.tmp"
+    mv "$f.tmp" "$f"
+    # last.json points at the newest run; every run's file is kept in runs/.
+    ln -sfn "runs/$RUN_ID.json" "$UPDATE_DIR/last.json"
+}
+
+# The calling chats, last: a helper in its own session (setsid) and process group, so it
+# outlives this job and the chat it relaunches. It does not inherit the update lock.
+step_self() {
+    local pids="${HIVE_SELF_PIDS:-}" f
+    [ "$SELF" = 1 ] || { say "SELF=0: the calling chat${pids:+ (pid $pids)} is not relaunched"; return 0; }
+    [ -n "$pids" ] || { say "no calling chat in this run's ancestry: nothing to relaunch last"; return 0; }
+    if [ "$DRY_RUN" = 1 ]; then
+        agent_script "$HIVE_HOST" relaunch-self --pids "${pids// /,}" | on_host "$HIVE_HOST" | sed '/^@@hive-/d'
+        say "[would] start the detached helper: setsid nohup /bin/bash $UPDATE_DIR/runs/$RUN_ID.self.sh > $SELF_LOG"
+        return 0
+    fi
+    f="$UPDATE_DIR/runs/$RUN_ID.self.sh"
+    agent_script "$HIVE_HOST" relaunch-self --pids "${pids// /,}" --confirm | wrap_main > "$f"
+    setsid nohup /bin/bash "$f" > "$SELF_LOG" 2>&1 < /dev/null 9>&- &
+    say "started the detached helper (pid $!) for the calling chat(s) $pids: it waits for the turn to end, then SIGTERMs and resumes them"
+    say "  its log: $SELF_LOG"
+}
+
+summary_line() {
+    jq -r '"ok \(.ok), exit \(.exitCode)\(if .failedStep then ", failed at \(.failedStep)" else "" end); chats relaunched \(.chats.relaunched|length), would relaunch \(.chats.wouldRelaunch|length), skipped \(.chats.skipped|length), failed \(.chats.failed|length); self: \(.self.plan // .self.skipped)"' "$1"
+}
+
+# The job body, run by update (detached) or inline with FOREGROUND=1. Holds the lock on fd 9.
+#   1 hive-build    the source tree into ~/happy-hive/<id> on the hive, stamped; current switched
+#   2 hive-repoint  the hive's daemon onto ~/happy-hive/current (and ~/.local/bin/happy); restart, verify stamp
+#   3 hive-server   make server-rs-build + server-rs; healthy, /health, every daemon reconnected
+#   4 rollout       the same snapshot onto NODES
+#   5 repoint       NODES' daemons onto it
+#   6 relaunch      idle chats on the hive and NODES (busy, keyless and calling chats skipped)
+#   7 status        the table; then the summary (last.json); then, last, the calling chat
+cmd_update_job() {
+    RUN_ID="${HIVE_RUN_ID:?}"
+    RUN_LOG="${HIVE_RUN_LOG:?}"
+    SELF_LOG="$LOG_DIR/hive-relaunch-$RUN_ID.log"
+    FAILED_STEP=""
+    U_PLAN=0; U_CONFIRM=1
+    [ "$DRY_RUN" = 1 ] && { U_PLAN=1; U_CONFIRM=0; }
+    local rc=0 mode
+    mode="$([ "$DRY_RUN" = 1 ] && echo 'DRY RUN' || echo 'REAL')"
+    say "== update-all $mode, run $RUN_ID, pid $$, $(date)"
+    say "   hosts: $HIVE_HOST (the hive) $NODES; source $HIVE_SRC; SELF=$SELF; calling chat(s) on $HIVE_HOST: $([ "$SELF" = 1 ] && echo "${HIVE_SELF_PIDS:-none}" || echo "not relaunched (SELF=0)")${HIVE_PROTECT:+; HIVE_PROTECT=$HIVE_PROTECT}"
+    write_state start
+    snapshot_tree "$HIVE_SRC"
+    BUILD_ID="$SNAP_ID"
+    say "   snapshot $BUILD_ID (commit ${SNAP_COMMIT:0:12}, $SNAP_CHANGES changed paths in scope)"
+    : > "$UPDATE_DIR/runs/$RUN_ID.relaunch.out"
+    export RUN_ID RUN_LOG SELF_LOG BUILD_ID U_PLAN U_CONFIRM
+    {
+        run_step hive-build cmd_build &&
+        run_step hive-repoint step_hive_repoint &&
+        run_step hive-server cmd_server &&
+        run_step rollout step_rollout &&
+        run_step repoint step_repoint &&
+        run_step relaunch step_relaunch &&
+        run_step status step_status
+    } || rc=$?
+    write_state "${FAILED_STEP:-done}" "$([ "$rc" = 0 ] && echo finished || echo failed)"
+    write_summary "$rc"
+    say ""
+    say "=== summary ($UPDATE_DIR/last.json -> runs/$RUN_ID.json): $(summary_line "$UPDATE_DIR/last.json")"
+    if [ "$rc" = 0 ]; then
+        say ""
+        say "=== $(date +%H:%M:%S) last step: the calling chat$([ "$DRY_RUN" = 1 ] && echo ' (dry run)')"
+        step_self || say "the self-relaunch helper could not be started"
+    fi
+    say "== update-all $mode $([ "$rc" = 0 ] && echo finished || echo FAILED), $(date)"
+    return "$rc"
+}
+
+# make update-all: take the lock, start the job detached (or inline with FOREGROUND=1), return.
+cmd_update_launch() {
+    mkdir -p "$UPDATE_DIR/runs" "$LOG_DIR"
+    exec 9>>"$UPDATE_DIR/lock"
+    if ! flock -n 9; then
+        say "update-all is already running: $(jq -r '"run \(.runId), pid \(.pid), step \(.step)"' "$UPDATE_DIR/state.json" 2>/dev/null || echo '?')"
+        say "  make -C $SELFHOST_DIR update-all-status    # or update-all-wait"
+        exit 1
+    fi
+    local run log self=""
+    run="$(date +%Y%m%d_%H%M%S)"
+    log="$LOG_DIR/hive-update-$run.log"
+    [ "$SELF" = 1 ] && self="$(caller_chats)"
+    : > "$log"
+    ln -sfn "$(basename "$log")" "$LOG_DIR/hive-update-current"
+    # The job runs a private copy of these scripts: bash reads a script as it runs, so an edit
+    # to the checkout's hive.sh mid-run would otherwise break the running job.
+    local code="$UPDATE_DIR/runs/$run.code"
+    mkdir -p "$code"
+    cp "$HERE/hive.sh" "$HERE/hive-agent.mjs" "$HERE/node-apply.sh" "$HERE/node-repoint.sh" "$code/"
+    export HIVE_RUN_ID="$run" HIVE_RUN_LOG="$log" HIVE_SELF_PIDS="$self" NODES DRY_RUN SELF HIVE_PROTECT HIVE_SRC
+    export HIVE_SELFHOST_DIR="$SELFHOST_DIR"
+    if [ "$FOREGROUND" = 1 ]; then
+        say "update-all$([ "$DRY_RUN" = 1 ] && echo ' DRY RUN') in the FOREGROUND (FOREGROUND=1), log $log"
+        set +e
+        "$code/hive.sh" update-job 2>&1 | tee "$log"
+        exit "${PIPESTATUS[0]}"
+    fi
+    # Its own session and process group: it survives the calling chat, the hive daemon and the server restarting.
+    setsid nohup "$code/hive.sh" update-job > "$log" 2>&1 < /dev/null &
+    local pid=$!
+    # The state is the new run's from here on, so a refusal or a status never shows the last one.
+    RUN_ID="$run" RUN_LOG="$log" STATE_PID="$pid" write_state start
+    say "update-all$([ "$DRY_RUN" = 1 ] && echo ' DRY RUN') started in the background: pid $pid"
+    say "  log:    $log  (newest: $LOG_DIR/hive-update-current)"
+    say "  result: $UPDATE_DIR/last.json when it ends"
+    say "  watch:  make -C $SELFHOST_DIR update-all-status   |   make -C $SELFHOST_DIR update-all-wait"
+}
+
+cmd_update_status() {
+    local st="$UPDATE_DIR/state.json" running=0 run log step status dry
+    [ -f "$st" ] || { say "update-all has never run here ($st missing)"; return 0; }
+    if [ -f "$UPDATE_DIR/lock" ] && ! flock -n "$UPDATE_DIR/lock" true; then running=1; fi
+    run="$(jq -r .runId "$st")"; log="$(jq -r .log "$st")"; step="$(jq -r .step "$st")"; status="$(jq -r .status "$st")"
+    dry="$(jq -r 'if .dryRun then " (dry run)" else "" end' "$st")"
+    if [ "$running" = 1 ]; then
+        say "update-all RUNNING: run $run$dry, pid $(jq -r .pid "$st"), step $step (since $(jq -r .updatedAt "$st"))"
+        say "log $log:"
+        tail -n "${TAIL_LINES:-25}" "$log" | sed 's/^/  /'
+        return 0
+    fi
+    say "update-all not running. Last run $run$dry: $status (step $step)"
+    say "log $log"
+    if [ -f "$UPDATE_DIR/runs/$run.json" ]; then
+        jq -r '"ok \(.ok), exit \(.exitCode)\(if .failedStep then ", failed at \(.failedStep)" else "" end), snapshot \(.snapshot), finished \(.finishedAt)",
+            "chats: relaunched \(.chats.relaunched|length), would relaunch \(.chats.wouldRelaunch|length), skipped \(.chats.skipped|length), failed \(.chats.failed|length)",
+            (.chats.relaunched[] | "  relaunched      \(.node) pid \(.pid) \(.sessionId) \(.path // "")"),
+            (.chats.wouldRelaunch[] | "  would relaunch  \(.node) pid \(.pid) \(.sessionId) \(.path // "")"),
+            (.chats.failed[] | "  FAILED          \(.node) pid \(.pid) \(.sessionId): \(.reason)"),
+            (.chats.skipped[] | "  skipped         \(.node) pid \(.pid) \(.sessionId // "-"): \(.reason)"),
+            "self: \(.self.plan // .self.skipped)\(if (.self.pids // []) | length > 0 then " pid \(.self.pids | map(tostring) | join(","))" else "" end)\(if .self.helperLog then " (helper log \(.self.helperLog))" else "" end)"' "$UPDATE_DIR/runs/$run.json"
+    else
+        say "no result file for run $run; the end of its log:"
+        tail -n 25 "$log" | sed 's/^/  /'
+    fi
+    if [ -f "$UPDATE_DIR/runs/$run.status.txt" ]; then
+        say ""
+        cat "$UPDATE_DIR/runs/$run.status.txt"
+    fi
+    local sl="$LOG_DIR/hive-relaunch-$run.log"
+    if [ -f "$sl" ]; then say ""; say "self-relaunch helper ($sl):"; tail -n 10 "$sl" | sed 's/^/  /'; fi
+}
+
+cmd_update_wait() {
+    local st="$UPDATE_DIR/state.json" run
+    [ -f "$st" ] || die "update-all has never run here"
+    say "waiting for update-all run $(jq -r .runId "$st") (pid $(jq -r .pid "$st")) ..."
+    flock "$UPDATE_DIR/lock" true
+    run="$(jq -r .runId "$st")"
+    cmd_update_status
+    [ -f "$UPDATE_DIR/runs/$run.json" ] || die "run $run left no result file"
+    exit "$(jq -r .exitCode "$UPDATE_DIR/runs/$run.json")"
 }
 
 case "${1:-}" in
@@ -301,5 +656,15 @@ case "${1:-}" in
     rollout) cmd_rollout ;;
     repoint) cmd_repoint ;;
     relaunch) cmd_relaunch ;;
-    *) die "usage: hive.sh status|snapshot|build|rollout|repoint|relaunch" ;;
+    server) cmd_server ;;
+    update) cmd_update_launch ;;
+    update-job) cmd_update_job ;;
+    update-status) cmd_update_status ;;
+    update-wait) cmd_update_wait ;;
+    step) # one update-all step in its own process (see run_step)
+        case "${2:-}" in
+            cmd_build|cmd_server|step_hive_repoint|step_rollout|step_repoint|step_relaunch|step_status) "$2" ;;
+            *) die "unknown step ${2:-}" ;;
+        esac ;;
+    *) die "usage: hive.sh status|snapshot|build|rollout|repoint|relaunch|server|update|update-status|update-wait" ;;
 esac

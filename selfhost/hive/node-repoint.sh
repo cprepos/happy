@@ -8,22 +8,36 @@
 #      KillMode=process, and on macOS the daemon spawns chats detached (own process
 #      group), so neither systemctl nor launchctl bootout signals them.
 #
+# HIVE_EXPECT_ID: the snapshot the restarted daemon must run; checked against the stamp
+# of the code it started from, and the daemon must still be up 15 s later.
+# HIVE_REPOINT_BIN=1 (the hive): also point ~/.local/bin/happy at current's bin/happy.mjs,
+# so a terminal `happy` runs the same code (the old link is copied to the trash first).
+# HIVE_NODE_NAME: the label for output (the ssh alias).
+#
 # A daemon on ~/happy-hive/current resolves the link at start (node realpaths its
 # main module), so later rollouts that switch `current` take effect at the next
 # repoint, which then is just the restart.
 
 set -euo pipefail
 CONFIRM="${HIVE_CONFIRM:-0}"
-NODE_NAME="$(hostname -s 2>/dev/null || hostname)"
+NODE_NAME="${HIVE_NODE_NAME:-$(hostname -s 2>/dev/null || hostname)}"
+EXPECT="${HIVE_EXPECT_ID:-}"
 say() { printf '[%s] %s\n' "$NODE_NAME" "$*"; }
 die() { say "ERROR: $*"; exit 1; }
 
 CUR="$HOME/happy-hive/current"
 OLD_ROOT="$HOME/happy"
-[ -f "$CUR/packages/happy-cli/dist/index.mjs" ] || die "$CUR/packages/happy-cli/dist/index.mjs missing: run make hive-rollout DRY_RUN=0 first"
-[ -f "$CUR/packages/happy-cli/dist/hive-stamp.json" ] || die "$CUR has no hive-stamp.json: not a finished hive build"
-[ -f "$CUR/.hive/done" ] || die "$CUR/.hive/done missing: the build there did not finish"
-say "~/happy-hive/current -> $(readlink "$CUR")"
+stamp_id() { sed -n 's/^ *"id": *"\([^"]*\)".*/\1/p' "$1/packages/happy-cli/dist/hive-stamp.json" 2>/dev/null | head -1; }
+if [ "$CONFIRM" != "1" ] && [ -n "$EXPECT" ] && [ "$(stamp_id "$CUR")" != "$EXPECT" ]; then
+    # A dry run ahead of the build step that makes current: plan against what it will be.
+    say "~/happy-hive/current -> $(readlink "$CUR" 2>/dev/null || echo '(none yet)'); after the build step it will be $EXPECT"
+else
+    [ -f "$CUR/packages/happy-cli/dist/index.mjs" ] || die "$CUR/packages/happy-cli/dist/index.mjs missing: run make hive-rollout DRY_RUN=0 first"
+    [ -f "$CUR/packages/happy-cli/dist/hive-stamp.json" ] || die "$CUR has no hive-stamp.json: not a finished hive build"
+    [ -f "$CUR/.hive/done" ] || die "$CUR/.hive/done missing: the build there did not finish"
+    [ -z "$EXPECT" ] || [ "$(stamp_id "$CUR")" = "$EXPECT" ] || die "~/happy-hive/current is $(stamp_id "$CUR"), not the expected $EXPECT"
+    say "~/happy-hive/current -> $(readlink "$CUR")"
+fi
 
 TS="$(date +%Y%m%d_%H%M%S)"
 TRASH="$OLD_ROOT/trash/${TS}_hive-repoint"
@@ -52,10 +66,25 @@ Linux)
     else
         die "$UNIT runs neither $OLD nor $NEW; refusing to guess"
     fi
+    BIN_LINK="$HOME/.local/bin/happy"
+    BIN_NEW="$CUR/packages/happy-cli/bin/happy.mjs"
     if [ "$CONFIRM" != "1" ]; then
         [ "$CHANGE" = 1 ] && say "  would back up $UNIT to $TRASH/ and replace $OLD with $NEW in ExecStart"
-        say "  would run: systemctl --user daemon-reload && systemctl --user restart $UNIT_NAME"
+        say "  would run: systemctl --user daemon-reload && systemctl --user restart $UNIT_NAME   (KillMode=process: chats keep running)"
+        say "  would check: the new daemon runs ${EXPECT:-the stamped build in current} and is still up 15 s later"
+        if [ "${HIVE_REPOINT_BIN:-0}" = 1 ] && [ "$(readlink "$BIN_LINK" 2>/dev/null)" != "$BIN_NEW" ]; then
+            say "  would copy the link $BIN_LINK (-> $(readlink "$BIN_LINK" 2>/dev/null || echo none)) to $TRASH/ and point it at $BIN_NEW"
+        fi
         exit 0
+    fi
+    if [ "${HIVE_REPOINT_BIN:-0}" = 1 ] && [ "$(readlink "$BIN_LINK" 2>/dev/null)" != "$BIN_NEW" ]; then
+        mkdir -p "$TRASH"
+        [ -L "$BIN_LINK" ] || [ -e "$BIN_LINK" ] && cp -P "$BIN_LINK" "$TRASH/happy.link"
+        printf 'Copy of the %s link (-> %s), taken by make hive-repoint on %s before pointing it at %s.\n' \
+            "$BIN_LINK" "$(readlink "$BIN_LINK" 2>/dev/null || echo none)" "$(date)" "$BIN_NEW" >> "$TRASH/NOTE.txt"
+        mkdir -p "$(dirname "$BIN_LINK")"
+        ln -sfn "$BIN_NEW" "$BIN_LINK.hive-tmp" && mv -T "$BIN_LINK.hive-tmp" "$BIN_LINK"
+        say "  $BIN_LINK -> $BIN_NEW"
     fi
     if [ "$CHANGE" = 1 ]; then
         backup "$UNIT"
@@ -115,6 +144,17 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
     sleep 5
     # Linux shows the current/ path it was given; macOS's bin wrapper execs the realpath.
     pid="$(pgrep -f "happy-hive/[^ ]*/packages/happy-cli/dist/index.mjs daemon start-sync" 2>/dev/null | head -1 || true)"
-    [ -n "$pid" ] && { say "  daemon now pid $pid: $(ps -o args= -p "$pid" | cut -c1-160)"; exit 0; }
+    [ -n "$pid" ] && break
 done
-die "no daemon on $CUR after 60 s; check the supervisor log (the backup is in $TRASH/)"
+[ -n "$pid" ] || die "no daemon on $CUR after 60 s; check the supervisor log (the backup is in $TRASH/)"
+say "  daemon now pid $pid: $(ps -o args= -p "$pid" | cut -c1-160)"
+# What it runs: the stamp of the code dir in its command line, resolved.
+code="$(ps -o args= -p "$pid" | sed -n 's#.* \([^ ]*\)/packages/happy-cli/[^ ]*\.mjs .*#\1#p' | head -1)"
+real="$(cd "$code" 2>/dev/null && pwd -P || echo "$code")"
+got="$(stamp_id "$real")"
+say "  runs $real, stamp ${got:-none}"
+[ -z "$EXPECT" ] || [ "$got" = "$EXPECT" ] || die "the daemon runs ${got:-an unstamped build}, not $EXPECT"
+sleep 15
+kill -0 "$pid" 2>/dev/null || die "daemon pid $pid exited within 15 s of starting; check the supervisor log"
+say "  daemon pid $pid still up after 15 s"
+

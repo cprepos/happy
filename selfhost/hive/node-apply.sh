@@ -15,6 +15,8 @@
 #   HIVE_SWITCH=1                        switch ~/happy-hive/current after a good build
 #   HIVE_NODE_BIN                        node to build and smoke-test with (default: the daemon's)
 #   HIVE_INSTALL_ARGS                    extra pnpm install arguments (default: --filter happy...)
+#   HIVE_LOCAL=1                         this host is the hive: read the repository and store directly, no ssh
+#   HIVE_NODE_NAME                       the label for output (the ssh alias; hostname -s otherwise)
 
 set -euo pipefail
 
@@ -24,8 +26,11 @@ SWITCH="${HIVE_SWITCH:-1}"
 ROOT="$HOME/happy-hive"
 DIR="$ROOT/$HIVE_ID"
 STEPS="$DIR/.hive/steps"
-NODE_NAME="$(hostname -s 2>/dev/null || hostname)"
+NODE_NAME="${HIVE_NODE_NAME:-$(hostname -s 2>/dev/null || hostname)}"
 SSH_HIVE="ssh -n -o BatchMode=yes -o ConnectTimeout=10 $HIVE_HOST"
+# One command on the hive: over ssh, or straight here when this is the hive.
+on_hive() { if [ "${HIVE_LOCAL:-0}" = 1 ]; then /bin/bash -c "$1" </dev/null; else $SSH_HIVE "$1"; fi; }
+[ "${HIVE_LOCAL:-0}" = 1 ] && SSH_HIVE="/bin/bash -c"
 
 say() { printf '[%s] %s\n' "$NODE_NAME" "$*"; }
 die() { say "ERROR: $*"; exit 1; }
@@ -84,9 +89,9 @@ step() {
 
 s_source() {
     # The commit, straight from the hive's repository, then the patch (tracked changes + untracked sources).
-    $SSH_HIVE "git -C '$HIVE_REPO' archive --format=tar '$HIVE_COMMIT'" | tar -xf - -C "$DIR"
-    $SSH_HIVE "cat '$HIVE_STORE/$HIVE_ID/patch.diff'" > "$DIR/.hive/patch.diff"
-    $SSH_HIVE "cat '$HIVE_STORE/$HIVE_ID/manifest.json'" > "$DIR/.hive/manifest.json"
+    on_hive "git -C '$HIVE_REPO' archive --format=tar '$HIVE_COMMIT'" | tar -xf - -C "$DIR"
+    on_hive "cat '$HIVE_STORE/$HIVE_ID/patch.diff'" > "$DIR/.hive/patch.diff"
+    on_hive "cat '$HIVE_STORE/$HIVE_ID/manifest.json'" > "$DIR/.hive/manifest.json"
     local got; got="$(sha256_of "$DIR/.hive/patch.diff")"
     [ "$got" = "$HIVE_PATCH_SHA" ] || { echo "patch sha256 $got != $HIVE_PATCH_SHA"; return 1; }
     if [ -s "$DIR/.hive/patch.diff" ]; then
@@ -119,12 +124,16 @@ say "snapshot $HIVE_ID -> $DIR"
 say "  node $NODE_BIN ($("$NODE_BIN" -v 2>/dev/null || echo '?')), PATH=$BUILD_PATH"
 if [ "$DRY" = "1" ]; then
     say "  DRY RUN: nothing below is changed"
-    if $SSH_HIVE "test -d '$HIVE_REPO/.git' && git -C '$HIVE_REPO' cat-file -e '$HIVE_COMMIT^{commit}'" 2>/dev/null; then
-        say "  check   ssh $HIVE_HOST reachable, commit ${HIVE_COMMIT:0:12} present there"
+    if on_hive "test -d '$HIVE_REPO/.git' && git -C '$HIVE_REPO' cat-file -e '$HIVE_COMMIT^{commit}'" 2>/dev/null; then
+        say "  check   $([ "${HIVE_LOCAL:-0}" = 1 ] && echo "local repository $HIVE_REPO" || echo "ssh $HIVE_HOST reachable"), commit ${HIVE_COMMIT:0:12} present there"
     else
-        say "  check   FAILED: ssh $HIVE_HOST or commit $HIVE_COMMIT not available from this node"
+        say "  check   FAILED: $HIVE_HOST or commit $HIVE_COMMIT not available from this node"
     fi
-    [ -x "$HOME/happy/.node/bin/pnpm" ] && say "  check   pnpm $HOME/happy/.node/bin/pnpm" || say "  check   FAILED: no $HOME/happy/.node/bin/pnpm"
+    if [ "${HIVE_ID_IN_STORE:-1}" = 1 ]; then
+        on_hive "test -f '$HIVE_STORE/$HIVE_ID/patch.diff'" 2>/dev/null && say "  check   snapshot $HIVE_ID in the hive's store" || say "  check   snapshot $HIVE_ID not in the hive's store yet (stored by the real run before any node fetches it)"
+    fi
+    p="$(PATH="$BUILD_PATH" command -v pnpm 2>/dev/null || true)"
+    [ -n "$p" ] && say "  check   pnpm $p ($(PATH="$BUILD_PATH" pnpm -v 2>/dev/null || echo '?'))" || say "  check   FAILED: no pnpm on $BUILD_PATH"
     say "  check   free space in \$HOME: $(df -h "$HOME" | awk 'NR==2{print $4}')"
     if [ -f "$DIR/.hive/done" ]; then say "  state   $DIR is a finished build"
     elif [ -d "$DIR" ]; then say "  state   $DIR exists, partial: resumes at the first step not marked done"
