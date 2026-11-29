@@ -30,8 +30,8 @@ enum DeviceSecretFlow {
     /// unless the bridge says it is. Nil for a desktop.
     typealias Taint = @MainActor () async throws -> Void
 
-    private enum Delivery: Sendable, Equatable { case copyPassword, copyUsername, type(Fields), remotePaste }
-    private enum Fields: Sendable, Equatable { case both, password, username }
+    enum Delivery: Sendable, Equatable { case copyPassword, copyUsername, type(Fields), remotePaste }
+    enum Fields: Sendable, Equatable { case both, password, username }
 
     /// One flow at a time: a second card tap or key press while one runs
     /// does nothing.
@@ -126,8 +126,10 @@ enum DeviceSecretFlow {
         toast(field == .password ? DeviceSecretFlowText.passwordCopied : DeviceSecretFlowText.usernameCopied, over: presenter)
     }
 
-    private static func deliverToRemote(_ credential: Credential, _ fields: Fields, by delivery: Delivery, into target: any RemoteTextTarget,
-                                        taint: Taint?, on presenter: UIViewController) async {
+    /// Taints (a browser), then types or remote-pastes `fields` into
+    /// `target`, a Tab between two; says so when nothing could be sent.
+    static func deliverToRemote(_ credential: Credential, _ fields: Fields, by delivery: Delivery, into target: any RemoteTextTarget,
+                                taint: Taint?, on presenter: UIViewController) async {
         typealias T = DeviceSecretFlowText
         guard isLive(target) else { return await tell(T.notSentTitle, T.viewerGone, on: presenter) }
         if let taint {

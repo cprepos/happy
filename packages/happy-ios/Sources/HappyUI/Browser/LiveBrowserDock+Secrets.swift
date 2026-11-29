@@ -30,9 +30,18 @@ extension LiveBrowserDock {
     /// the page, but the password manager matches the host against the
     /// item's own URIs, and the user sees it before anything is sent.
     func secretHint() -> DeviceSecretHint {
-        guard let phase = feed?.phase,
-              let site = DeviceSecretSite((phase.state ?? phase.dormantState)?.url)
-        else { return DeviceSecretHint() }
+        Self.secretHint(pageURL: secretPageURL)
+    }
+
+    /// The URL of the page the feed shows now (or showed, dormant).
+    var secretPageURL: String? {
+        guard let phase = feed?.phase else { return nil }
+        return (phase.state ?? phase.dormantState)?.url
+    }
+
+    /// `secretHint()` for a page at `pageURL`: its site, or an empty hint.
+    static func secretHint(pageURL: String?) -> DeviceSecretHint {
+        guard let site = DeviceSecretSite(pageURL) else { return DeviceSecretHint() }
         return DeviceSecretHint(host: site.urlString)
     }
 

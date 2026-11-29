@@ -43,21 +43,25 @@ extension DesktopViewerController {
     /// comes first: a desktop asks for its own password.
     func runSecretFlow(hint: DeviceSecretHint, origin: DeviceSecretOrigin, source: UIBarButtonItem?) async {
         guard !viewer.stopped else { return }
-        var hint = hint
-        hint.host = secretsSite()
+        let hint = Self.secretsHint(hint, hostname: secretsMachineHost())
         await DeviceSecretFlow.run(hint: hint, origin: origin, target: viewer, browserTaint: nil, presenter: self, source: source,
                                    passwordFirst: true)
     }
 
-    /// `vnc://<hostname>` for this viewer's machine, the URI the user saves
-    /// on that computer's login in their password manager; nil when the
-    /// machine or its hostname isn't known here.
-    private func secretsSite() -> String? {
-        guard let machineId = secretsMachineId,
-              let host = LegacyLinkRoute.host(session: nil, machine: secretsMachineRecord(machineId)),
-              let name = Self.secretsHostname(host)
-        else { return nil }
-        return "vnc://\(name)"
+    /// `hint` with its host forced to `vnc://<hostname>` for the machine
+    /// at `hostname`, the URI the user saves on that computer's login in
+    /// their password manager; nil when the machine or its hostname isn't
+    /// known here. The agent's host is never kept; its label is.
+    static func secretsHint(_ hint: DeviceSecretHint, hostname: String?) -> DeviceSecretHint {
+        var hint = hint
+        hint.host = hostname.flatMap { secretsHostname($0) }.map { "vnc://\($0)" }
+        return hint
+    }
+
+    /// This viewer's machine's host, as its record gives it.
+    private func secretsMachineHost() -> String? {
+        guard let machineId = secretsMachineId else { return nil }
+        return LegacyLinkRoute.host(session: nil, machine: secretsMachineRecord(machineId))
     }
 
     /// The machine's record, from the account of a screen that presents

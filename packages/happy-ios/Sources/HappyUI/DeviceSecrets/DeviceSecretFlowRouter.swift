@@ -63,16 +63,22 @@ extension DeviceSecretFlow {
         }
         let taint = dock.secretTaint()
         let viewer = dock.noVNCPage?.viewer.flatMap { $0.stopped ? nil : $0 }
-        // The site matched is the page the login goes into, not the one the
-        // agent named; its label stays, shown as the agent's words.
-        var hint = hint
-        if let page = dock.secretHint().host { hint.host = page }
+        let hint = browserHint(hint, pageURL: dock.secretPageURL)
         Task {
             await run(hint: hint, origin: .agent, target: viewer, browserTaint: taint, presenter: (viewer as UIViewController?) ?? controller)
             // Copied with no viewer open: the browser shows, so the user can
             // take control and paste (which taints it first).
             if viewer == nil, PhoneClipboardSink.shared.holdsValue, dock.link?.id == linkId { dock.openPlayer() }
         }
+    }
+
+    /// The site matched is the page the login goes into, not the one the
+    /// agent named; its label stays, shown as the agent's words. No page
+    /// known: the agent's hint as it is.
+    static func browserHint(_ hint: DeviceSecretHint, pageURL: String?) -> DeviceSecretHint {
+        var hint = hint
+        if let page = LiveBrowserDock.secretHint(pageURL: pageURL).host { hint.host = page }
+        return hint
     }
 
     // MARK: Screen

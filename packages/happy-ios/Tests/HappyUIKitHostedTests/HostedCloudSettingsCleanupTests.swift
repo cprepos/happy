@@ -163,7 +163,8 @@ final class HostedCloudSettingsCleanupTests: XCTestCase {
             XCTAssertEqual(cards[first + 2].first, SettingsIndex.agents.id)
             XCTAssertEqual(cards[first + 2].contains(SettingsIndex.providers.id), agentsGroup, "\(cards)")
             XCTAssertEqual(settings.shownHeaders, ["AGENTS"])
-            XCTAssertEqual(cards[first + 3], [SettingsIndex.privacySettings.id])
+            XCTAssertEqual(cards[first + 3], ["password-manager"]) // addons: SettingsViewController+Addons
+            XCTAssertEqual(cards[first + 4], [SettingsIndex.privacySettings.id])
             XCTAssertEqual(cards.last, ["disconnect"])
         }
     }

@@ -153,7 +153,7 @@ enum BitwardenFindLogin {
 
     /// The login in the returned property list; nil when it holds neither
     /// a username nor a password.
-    nonisolated private static func credential(from loaded: NSSecureCoding?) -> Credential? {
+    nonisolated static func credential(from loaded: NSSecureCoding?) -> Credential? {
         guard let fields = loaded as? [String: Any] else { return nil }
         let username = (fields["username"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let password = (fields["password"] as? String).flatMap { $0.isEmpty ? nil : $0 }

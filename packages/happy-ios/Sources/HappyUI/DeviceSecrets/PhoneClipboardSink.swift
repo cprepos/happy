@@ -44,10 +44,15 @@ public final class PhoneClipboardSink: SecretSink {
         try c.deliverString(field) { value in
             pasteboard.setItems(
                 [[UTType.utf8PlainText.identifier: value]],
-                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(Self.lifetime)]
+                options: Self.writeOptions(now: Date())
             )
         }
         ownChangeCount = pasteboard.changeCount
+    }
+
+    /// The write's options: this phone only, gone `lifetime` after `now`.
+    static func writeOptions(now: Date) -> [UIPasteboard.OptionsKey: Any] {
+        [.localOnly: true, .expirationDate: now.addingTimeInterval(lifetime)]
     }
 
     /// Blanks the clipboard if it hasn't changed since our write; leaves

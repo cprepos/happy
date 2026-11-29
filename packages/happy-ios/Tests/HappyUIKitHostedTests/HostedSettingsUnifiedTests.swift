@@ -146,6 +146,7 @@ final class HostedSettingsUnifiedTests: XCTestCase {
             ["appearance", "language", "agent-voice", "agents", "data-storage"],
             ["scan-terminal", "enter-terminal"],
             ["support-us"],
+            ["password-manager"], // addons: SettingsViewController+Addons
             [SettingsIndex.privacySettings.id],
             SettingsIndex.aboutRows.map(\.id),
             ["sign-out"],
@@ -154,6 +155,7 @@ final class HostedSettingsUnifiedTests: XCTestCase {
         // with Data and Storage's Connection after Data and Storage and
         // Privacy's Analytics after Privacy.
         var page = Array(settings.shownRowIDs.dropFirst().dropLast().joined())
+        page.removeAll { $0 == "password-manager" } // addons: not in SettingsIndex, search doesn't know it
         page.insert(SettingsIndex.connection.id, at: try XCTUnwrap(page.firstIndex(of: SettingsIndex.dataStorage.id)) + 1)
         page.insert(SettingsIndex.analytics.id, at: try XCTUnwrap(page.firstIndex(of: SettingsIndex.privacySettings.id)) + 1)
         XCTAssertEqual(SettingsIndex.happyAccount.map(\.id), page)
@@ -186,6 +188,7 @@ final class HostedSettingsUnifiedTests: XCTestCase {
             ["appearance", "profile", "agent-voice", "data-storage"],
             ["support-boba"],
             ["agents", "usage"],
+            ["password-manager"], // addons: SettingsViewController+Addons
             [SettingsIndex.privacySettings.id],
             SettingsIndex.aboutRows.map(\.id),
             ["disconnect"],

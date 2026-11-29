@@ -20,9 +20,16 @@ public final class RemoteClipboardSink: SecretSink {
     /// Bumped by each delivery, so an earlier delivery's clear doesn't
     /// blank a later value before its own 3 s are up.
     private var generation = 0
+    /// Waits out `clearAfter`; tests pass a clock of their own.
+    private let sleep: @Sendable (Duration) async throws -> Void
 
-    public init(target: any RemoteTextTarget) {
+    public convenience init(target: any RemoteTextTarget) {
+        self.init(target: target, sleep: { try await Task.sleep(for: $0) })
+    }
+
+    init(target: any RemoteTextTarget, sleep: @escaping @Sendable (Duration) async throws -> Void) {
         self.target = target
+        self.sleep = sleep
     }
 
     public func deliver(_ c: Credential, field: CredentialField) async throws {
@@ -32,11 +39,12 @@ public final class RemoteClipboardSink: SecretSink {
         }
         generation += 1
         let sent = generation
+        let sleep = self.sleep
         // Unstructured, so the clear still happens if the caller's task
         // is cancelled, and even when this sink is let go before then; a
         // cancelled sleep clears at once.
         Task { @MainActor [weak self, weak target] in
-            try? await Task.sleep(for: Self.clearAfter)
+            try? await sleep(Self.clearAfter)
             if let self, self.generation != sent { return }
             target?.clearRemoteClipboard()
         }
