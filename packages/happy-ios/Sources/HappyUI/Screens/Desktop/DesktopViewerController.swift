@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import GameController
 import HappyCore
 import HappyStore
 import UIKit
@@ -19,7 +20,8 @@ struct DesktopRoute: Sendable {
 
 /// A machine's desktop, full screen: the live-browser viewer
 /// (`LiveBrowserVNCController`) opened on one of its displays. It opens view
-/// only; Take control sends taps and keys. With several displays a switcher
+/// only (keys, taps and the input buttons say to Take control); Take control
+/// sends taps and keys, and brings the keyboard up. With several displays a switcher
 /// picks one: another endpoint reconnects, and displays that share one
 /// framebuffer (a Mac shows all its displays in one) zoom to theirs.
 @MainActor
@@ -89,6 +91,8 @@ final class DesktopViewerController: UIViewController {
 
         viewer.texts = .init(connecting: S.connecting, reconnecting: S.reconnecting, failed: S.failed, wrongPassword: S.wrongPassword)
         viewer.inputEnabled = false
+        // Keys, taps and the input buttons say how to take control.
+        viewer.viewOnlyHint = S.takeControlHint
         viewer.commandKeysym = mac || current.auth == .ard ? VNCKeys.superKey : VNCKeys.control
         viewer.finalFailure = { error in
             switch error {
@@ -162,6 +166,9 @@ final class DesktopViewerController: UIViewController {
         viewer.inputEnabled.toggle()
         refreshChrome()
         UIAccessibility.post(notification: .announcement, argument: viewer.inputEnabled ? Strings.Desktop.controlOn : Strings.Desktop.controlOff)
+        // A desktop doesn't say where its focus is, so the keyboard comes
+        // up with control, ready to type (a hardware keyboard types already).
+        if viewer.inputEnabled, GCKeyboard.coalesced == nil { viewer.showKeyboard() }
     }
 
     private func close() {

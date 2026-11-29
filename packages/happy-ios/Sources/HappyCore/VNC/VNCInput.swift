@@ -36,15 +36,36 @@ public enum VNCKeys {
         }
     }
 
+    /// The characters a US layout types with Shift: capitals and the
+    /// shifted symbols.
+    private static let shifted = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ~!@#$%^&*()_+{}|:\"<>?".unicodeScalars.map(\.value))
+
+    /// Whether `keysym` is typed with Shift held. A server that turns
+    /// keysyms into key codes (a Mac's Screen Sharing) reads the case from
+    /// the modifiers the client holds, so a capital sent alone arrives in
+    /// lower case; an X server takes a shifted keysym with Shift held too.
+    public static func needsShift(_ keysym: UInt32) -> Bool { shifted.contains(keysym) }
+
     /// Down then up for every character of `text`: typed rather than
-    /// pasted. `\r\n` is one Return.
+    /// pasted. `\r\n` is one Return. Characters typed with Shift
+    /// (`needsShift`) have Shift held around them, once for a run of them.
     public static func strokes(for text: String) -> [(keysym: UInt32, down: Bool)] {
-        text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars.flatMap { scalar -> [(keysym: UInt32, down: Bool)] in
+        var strokes: [(keysym: UInt32, down: Bool)] = []
+        var shiftHeld = false
+        for scalar in text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars {
             // Controls with no key of their own are dropped.
-            if scalar.value < 0x20, ![0x09, 0x0A, 0x0D, 0x08, 0x1B].contains(scalar.value) { return [] }
+            if scalar.value < 0x20, ![0x09, 0x0A, 0x0D, 0x08, 0x1B].contains(scalar.value) { continue }
             let sym = Self.keysym(for: scalar)
-            return [(sym, true), (sym, false)]
+            let needs = needsShift(sym)
+            if needs != shiftHeld {
+                strokes.append((Self.shift, needs))
+                shiftHeld = needs
+            }
+            strokes.append((sym, true))
+            strokes.append((sym, false))
         }
+        if shiftHeld { strokes.append((Self.shift, false)) }
+        return strokes
     }
 }
 

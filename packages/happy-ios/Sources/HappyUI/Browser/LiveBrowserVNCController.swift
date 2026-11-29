@@ -72,7 +72,7 @@ final class LiveBrowserVNCController: UIViewController {
     var inputEnabled = true { didSet { if inputEnabled != oldValue { applyInput() } } }
     /// The key Paste holds with V, and the key row's ⌘: Ctrl for the
     /// browser (Linux), Super for a Mac's desktop, whose server reads it as ⌘.
-    var commandKeysym: UInt32 = VNCKeys.control
+    var commandKeysym: UInt32 = VNCKeys.control { didSet { screen.commandKeysym = commandKeysym } } // addons: a hardware ⌘ too
     /// The remote framebuffer's size, once connected.
     private(set) var desktopSize: CGSize?
     /// Reads the state now: whether the page's focus is in a field, nil
@@ -198,15 +198,15 @@ final class LiveBrowserVNCController: UIViewController {
             self.client?.pointer(events)
         }
         screen.sendKey = { [weak self] keysym, modifiers in
-            guard let self, self.inputEnabled else { return }
+            guard let self, self.inputEnabled else { self?.viewOnlyInputDropped(); return } // addons: says how to take control
             self.client?.tap(keysym, modifiers: modifiers)
         }
         screen.sendText = { [weak self] text in
-            guard let self, self.inputEnabled else { return }
+            guard let self, self.inputEnabled else { self?.viewOnlyInputDropped(); return } // addons: says how to take control
             self.client?.type(text)
         }
         screen.onPaste = { [weak self] in
-            guard let self, self.inputEnabled else { return }
+            guard let self, self.inputEnabled else { self?.viewOnlyInputDropped(); return } // addons: says how to take control
             self.paste()
         }
         screen.onArmedChange = { [weak self] in self?.keyRow.update() }
@@ -248,8 +248,14 @@ final class LiveBrowserVNCController: UIViewController {
         pasteItem.accessibilityLabel = S.paste
         pasteItem.accessibilityIdentifier = "live-browser-vnc-paste"
         pasteItem.menu = UIMenu(children: [
-            UIAction(title: S.paste, subtitle: S.pasteDetail, image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in self?.paste() },
-            UIAction(title: S.typeClipboard, subtitle: S.typeClipboardDetail, image: UIImage(systemName: "keyboard.badge.ellipsis")) { [weak self] _ in self?.typeClipboard() },
+            UIAction(title: S.paste, subtitle: S.pasteDetail, image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
+                if self?.viewOnlyBarButtonBlocked() == true { return } // addons: says how to take control
+                self?.paste()
+            },
+            UIAction(title: S.typeClipboard, subtitle: S.typeClipboardDetail, image: UIImage(systemName: "keyboard.badge.ellipsis")) { [weak self] _ in
+                if self?.viewOnlyBarButtonBlocked() == true { return } // addons: says how to take control
+                self?.typeClipboard()
+            },
         ])
         pasteItem.primaryAction = nil
 
@@ -301,6 +307,7 @@ final class LiveBrowserVNCController: UIViewController {
     private func applyInput() {
         guard isViewLoaded else { return }
         for item in [keyboardItem, pasteItem, trackpadItem, rightClickItem] { item.isEnabled = inputEnabled }
+        defer { viewOnlyKeepsTappable([keyboardItem, pasteItem, trackpadItem, rightClickItem]) } // addons: view only, they say how to take control
         guard !inputEnabled else { return }
         keyboardFollowsFocus = false
         if screen.isFirstResponder { screen.showsKeyboard = false }
@@ -317,6 +324,7 @@ final class LiveBrowserVNCController: UIViewController {
     /// Right click arms the next tap: it right-clicks where it lands (as
     /// a trackpad, at the pointer), once. Tapped again, it is called off.
     private func toggleRightClick() {
+        if viewOnlyBarButtonBlocked() { return } // addons: says how to take control
         let armed = !screen.rightClickArmed
         screen.rightClickArmed = armed
         showRightClick(armed: armed)
@@ -331,6 +339,7 @@ final class LiveBrowserVNCController: UIViewController {
     }
 
     private func toggleKeyboard() {
+        if viewOnlyBarButtonBlocked() { return } // addons: says how to take control
         keyboardFollowsFocus = false
         if screen.isFirstResponder {
             screen.showsKeyboard = false
@@ -393,6 +402,7 @@ final class LiveBrowserVNCController: UIViewController {
     /// moment later whether the click put the focus in a field (and again,
     /// a little later, for a page slow to move it).
     private func screenTapped() {
+        if !inputEnabled { viewOnlyInputDropped() } // addons: says how to take control
         claimKeys()
         guard readFocus != nil else { return }
         focusCheck?.cancel()
@@ -432,6 +442,7 @@ final class LiveBrowserVNCController: UIViewController {
     }
 
     private func toggleTrackpad() {
+        if viewOnlyBarButtonBlocked() { return } // addons: says how to take control
         screen.setTrackpad(!screen.trackpad)
         trackpadItem.isSelected = screen.trackpad
         say(screen.trackpad ? Strings.LiveBrowser.Viewer.trackpadOn : Strings.LiveBrowser.Viewer.touchOn)
@@ -498,7 +509,7 @@ final class LiveBrowserVNCController: UIViewController {
         say(Strings.LiveBrowser.Viewer.copied)
     }
 
-    private func say(_ text: String) {
+    func say(_ text: String) {
         toastClear?.cancel()
         toast.text = "  \(text)  "
         toast.isHidden = false

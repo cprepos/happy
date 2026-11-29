@@ -647,8 +647,10 @@ final class VNCClientTests: XCTestCase {
         let run = Task { try await client.run(password: "") { _ in } }
         wire.feed(Array("RFB 003.008\n".utf8) + [1, 1] + u32(0) + serverInit(2, 1))
         try await until("set up") { wire.writes.count >= 4 }
-        client.type("a\n")
+        client.type("aB\n")
         let typed = RFBMessage.key(0x61, down: true) + RFBMessage.key(0x61, down: false)
+            + RFBMessage.key(VNCKeys.shift, down: true) + RFBMessage.key(0x42, down: true) + RFBMessage.key(0x42, down: false)
+            + RFBMessage.key(VNCKeys.shift, down: false)
             + RFBMessage.key(VNCKeys.returnKey, down: true) + RFBMessage.key(VNCKeys.returnKey, down: false)
         try await until("typed") { wire.writes.last == typed }
         await client.close()
@@ -724,6 +726,25 @@ final class VNCPointerTests: XCTestCase {
         let strokes = VNCKeys.strokes(for: "a\r\nb\u{1}")
         XCTAssertEqual(strokes.map(\.keysym), [0x61, 0x61, VNCKeys.returnKey, VNCKeys.returnKey, 0x62, 0x62])
         XCTAssertEqual(strokes.map(\.down), [true, false, true, false, true, false])
+    }
+
+    /// Capitals and shifted symbols go with Shift held (a Mac's server
+    /// takes the case from the modifiers), once for a run of them.
+    func testShiftedCharactersHoldShift() {
+        let shift = VNCKeys.shift
+        let strokes = VNCKeys.strokes(for: "aB!c")
+        XCTAssertEqual(strokes.map(\.keysym), [0x61, 0x61, shift, 0x42, 0x42, 0x21, 0x21, shift, 0x63, 0x63])
+        XCTAssertEqual(strokes.map(\.down), [true, false, true, true, false, true, false, false, true, false])
+        // Shift is let go at the end, and around a key that takes none.
+        let ending = VNCKeys.strokes(for: "P@\n?")
+        XCTAssertEqual(ending.map(\.keysym), [shift, 0x50, 0x50, 0x40, 0x40, shift, VNCKeys.returnKey, VNCKeys.returnKey, shift, 0x3F, 0x3F, shift])
+        XCTAssertEqual(ending.map(\.down), [true, true, false, true, false, false, true, false, true, true, false, false])
+        for character in "ABCXYZ~!@#$%^&*()_+{}|:\"<>?".unicodeScalars {
+            XCTAssertTrue(VNCKeys.needsShift(VNCKeys.keysym(for: character)), "\(character)")
+        }
+        for character in "abz019`-=[]\\;',./ \u{E9}".unicodeScalars {
+            XCTAssertFalse(VNCKeys.needsShift(VNCKeys.keysym(for: character)), "\(character)")
+        }
     }
 }
 

@@ -17,6 +17,7 @@ extension Strings {
         static let viewOnly = "View only"
         static let controlOn = "You have control"
         static let controlOff = "View only: taps and keys aren’t sent"
+        static let takeControlHint = "Tap Take control to use the keyboard and mouse"
         static let forgetPassword = "Forget password"
         static let forgotten = "Password forgotten"
         static let reconnect = "Reconnect"

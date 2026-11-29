@@ -55,6 +55,9 @@ final class LiveBrowserVNCView: UIView, UIGestureRecognizerDelegate {
     var onRightClickUsed: (() -> Void)?
     /// It stopped being the first responder.
     var onResigned: (() -> Void)?
+    /// What a hardware ⌘ holds: Ctrl for the browser (Linux), the
+    /// controller's `commandKeysym` (Super for a Mac's desktop) otherwise.
+    var commandKeysym: UInt32 = VNCKeys.control
 
     private(set) var viewport = VNCViewport(bounds: .zero, content: CGSize(width: 1920, height: 1200))
     private(set) var pointer = VNCPointer(width: 1920, height: 1200)
@@ -398,9 +401,11 @@ final class LiveBrowserVNCView: UIView, UIGestureRecognizerDelegate {
         onArmedChange?()
     }
 
-    /// A key from the row or the keyboard, with what's armed held around it.
+    /// A key from the row or the keyboard, with what's armed held around
+    /// it, and Shift for a character typed with it (`VNCKeys.needsShift`).
     func press(_ keysym: UInt32) {
-        let modifiers = armed
+        var modifiers = armed
+        if VNCKeys.needsShift(keysym), !modifiers.contains(VNCKeys.shift) { modifiers.append(VNCKeys.shift) }
         if !armed.isEmpty { armed = []; onArmedChange?() }
         sendKey?(keysym, modifiers)
     }
@@ -441,7 +446,7 @@ final class LiveBrowserVNCView: UIView, UIGestureRecognizerDelegate {
         for press in presses {
             guard let key = press.key, let mapped = Self.keysym(key) else { unhandled.insert(press); continue }
             if key.modifierFlags.contains(.command), key.charactersIgnoringModifiers.lowercased() == "v" { onPaste?(); continue }
-            let modifiers = Self.modifiers(key.modifierFlags, printable: mapped.printable)
+            let modifiers = Self.modifiers(key.modifierFlags, keysym: mapped.keysym, printable: mapped.printable, command: commandKeysym)
             sendKey?(mapped.keysym, modifiers)
             hardwareHeld[key.keyCode] = (mapped.keysym, modifiers)
         }
@@ -481,14 +486,18 @@ final class LiveBrowserVNCView: UIView, UIGestureRecognizerDelegate {
         return (VNCKeys.keysym(for: shown), true)
     }
 
-    /// The modifiers a hardware key holds: ⌘ as Ctrl, since the remote
-    /// browser runs on Linux. Shift goes for named keys only: a printable
-    /// key's character is already shifted.
-    static func modifiers(_ flags: UIKeyModifierFlags, printable: Bool) -> [UInt32] {
+    /// The modifiers a hardware key holds: ⌘ as `command` (Ctrl, since
+    /// the remote browser runs on Linux; Super for a Mac's desktop). Shift
+    /// goes whenever it is down, and for a printable key whose character
+    /// is typed with it (Caps Lock's capitals): a server that turns
+    /// keysyms into key codes (a Mac's) takes the case from it, and an X
+    /// server takes the shifted keysym with Shift held.
+    static func modifiers(_ flags: UIKeyModifierFlags, keysym: UInt32, printable: Bool, command: UInt32 = VNCKeys.control) -> [UInt32] {
         var held: [UInt32] = []
-        if flags.contains(.control) || flags.contains(.command) { held.append(VNCKeys.control) }
+        if flags.contains(.control) { held.append(VNCKeys.control) }
+        if flags.contains(.command), !held.contains(command) { held.append(command) }
         if flags.contains(.alternate) { held.append(VNCKeys.alt) }
-        if flags.contains(.shift), !printable { held.append(VNCKeys.shift) }
+        if flags.contains(.shift) || (printable && VNCKeys.needsShift(keysym)) { held.append(VNCKeys.shift) }
         return held
     }
 }
