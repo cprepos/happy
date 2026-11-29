@@ -632,6 +632,42 @@ check_agentgateway() {
     ready "$1" "$(/usr/local/bin/agentgateway --version 2>/dev/null | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -1)" "$(iso "$started")" "$h" "$st" "$note"
 }
 
+# --- happy-filler (its own account, a reviewed release in /srv/happy-filler; never installed here)
+# The gate: the installed release must hold the filler code this checkout has. If not, it is NOT
+# READY with the exact install command for a person to run after review; nothing is installed.
+FILLER_PATH=browser-stack/browser/filler
+FILLER_URL=http://127.0.0.1:6091/healthz
+filler_state() { # sets frel fhead fdiff (empty: the same code)
+    frel="$(cat /srv/happy-filler/current/COMMIT 2>/dev/null || true)"
+    fhead="$(git -C "$SRC" rev-parse HEAD)"
+    fdiff=""
+    if [ -z "$frel" ]; then fdiff="no installed release (/srv/happy-filler/current/COMMIT)"
+    elif ! git -C "$SRC" cat-file -e "$frel^{commit}" 2>/dev/null; then fdiff="the installed release ${frel:0:12} is not in this checkout"
+    elif ! git -C "$SRC" diff --quiet "$frel" "$fhead" -- "$FILLER_PATH"; then fdiff="$FILLER_PATH changed between the installed release ${frel:0:12} and HEAD ${fhead:0:12}"; fi
+    if [ -n "$(git -C "$SRC" status --porcelain -- "$FILLER_PATH")" ]; then
+        fdiff="${fdiff:+$fdiff; }$FILLER_PATH has uncommitted changes (commit them first)"
+    fi
+}
+filler_cmd() { echo "su - happy-filler; make -C $SELFHOST filler-install COMMIT=$fhead   (after reviewing git diff ${frel:-<none>} $fhead -- $FILLER_PATH)"; }
+restart_filler_gate() {
+    local frel fhead fdiff
+    filler_state
+    if [ -n "$fdiff" ]; then notready happy-filler "review gate: $fdiff; install it by hand: $(filler_cmd)"; return 0; fi
+    if http_ok "$FILLER_URL" 3; then say "  happy-filler: release ${frel:0:12} has this checkout's filler code; GET /healthz ok (nothing to install)"
+    else notready happy-filler "GET $FILLER_URL failed (release ${frel:0:12}); see make filler-status"; fi
+}
+check_filler() {
+    local frel fhead fdiff h st=OK note="" body pid started=""
+    filler_state
+    body="$(curl -fsS --max-time 3 "$FILLER_URL" 2>/dev/null || true)"
+    case "$body" in *'"ok":true'*'"unlocked":true'*) h="/healthz ok, unlocked" ;; *'"ok":true'*) h="/healthz ok, LOCKED"; st="NOT READY"; note="locked: make filler-up as happy-filler" ;; *) h="/healthz failed"; st="NOT READY"; note="not answering" ;; esac
+    pid="$(ss -ltnpH '( sport = :6091 )' 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1)"
+    [ -z "$pid" ] || started="$(pid_epoch "$pid" || true)"
+    if [ -n "$fdiff" ]; then st="NOT READY"; note="$fdiff; $(filler_cmd)"; fi
+    [ -n "$note" ] || note="release ${frel:0:12} = HEAD for $FILLER_PATH"
+    ready "$1" "${frel:0:12}" "$(iso "$started")" "$h" "$st" "$note"
+}
+
 # ============================================================================================
 # A Mac node: the voice jobs.
 # ============================================================================================
