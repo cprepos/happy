@@ -22,6 +22,9 @@
 #   make hive-relaunch-chats CONFIRM=1
 #                                    SIGTERM each idle chat still on older code and resume it in
 #                                    place with resume-happy-session; never HIVE_PROTECT's session
+#   make update-all                  all three in one go on NODES: hive-rollout DRY_RUN=0
+#                                    HIVE_UNSTAMPED_OK=1, hive-repoint and hive-relaunch-chats with
+#                                    CONFIRM=1, then hive-status. Stops at the first failure.
 #
 # Variables: NODES (default "prep-air prep-max"), DRY_RUN, SWITCH, CHATS, CONFIRM, HIVE_PROTECT,
 # HIVE_UNSTAMPED_OK=1 (roll out the hive's tree without a stamp), HIVE_SCOPE / HIVE_EXCLUDE (what
@@ -37,7 +40,7 @@ CHATS ?= 0
 CONFIRM ?= 0
 HIVE_VARS = NODES="$(NODES)" DRY_RUN="$(DRY_RUN)" SWITCH="$(SWITCH)" CHATS="$(CHATS)" CONFIRM="$(CONFIRM)"
 
-.PHONY: hive-status hive-snapshot hive-build hive-rollout hive-repoint hive-relaunch-chats
+.PHONY: hive-status hive-snapshot hive-build hive-rollout hive-repoint hive-relaunch-chats update-all
 
 hive-status:
 	@$(HIVE_VARS) $(HIVE_SH) status
@@ -56,3 +59,9 @@ hive-repoint:
 
 hive-relaunch-chats:
 	@$(HIVE_VARS) $(HIVE_SH) relaunch
+
+update-all:
+	@NODES="$(NODES)" DRY_RUN=0 SWITCH=1 CHATS=0 CONFIRM=0 HIVE_UNSTAMPED_OK=1 $(HIVE_SH) rollout
+	@NODES="$(NODES)" DRY_RUN=0 SWITCH=1 CHATS=0 CONFIRM=1 $(HIVE_SH) repoint
+	@NODES="$(NODES)" DRY_RUN=0 SWITCH=1 CHATS=0 CONFIRM=1 $(HIVE_SH) relaunch
+	@NODES="$(NODES)" $(HIVE_SH) status
