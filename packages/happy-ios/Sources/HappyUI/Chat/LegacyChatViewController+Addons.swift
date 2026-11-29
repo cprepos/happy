@@ -48,12 +48,15 @@ extension LegacyChatViewController {
         let dock = LiveBrowserDock(host: self, chatKey: "session.\(chatId)")
         dock.onLayoutChange = { [weak self] in
             self?.measureLiveBrowserLine()
+            self?.refreshMiniChooser()
             self?.view.setNeedsLayout()
         }
         // The full screen's wait bar shows the chat where it is answered.
         dock.onShowWait = { [weak self] in self?.scrollToNewest() }
         let made = LegacyChatLiveBrowser(dock: dock)
         objc_setAssociatedObject(self, &Self.liveBrowserKey, made, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        // One mini player at a time: the browser's or the desktop's.
+        shareMiniSlot(with: dock)
         return made
     }
 
@@ -71,6 +74,7 @@ extension LegacyChatViewController {
     /// watched so the chat routes again when they change.
     func liveBrowserWillAppear() {
         liveDock.setOnScreen(true)
+        desktopDock.setOnScreen(true)
         routeLiveBrowser()
         if liveBrowser.computersObservation == nil {
             liveBrowser.computersObservation = context.account.observeAccounts { [weak self] _ in
@@ -80,13 +84,19 @@ extension LegacyChatViewController {
         }
     }
 
-    /// Off screen: the dock stops, and gives control back when closed.
+    /// Off screen: the dock stops, and gives control back when closed. The
+    /// desktop stays on while its full screen covers the chat, pauses
+    /// otherwise, and disconnects when the chat closes.
     func liveBrowserDidDisappear() {
         liveDock.setOnScreen(false)
+        desktopDock.setOnScreen(desktopDock.showsFullScreen)
         liveBrowser.computersObservation?.cancel()
         liveBrowser.computersObservation = nil
         // Closed, not covered: control taken here goes back.
-        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true { liveDock.hostClosed() }
+        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
+            liveDock.hostClosed()
+            desktopDock.hostClosed()
+        }
     }
 
     /// What the screen's layout gets of the red line: the composer's card it
@@ -106,7 +116,9 @@ extension LegacyChatViewController {
         if let session = shown as? SessionComposerView {
             let anchor = session.liveBrowserAnchor
             let card = session.convert(anchor.card, to: view)
-            liveDock.layoutPlayer(card: card, anchor: session.convert(CGPoint(x: 0, y: anchor.top), to: view).y)
+            let top = session.convert(CGPoint(x: 0, y: anchor.top), to: view).y
+            liveDock.layoutPlayer(card: card, anchor: top)
+            desktopDock.layoutPlayer(card: card, anchor: top)
         }
     }
 
@@ -143,6 +155,7 @@ extension LegacyChatViewController {
     func routeLiveBrowser() {
         guard !isComposing, let record = session.record else { return }
         liveDock.route(.session(record), through: .machine(account, context: context, box: liveBrowser.transcriptLink?.box))
+        refreshDesktopAvailability()
     }
 
     // MARK: Links

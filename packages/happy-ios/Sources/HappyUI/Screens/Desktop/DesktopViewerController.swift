@@ -26,8 +26,8 @@ struct DesktopRoute: Sendable {
 /// framebuffer (a Mac shows all its displays in one) zoom to theirs.
 @MainActor
 final class DesktopViewerController: UIViewController {
-    private let machineId: String
-    private let machineName: String
+    let machineId: String
+    let machineName: String
     private let actions: MachineActions
     private let routes: [DesktopRoute]
     private let passwords: ScreenPasswordStore
@@ -36,6 +36,25 @@ final class DesktopViewerController: UIViewController {
     /// A password typed for this connection, kept once the server takes it.
     private var typedPassword: String?
     let viewer: LiveBrowserVNCController
+
+    // Addons: the chat's desktop mini player (`DesktopDock`) docks this
+    // viewer. Docked, Done minimizes to the mini instead of stopping, and
+    // the ⋯ menu disconnects.
+    /// Set by the dock: the viewer is docked, and Done calls this.
+    var minimize: (() -> Void)? { didSet { if isViewLoaded { refreshChrome() } } }
+    /// Docked, the ⋯ menu's Disconnect calls this.
+    var onDisconnect: (() -> Void)? { didSet { if isViewLoaded { refreshChrome() } } }
+    /// Called by the registry after it stopped this viewer (Move it here).
+    var onClosed: (() -> Void)?
+    /// The registry's `bringForward` calls this first when it is set.
+    var onBringForward: (() -> Void)?
+    /// Docked: the full screen went away (Minimize, or a swipe down).
+    var onMinimized: (() -> Void)?
+    var isDocked: Bool { minimize != nil }
+    /// The current display's name.
+    var displayName: String { current.name }
+    /// A password prompt waiting for the viewer to be on screen (`wrong`).
+    private var pendingPassword: Bool?
 
     private lazy var controlItem = UIBarButtonItem(title: Strings.Desktop.takeControl, image: nil, primaryAction: UIAction { [weak self] _ in self?.toggleControl() }, menu: nil)
     private lazy var displaysItem = UIBarButtonItem(title: nil, image: UIImage(systemName: "rectangle.on.rectangle"), primaryAction: nil, menu: nil)
@@ -117,7 +136,6 @@ final class DesktopViewerController: UIViewController {
         viewer.didMove(toParent: self)
         installSecrets(machineId: machineId) // addons: device secret key button and paste guard
 
-        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.close() })
         controlItem.accessibilityIdentifier = "desktop-viewer-control"
         displaysItem.accessibilityLabel = S.displaySwitcher
         displaysItem.accessibilityIdentifier = "desktop-viewer-displays"
@@ -130,6 +148,7 @@ final class DesktopViewerController: UIViewController {
     private func refreshChrome() {
         typealias S = Strings.Desktop
         title = screens.count > 1 ? "\(machineName) · \(current.name)" : machineName
+        navigationItem.leftBarButtonItem = closeItem()
         controlItem.title = viewer.inputEnabled ? S.viewOnly : S.takeControl
         controlItem.style = viewer.inputEnabled ? .plain : .done
         var items = [controlItem]
@@ -147,7 +166,25 @@ final class DesktopViewerController: UIViewController {
                 self?.forgetPassword()
             })
         }
-        viewer.extraMoreActions = [UIMenu(options: .displayInline, children: more)]
+        var menus = [UIMenu(options: .displayInline, children: more)]
+        if isDocked {
+            menus.append(UIMenu(options: .displayInline, children: [
+                UIAction(title: S.disconnect, image: UIImage(systemName: "xmark.circle"), attributes: .destructive) { [weak self] _ in
+                    self?.onDisconnect?()
+                },
+            ]))
+        }
+        viewer.extraMoreActions = menus
+    }
+
+    /// Done, or docked, Minimize (it goes to the mini player).
+    private func closeItem() -> UIBarButtonItem {
+        let action = UIAction { [weak self] _ in self?.close() }
+        guard isDocked else { return UIBarButtonItem(systemItem: .done, primaryAction: action) }
+        let item = UIBarButtonItem(title: nil, image: UIImage(systemName: "chevron.down"), primaryAction: action, menu: nil)
+        item.accessibilityLabel = Strings.Desktop.minimize
+        item.accessibilityIdentifier = "desktop-viewer-minimize"
+        return item
     }
 
     private func displaysMenu() -> UIMenu {
@@ -172,8 +209,44 @@ final class DesktopViewerController: UIViewController {
     }
 
     private func close() {
+        if isDocked {
+            minimize?()
+            return
+        }
         viewer.stop()
         dismiss(animated: true)
+    }
+
+    // MARK: Docked
+
+    /// Gone to the mini player: view only, the keyboard down.
+    func minimized() {
+        viewer.inputEnabled = false
+        viewer.screen.resignFirstResponder()
+        view.endEditing(true)
+        refreshChrome()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // It may have connected while it wasn't in a window.
+        if sharing(current).count > 1 { showCurrentRegion() }
+        if let wrong = pendingPassword {
+            pendingPassword = nil
+            askPassword(wrong: wrong)
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isDocked, navigationController?.isBeingDismissed == true { onMinimized?() }
+    }
+
+    /// The current display's part of a shared framebuffer, in framebuffer
+    /// pixels; nil for the whole frame.
+    var shownRegion: CGRect? {
+        guard let size = viewer.desktopSize else { return nil }
+        return ScreenLayout.regions(sharing(current), framebuffer: size)?[current.id]
     }
 
     // MARK: Displays
@@ -248,6 +321,12 @@ final class DesktopViewerController: UIViewController {
     }
 
     private func askPassword(wrong: Bool) {
+        // Docked in the mini: full screen first, then the prompt.
+        if isDocked, viewIfLoaded?.window == nil {
+            pendingPassword = wrong
+            onBringForward?()
+            return
+        }
         Self.askPassword(from: self, name: machineName, wrong: wrong) { [weak self] password in
             guard let self else { return }
             guard let password else { return }

@@ -166,6 +166,7 @@ final class DesktopViewerRegistry {
         let navigation = viewer.navigationController
         viewer.viewer.stop()
         for (id, entry) in entries where entry.viewer === viewer { entries[id] = nil }
+        viewer.onClosed?() // a chat's mini player lets it go
         let shown: UIViewController = navigation ?? viewer
         guard let presenting = shown.presentingViewController else { return then() }
         presenting.dismiss(animated: true) { then() }
@@ -173,6 +174,7 @@ final class DesktopViewerRegistry {
 
     /// The owner's viewer, shown again if it isn't on screen.
     func bringForward(_ viewer: DesktopViewerController, from presenter: UIViewController) {
+        if let forward = viewer.onBringForward { return forward() } // a chat's mini player opens it full screen
         let shown: UIViewController = viewer.navigationController ?? viewer
         guard shown.viewIfLoaded?.window == nil, shown.presentingViewController == nil else { return }
         Self.top(of: presenter).present(shown, animated: true)

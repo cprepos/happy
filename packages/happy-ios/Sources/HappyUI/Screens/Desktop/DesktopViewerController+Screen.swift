@@ -11,9 +11,11 @@ extension UIViewController {
     /// main display, exactly as `openDesktop(machine:session:context:)`
     /// does. A machine that shares no display says so. `owner` is the chat
     /// it opens for (`DesktopViewerRegistry`), else the one up from here.
-    func openDesktop(machine: MachineRecord, session: AccountSession, context: AppContext, screenId: String?, owner: String? = nil) {
+    /// For a chat, the chat's desktop dock (`DesktopDock`) takes it: full
+    /// screen, or with `mini`, straight to the mini player.
+    func openDesktop(machine: MachineRecord, session: AccountSession, context: AppContext, screenId: String?, owner: String? = nil, mini: Bool = false) {
         let owner = owner ?? DesktopViewerRegistry.owner(of: self) // addons: one viewer per machine
-        let reopen: @MainActor () -> Void = { [weak self] in self?.openDesktop(machine: machine, session: session, context: context, screenId: screenId, owner: owner) }
+        let reopen: @MainActor () -> Void = { [weak self] in self?.openDesktop(machine: machine, session: session, context: context, screenId: screenId, owner: owner, mini: mini) }
         if DesktopViewerRegistry.shared.gate(machineId: machine.id, owner: owner, from: self, reopen: reopen) { return } // addons
         let screens = MachineScreens.parse(machine.metadata)
         guard let screen = screens.first(where: { $0.id == screenId }) ?? MachineScreens.opening(screens) else {
@@ -45,6 +47,9 @@ extension UIViewController {
             DesktopViewerRegistry.shared.claim(viewer, machineId: machine.id, owner: owner) // addons
             let navigation = UINavigationController(rootViewController: viewer)
             navigation.modalPresentationStyle = .fullScreen
+            if owner.hasPrefix("chat:"), let dock = DesktopDock.find(from: self) { // addons: the chat's mini player
+                return dock.adopt(viewer, navigation: navigation, expanded: !mini)
+            }
             self.present(navigation, animated: true)
         }
         if screen.auth == .unauthenticated { return show("", false) }

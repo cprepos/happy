@@ -21,6 +21,11 @@ extension Strings {
         static let forgetPassword = "Forget password"
         static let forgotten = "Password forgotten"
         static let reconnect = "Reconnect"
+        static let minimize = "Minimize"
+        static let disconnect = "Disconnect"
+        static let paused = "Paused"
+        static let showDesktop = "Show desktop"
+        static let miniPlayer = "Desktop mini player"
 
         static let connecting = "Connecting to the desktop…"
         static let reconnecting = "Connection lost — reconnecting…"

@@ -869,7 +869,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
             keyboardMovesInset: ultraKeyboard != nil
         ))
         list.setLayoutFrame(screen.list)
-        list.setEdgeInsets(newest: screen.newestEdgeInset, oldest: screen.oldestEdgeInset + liveDock.topInset(in: view), keyboard: keyboard) // addons: clears the phone's docked player
+        list.setEdgeInsets(newest: screen.newestEdgeInset, oldest: screen.oldestEdgeInset + playersTopInset(in: view), keyboard: keyboard) // addons: clears the phone's docked player
         headerScrim.setLayoutFrame(screen.headerScrim)
         if let frame = screen.headerAccessory, !tabStrip.isHidden {
             tabStrip.maxWidth = ContentWidth.headerMaxWidth
@@ -943,7 +943,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
     }
 
     /// What rides the dock: placed by the keyboard, so carried with it.
-    private var dockRiders: [UIView] { [dock, scrollButton, scrim, placeholder] + liveDock.riders } // addons
+    private var dockRiders: [UIView] { [dock, scrollButton, scrim, placeholder] + playerRiders } // addons
 
     /// UltraList's keyboard moved: the screen takes its new layout at once,
     /// and what rides the dock is carried there from where it is drawn now,
@@ -1067,7 +1067,7 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
     /// At the right only Compose, a glass circle as Back is: the session's
     /// permission mode and details are on its profile, which the title opens.
     private var composeItems: [UIBarButtonItem] {
-        HeaderBar.trailing([.compose: HeaderBar.composeItem { [weak self] in self?.compose() }, .call: voiceCallItem]) // addons: the relay voice's phone
+        HeaderBar.trailing([.compose: HeaderBar.composeItem { [weak self] in self?.compose() }, .call: voiceCallItem]) + desktopHeaderItems // addons: the relay voice's phone, the desktop
     }
 
     /// The name as the header says it (`updateHeader`).

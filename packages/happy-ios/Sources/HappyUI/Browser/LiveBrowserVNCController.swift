@@ -97,6 +97,9 @@ final class LiveBrowserVNCController: UIViewController {
     private var generation = 0
     private(set) var connected = false
     private(set) var stopped = false
+    /// The connection is dropped for now (`suspend()`), not for good:
+    /// `resume()` opens it again.
+    private(set) var isSuspended = false // addons: the desktop mini player pauses
     /// What the browser last put on its clipboard; copied to this device's
     /// only when Copy is tapped.
     private(set) var serverClipboard: String?
@@ -524,12 +527,13 @@ final class LiveBrowserVNCController: UIViewController {
         status.text = text
         statusBox.isHidden = text == nil
         if busy { spinner.startAnimating() } else { spinner.stopAnimating() }
+        mirrorShow(status: text, busy: busy) // addons: the desktop mini player's status
     }
 
     // MARK: The connection
 
     func start() {
-        guard session == nil, !stopped else { return }
+        guard session == nil, !stopped, !isSuspended else { return } // addons: not while suspended
         let generation = self.generation
         session = Task { [weak self] in await self?.runConnection(generation) }
     }
@@ -555,9 +559,37 @@ final class LiveBrowserVNCController: UIViewController {
             self.client = nil
             Task { await client.close() }
         }
-        guard isViewLoaded else { return }
+        guard isViewLoaded, !isSuspended else { return } // addons: suspended, `resume()` connects
         show(status: texts.connecting, busy: true)
         start()
+    }
+
+    /// The connection goes for now, not for good (the desktop mini player
+    /// off screen): the last frame stays, the status says it is paused,
+    /// and nothing reconnects until `resume()`.
+    func suspend() {
+        guard !stopped, !isSuspended else { return }
+        isSuspended = true
+        // Events from the dropped client, and its retry loop, stop here.
+        generation += 1
+        focusCheck?.cancel()
+        focusCheck = nil
+        screen.stopGlide()
+        session?.cancel()
+        session = nil
+        connected = false
+        if let client {
+            self.client = nil
+            Task { await client.close() }
+        }
+        show(status: Strings.Desktop.paused, busy: false)
+    }
+
+    /// Back from `suspend()`: the same target, connected again.
+    func resume() {
+        guard isSuspended, !stopped else { return }
+        isSuspended = false
+        restart()
     }
 
     /// The connection goes, for good: released, or the page left.
@@ -631,6 +663,7 @@ final class LiveBrowserVNCController: UIViewController {
     private func draw(_ image: VNCImage, _ generation: Int) {
         guard generation == self.generation else { return }
         screen.show(image)
+        mirrorFrame(image) // addons: the desktop mini player's picture
     }
 
     private func handle(_ event: VNCEvent, _ generation: Int) {
