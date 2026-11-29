@@ -463,7 +463,7 @@ step_status() {
 write_summary() { # write_summary EXIT_CODE
     local f="$UPDATE_DIR/runs/$RUN_ID.json"
     RC="$1" RUN_ID="$RUN_ID" RUN_LOG="$RUN_LOG" DRY="$DRY_RUN" FAILED="${FAILED_STEP:-}" BUILD_ID="${BUILD_ID:-}" \
-    STEPS="${STEPS_DONE[*]:-}" HOSTS="$HIVE_HOST $NODES" SELF_ON="$SELF" SELF_LOG="$SELF_LOG" \
+    STEPS="${STEPS_DONE[*]:-}" HOSTS="$HIVE_HOST $NODES" SELF_ON="$SELF" SELF_LOG="$SELF_LOG" SELF_PIDS="${HIVE_SELF_PIDS:-}" \
     STATUS_JSONL="$UPDATE_DIR/runs/$RUN_ID.status.jsonl" RELAUNCH_OUT="$UPDATE_DIR/runs/$RUN_ID.relaunch.out" node -e '
         const fs = require("fs"), e = process.env;
         const tagged = (f, tag) => { try { return fs.readFileSync(f, "utf8").split("\n").filter((l) => l.startsWith(tag)).map((l) => JSON.parse(l.slice(tag.length))); } catch { return []; } };
@@ -476,7 +476,10 @@ write_summary() { # write_summary EXIT_CODE
         } catch {}
         const results = tagged(e.RELAUNCH_OUT, "@@hive-result ");
         const pick = (actions) => results.filter((r) => actions.includes(r.action)).map(({ node, pid, sessionId, path, reason }) => ({ node, pid, sessionId, path, reason: reason || undefined }));
-        const self = tagged(e.RELAUNCH_OUT, "@@hive-self ");
+        // The calling chats: the relaunch step tags them (with their sessions); when it did not
+        // run (an earlier step failed), the pids found at launch still name them.
+        let self = tagged(e.RELAUNCH_OUT, "@@hive-self ");
+        if (!self.length && (e.SELF_PIDS || "").trim()) self = [{ pids: e.SELF_PIDS.trim().split(/\s+/).map(Number), sessions: [] }];
         const ok = e.RC === "0";
         const out = {
             runId: e.RUN_ID, ok, exitCode: Number(e.RC), failedStep: e.FAILED || null, dryRun: e.DRY === "1",
