@@ -90,6 +90,7 @@ stack-down:
 -include voice.mk
 -include cli.mk
 -include vault.mk
+-include hive.mk # addons
 -include $(BROWSER_STACK_DIR)/browser.mk
 -include $(BROWSER_STACK_DIR)/filler.mk
 -include $(BROWSER_STACK_DIR)/register.mk
