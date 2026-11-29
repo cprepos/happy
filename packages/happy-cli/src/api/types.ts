@@ -342,7 +342,7 @@ export type Metadata = {
   archiveReason?: string,
   flavor?: string
   harness?: 'claude-desktop' // addons: the app that owns the agent process; flavor stays 'claude'
-  agentInstanceId?: string // addons: the local happy-agent's id at creation, never updated (src/addons/agentInstance)
+  agentInstanceId?: string // addons: the local happy-agent's id, recorded at creation and backfilled on reconnect when missing, never changed (src/addons/agentInstance)
   desktopHistory?: { before: number } // addons: transcript entries [0, before) not loaded yet (docs/plans/happyify-desktop-sync.md)
   sandbox?: SandboxConfig | null
   dangerouslySkipPermissions?: boolean | null

@@ -38,7 +38,7 @@ import { decodeBase64, encodeBase64 } from '@/api/encryption';
 import type { Session as ApiSession } from '@/api/types';
 import { getProjectPath } from './utils/path';
 import { keepForkedConversationTitle } from '@/addons/claude-desktop/forkTitle'; // addons
-import { localAgentInstanceId } from '@/addons/agentInstance'; // addons
+import { localAgentInstanceId, withAgentInstanceId } from '@/addons/agentInstance'; // addons
 import { readConfiguredClaudeModel } from './utils/claudeSettings';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -300,7 +300,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
     if (reconnectSessionId) {
         session.suppressNextArchiveSignal();
         session.skipExistingMessages();
-        session.updateMetadata((meta) => ({
+        session.updateMetadata((meta) => withAgentInstanceId({ // addons: backfill the id
             ...meta,
             lifecycleState: 'running',
             archivedBy: undefined,

@@ -50,6 +50,7 @@ import { discoverCodexSkillCommands } from './codexSkills';
 import { createCodexRemoteModeState } from './remoteModeState';
 import { happySessionEnv } from '@/utils/happySessionEnv';
 import { consumeSessionScopedEnv } from '@/daemon/sessionEnvironment';
+import { withAgentInstanceId } from '@/addons/agentInstance'; // addons
 import {
     codexGoalActionCapabilities,
     mapCodexGoalEventToAgentGoalStatus,
@@ -231,7 +232,7 @@ export async function runCodex(opts: {
     if (reconnectSessionId) {
         session.suppressNextArchiveSignal();
         session.skipExistingMessages();
-        session.updateMetadata((meta) => ({
+        session.updateMetadata((meta) => withAgentInstanceId({ // addons: backfill the id
             ...meta,
             lifecycleState: 'running',
             archivedBy: undefined,
