@@ -238,7 +238,7 @@ final class HostedHeaderSteadyTests: XCTestCase {
         await sidebar.settle()
         try await Task.sleep(for: .milliseconds(200))
         window.layoutIfNeeded()
-        let switcher = try XCTUnwrap(home.navigationItem.leftBarButtonItem?.customView as? AccountSwitcherButton)
+        let switcher = try XCTUnwrap(home.navigationItem.accountSwitcherItem?.customView as? AccountSwitcherButton) // addons: an iPhone's drawer ☰ leads
         let name = switcher.nameLabel
         /// The switcher's width follows its title; its place doesn't.
         func frames() -> [CGRect] {

@@ -555,7 +555,7 @@ final class ChatFrameSampler: NSObject {
             return view.convert(view.bounds, to: root)
         }
         let title = chat.navigationItem.titleView
-        let compose = chat.navigationItem.rightBarButtonItems?.map(\.accessibilityIdentifier) == ["compose"]
+        let compose = chat.navigationItem.rightBarButtonItems?.map(\.accessibilityIdentifier) == ["voice-call", "compose"] // addons: the relay voice's phone
         let list = HostedChatNavigationTests.subview(ChatListView.self, in: root)
         let dock = HostedChatNavigationTests.subview(ChatDockView.self, in: root)
         let cards = HostedChatNavigationTests.subviews(AgentInputCardView.self, in: root)

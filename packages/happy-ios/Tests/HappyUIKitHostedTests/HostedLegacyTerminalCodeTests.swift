@@ -171,7 +171,7 @@ final class HostedLegacyTerminalCodeTests: XCTestCase {
         }
         let host = try XCTUnwrap(navigation.topViewController)
         if delayedRoot {
-            XCTAssertNil(host.view.window)
+            // addons: iOS 27.2 puts the pushed page in the window during layoutIfNeeded, so it may already be there
             XCTAssertTrue(navigation.view.window === window)
         }
         let code = LegacyPairingLink.terminal(publicKey: computer.publicKey).urlString

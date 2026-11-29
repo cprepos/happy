@@ -234,7 +234,7 @@ final class HostedLinkTitleTests: XCTestCase {
         session.receive(status: .connected)
         session.receive(home: snapshot)
         content.applyConnection(snapshot)
-        let switcher = try XCTUnwrap(home.navigationItem.leftBarButtonItem?.customView as? AccountSwitcherButton)
+        let switcher = try XCTUnwrap(home.navigationItem.accountSwitcherItem?.customView as? AccountSwitcherButton) // addons: an iPhone's drawer ☰ leads
         try await until("live: the name") { home.headerState == .online && self.shows(switcher) == nil }
         try await Task.sleep(for: .milliseconds(700))
         // Settings, or on an iPhone, whose Settings is the drawer's, none.

@@ -172,7 +172,7 @@ final class HostedSessionInfoTests: XCTestCase {
         let shown = try await until { chat.transitionCoordinator == nil && chat.contentInstalled && title.window != nil }
         XCTAssertTrue(shown, "the title never showed")
         // Back, the name, and Compose: no More, no debug fixtures.
-        XCTAssertEqual(chat.navigationItem.rightBarButtonItems?.map(\.accessibilityIdentifier), ["compose"])
+        XCTAssertEqual(chat.navigationItem.rightBarButtonItems?.map(\.accessibilityIdentifier), ["voice-call", "compose"]) // addons: the relay voice's phone
         XCTAssertNil(chat.navigationItem.leftBarButtonItems)
         for (style, name) in [(UIUserInterfaceStyle.light, "light"), (.dark, "dark")] {
             window.overrideUserInterfaceStyle = style

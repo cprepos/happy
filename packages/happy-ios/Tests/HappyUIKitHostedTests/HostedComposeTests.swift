@@ -697,7 +697,7 @@ final class HostedComposeTests: XCTestCase {
         let field = home.search.bar.searchTextField
         let toolbarFrame = field.convert(field.bounds, to: window)
         XCTAssertGreaterThan(toolbarFrame.minY, window.bounds.midY)
-        let selector = try XCTUnwrap(home.navigationItem.leftBarButtonItem?.customView as? AccountSwitcherButton)
+        let selector = try XCTUnwrap(home.navigationItem.accountSwitcherItem?.customView as? AccountSwitcherButton) // addons: an iPhone's drawer ☰ leads
         let name = try XCTUnwrap(Self.subview(StyledLabel.self, in: selector))
         XCTAssertEqual(name.string, "Personal MacBook Pro")
         XCTAssertEqual(name.numberOfLines, 1)
@@ -762,7 +762,8 @@ final class HostedComposeTests: XCTestCase {
         let title = item.titleView as? ChatHeaderView
         XCTAssertEqual(title?.capsule.alpha, shown ? 1 : 0, "the name's capsule", file: file, line: line)
         XCTAssertEqual(title?.accessibilityElementsHidden, !shown, file: file, line: line)
-        XCTAssertEqual(item.rightBarButtonItems?.compactMap(\.accessibilityIdentifier) ?? [], shown ? ["compose"] : [], "Compose", file: file, line: line)
+        let trailing = chat is LegacyChatViewController ? ["voice-call", "compose"] : ["compose"] // addons: a legacy chat's relay voice phone
+        XCTAssertEqual(item.rightBarButtonItems?.compactMap(\.accessibilityIdentifier) ?? [], shown ? trailing : [], "Compose", file: file, line: line) // addons
     }
 
     private func composerCard(in chat: LegacyChatViewController) async throws -> AgentInputCardView {

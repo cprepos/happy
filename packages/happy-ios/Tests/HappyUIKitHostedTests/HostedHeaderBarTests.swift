@@ -99,9 +99,8 @@ final class HostedHeaderBarTests: XCTestCase {
         defer { window.isHidden = true }
         let item = home.navigationItem
         XCTAssertTrue(item.searchController === home.search.controller)
-        XCTAssertEqual(item.leftBarButtonItems?.count, 1)
-        XCTAssertEqual(item.leftBarButtonItem?.customView?.accessibilityIdentifier, "account-switcher")
-        let switcher = try XCTUnwrap(item.leftBarButtonItem?.customView)
+        XCTAssertEqual(item.leftIdentifiers, UINavigationItem.homeLeftIdentifiers) // addons: an iPhone's drawer ☰ leads
+        let switcher = try XCTUnwrap(item.accountSwitcherItem?.customView) // addons
         // The bar gives a custom item 36: the picture must sit inside it.
         for child in switcher.subviews where !child.isHidden {
             XCTAssertTrue(switcher.bounds.contains(child.frame), "\(child) is cut by the bar")
@@ -133,7 +132,7 @@ final class HostedHeaderBarTests: XCTestCase {
             // The header stays as it was: account and settings (an
             // iPhone's call, its settings the drawer's), while search is open.
             let outermost = UIDevice.current.userInterfaceIdiom == .phone ? "voice-call" : "settings"
-            XCTAssertEqual(home.navigationItem.leftBarButtonItem?.customView?.accessibilityIdentifier, "account-switcher")
+            XCTAssertEqual(home.navigationItem.leftIdentifiers, UINavigationItem.homeLeftIdentifiers) // addons: an iPhone's drawer ☰ leads
             XCTAssertEqual(home.navigationItem.rightBarButtonItems?.first?.accessibilityIdentifier, outermost)
             XCTAssertEqual(state(sidebar), before, "opening search moved home")
             let results = try XCTUnwrap(Self.subview(HomeSearchResultsView.self, in: home.view))
@@ -177,7 +176,7 @@ final class HostedHeaderBarTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(600))
             XCTAssertFalse(home.search.isActive)
             XCTAssertFalse(results.showsResults)
-            XCTAssertEqual(home.navigationItem.leftBarButtonItem?.customView?.accessibilityIdentifier, "account-switcher")
+            XCTAssertEqual(home.navigationItem.leftIdentifiers, UINavigationItem.homeLeftIdentifiers) // addons: an iPhone's drawer ☰ leads
             XCTAssertEqual(home.navigationItem.rightBarButtonItems?.first?.accessibilityIdentifier, outermost)
             XCTAssertEqual(state(sidebar), before, "closing search moved home")
             keep(window, "search-closed-\(name)")
@@ -193,7 +192,7 @@ final class HostedHeaderBarTests: XCTestCase {
             try await settle(navigation)
             let chat = try XCTUnwrap(navigation.topViewController as? ChatViewController)
             // Back, the name, and Compose alone: no More menu.
-            XCTAssertEqual(chat.navigationItem.rightBarButtonItems?.map(\.accessibilityIdentifier), ["compose"])
+            XCTAssertEqual(chat.navigationItem.rightBarButtonItems?.filter { !($0 is ViewersBarItem) }.map(\.accessibilityIdentifier), ["compose"]) // addons: upstream's viewers item has no id
             XCTAssertNil(chat.navigationItem.leftBarButtonItems, "Back alone at the left")
             XCTAssertNotNil(chat.navigationItem.rightBarButtonItems?.first?.primaryAction, "Compose composes at a tap")
             // The name and status sit on one capsule of the system's glass,
