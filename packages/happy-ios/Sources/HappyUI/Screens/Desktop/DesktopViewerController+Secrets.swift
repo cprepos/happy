@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import HappyCore
+import HappyStore
 import ObjectiveC
 import UIKit
 
@@ -36,10 +37,59 @@ extension DesktopViewerController {
         }
     }
 
-    /// The flow, into this viewer's display.
+    /// The flow, into this viewer's display. The site is always this
+    /// machine (`vnc://<hostname>`), never the host an agent named; its
+    /// label stays, shown as the agent's words. Typing the password alone
+    /// comes first: a desktop asks for its own password.
     func runSecretFlow(hint: DeviceSecretHint, origin: DeviceSecretOrigin, source: UIBarButtonItem?) async {
         guard !viewer.stopped else { return }
-        await DeviceSecretFlow.run(hint: hint, origin: origin, target: viewer, browserTaint: nil, presenter: self, source: source)
+        var hint = hint
+        hint.host = secretsSite()
+        await DeviceSecretFlow.run(hint: hint, origin: origin, target: viewer, browserTaint: nil, presenter: self, source: source,
+                                   passwordFirst: true)
+    }
+
+    /// `vnc://<hostname>` for this viewer's machine, the URI the user saves
+    /// on that computer's login in their password manager; nil when the
+    /// machine or its hostname isn't known here.
+    private func secretsSite() -> String? {
+        guard let machineId = secretsMachineId,
+              let host = LegacyLinkRoute.host(session: nil, machine: secretsMachineRecord(machineId)),
+              let name = Self.secretsHostname(host)
+        else { return nil }
+        return "vnc://\(name)"
+    }
+
+    /// The machine's record, from the account of a screen that presents
+    /// this viewer (a chat or the machine's screen).
+    private func secretsMachineRecord(_ machineId: String) -> MachineRecord? {
+        var base = presentingViewController
+        while let current = base {
+            var queue: [UIViewController] = [current]
+            while !queue.isEmpty {
+                let each = queue.removeFirst()
+                if each === self { continue }
+                if let hosting = each as? any DeviceSecretFlowHosting,
+                   let machine = try? hosting.deviceSecretAccount.store.machine(id: machineId) {
+                    return machine
+                }
+                queue += each.children
+            }
+            base = current.presentingViewController
+        }
+        return nil
+    }
+
+    /// The bare hostname, lowercased, without `.local` or any domain
+    /// (`Prep-Air.local` gives `prep-air`); nil for an IP address or
+    /// anything that isn't a hostname.
+    static func secretsHostname(_ host: String) -> String? {
+        let lowered = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lowered.contains(":"), lowered.contains(where: { $0.isLetter }) else { return nil }
+        guard let label = lowered.split(separator: ".").first.map(String.init), !label.isEmpty,
+              label.allSatisfy({ ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "-" })
+        else { return nil }
+        return label
     }
 }
 #endif

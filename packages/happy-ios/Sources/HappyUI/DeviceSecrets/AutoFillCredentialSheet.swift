@@ -142,10 +142,10 @@ public final class AutoFillCredentialSheet: UIViewController, UITextFieldDelegat
 
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        // Focused, the username field brings up the QuickType bar's
-        // Passwords key.
+        // Focused, the password field brings up the QuickType bar's
+        // Passwords key at once (the pair still fills both fields).
         if continuation != nil, !usernameField.isFirstResponder, !passwordField.isFirstResponder {
-            usernameField.becomeFirstResponder()
+            passwordField.becomeFirstResponder()
         }
     }
 
@@ -211,7 +211,7 @@ public final class AutoFillCredentialSheet: UIViewController, UITextFieldDelegat
 
     private func instructionLabel() -> UILabel {
         let label = UILabel()
-        label.text = AutoFillSheetText.instruction(providerName)
+        label.text = AutoFillSheetText.instruction(providerName, site: DeviceSecretSite(hint.host)?.name)
         label.font = .preferredFont(forTextStyle: .body)
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0
@@ -344,8 +344,11 @@ private enum AutoFillSheetText {
     static let noHost = "No site named"
     static let footnote = "You pick the login yourself. It stays on this iPhone: the agent never sees it, and it goes only where you send it next."
 
-    static func instruction(_ provider: String) -> String {
-        "Tap Passwords above the keyboard and choose \(provider)."
+    /// With a site (the page's host, or the desktop's machine), what to
+    /// search for in the picker: nothing can match it there by itself.
+    static func instruction(_ provider: String, site: String?) -> String {
+        guard let site else { return "Tap Passwords above the keyboard and choose \(provider)." }
+        return "Tap Passwords above the keyboard, then search for \(site)."
     }
 }
 #endif

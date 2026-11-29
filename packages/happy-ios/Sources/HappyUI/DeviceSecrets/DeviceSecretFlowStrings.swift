@@ -11,8 +11,12 @@ enum DeviceSecretFlowText {
 
     static let chooseTitle = "Send the login"
     static let chooseMessage = "It goes only where you pick. The agent never sees it."
+    /// `site` is the host the login was asked for (or the desktop's machine).
+    static func chooseMessageNaming(_ site: String) -> String { "For \(site). It goes only where you pick. The agent never sees it." }
+    static let typeUsernameThenPassword = "Type username, Tab, password"
+    static let typePasswordOnly = "Password only"
+    static let typeUsernameOnly = "Type username only"
     static let copyPassword = "Copy password (phone only, 60 s)"
-    static let typeIntoScreen = "Type into screen"
     static let pasteRemote = "Paste via remote clipboard"
     static let copyUsername = "Copy username"
     static let cancel = "Cancel"

@@ -30,8 +30,8 @@ enum DeviceSecretFlow {
     /// unless the bridge says it is. Nil for a desktop.
     typealias Taint = @MainActor () async throws -> Void
 
-    private enum Delivery: Sendable { case copyPassword, copyUsername, type, remotePaste }
-    private enum Fields: Sendable { case both, password, username }
+    private enum Delivery: Sendable, Equatable { case copyPassword, copyUsername, type(Fields), remotePaste }
+    private enum Fields: Sendable, Equatable { case both, password, username }
 
     /// One flow at a time: a second card tap or key press while one runs
     /// does nothing.
@@ -43,12 +43,19 @@ enum DeviceSecretFlow {
     /// to deliver it, and delivers it. Cancelling anywhere is silent.
     /// `target` nil offers only the phone clipboard; `browserTaint` is
     /// awaited before anything goes into the remote; `source` anchors the
-    /// action sheets on iPad; `origin` says whether an agent asked.
+    /// action sheets on iPad; `origin` says whether an agent asked;
+    /// `hint.host` is the site the login is for (the page, or
+    /// `vnc://<machine>`), named in the choose sheet; `passwordFirst` puts
+    /// typing the password alone first (a desktop's lock screen).
     static func run(hint: DeviceSecretHint, origin: DeviceSecretOrigin, target: (any RemoteTextTarget)?, browserTaint: Taint?,
-                    presenter: UIViewController, source: UIBarButtonItem? = nil) async {
+                    presenter: UIViewController, source: UIBarButtonItem? = nil, passwordFirst: Bool = false) async {
         guard !running else { return }
         running = true
-        defer { running = false }
+        BitwardenFindLogin.anchor = source
+        defer {
+            running = false
+            BitwardenFindLogin.anchor = nil
+        }
 
         let provider = PasswordManagerRegistry.shared.defaultProvider
         guard let host = await settledTop(from: presenter) else { return }
@@ -69,15 +76,21 @@ enum DeviceSecretFlow {
         let hasUsername = credential.has(.username)
         typealias T = DeviceSecretFlowText
         var options: [(String, Delivery)] = []
-        // The user's default, and first.
-        if hasPassword { options.append((T.copyPassword, .copyPassword)) }
+        // Typing first: the user's default. A desktop takes the password
+        // alone first.
         if target != nil {
-            options.append((T.typeIntoScreen, .type))
-            options.append((T.pasteRemote, .remotePaste))
+            var typed: [(String, Delivery)] = []
+            if hasUsername, hasPassword { typed.append((T.typeUsernameThenPassword, .type(.both))) }
+            if hasPassword { typed.append((T.typePasswordOnly, .type(.password))) }
+            options += passwordFirst ? typed.reversed() : typed
         }
+        if hasPassword { options.append((T.copyPassword, .copyPassword)) }
+        if target != nil { options.append((T.pasteRemote, .remotePaste)) }
         if hasUsername { options.append((T.copyUsername, .copyUsername)) }
+        if target != nil, hasUsername { options.append((T.typeUsernameOnly, .type(.username))) }
+        let message = DeviceSecretSite(hint.host).map { T.chooseMessageNaming($0.name) } ?? T.chooseMessage
         guard !options.isEmpty,
-              let delivery = await choose(title: T.chooseTitle, message: T.chooseMessage, options: options, from: presenter, source: source)
+              let delivery = await choose(title: T.chooseTitle, message: message, options: options, from: presenter, source: source)
         else { return }
 
         switch delivery {
@@ -85,7 +98,10 @@ enum DeviceSecretFlow {
             await copy(credential, .password, on: presenter)
         case .copyUsername:
             await copy(credential, .username, on: presenter)
-        case .type, .remotePaste:
+        case .type(let fields):
+            guard let target else { return }
+            await deliverToRemote(credential, fields, by: delivery, into: target, taint: browserTaint, on: presenter)
+        case .remotePaste:
             guard let target else { return }
             let fields: Fields
             if hasUsername, hasPassword {

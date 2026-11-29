@@ -17,10 +17,23 @@ extension LiveBrowserDock {
     func installSecrets(on viewer: LiveBrowserVNCController) {
         let taint = secretTaint()
         viewer.onBeforePaste = DeviceSecretFlow.pasteGuard(for: viewer, taint: taint)
-        viewer.extraToolbarItems += [DeviceSecretFlow.keyButton { [weak viewer] item in
+        viewer.extraToolbarItems += [DeviceSecretFlow.keyButton { [weak self, weak viewer] item in
             guard let viewer else { return }
-            Task { await DeviceSecretFlow.run(hint: DeviceSecretHint(), origin: .user, target: viewer, browserTaint: taint, presenter: viewer, source: item) }
+            let hint = self?.secretHint() ?? DeviceSecretHint()
+            Task { await DeviceSecretFlow.run(hint: hint, origin: .user, target: viewer, browserTaint: taint, presenter: viewer, source: item) }
         }]
+    }
+
+    /// The site of the page the feed shows now (scheme and host, e.g.
+    /// `https://github.com`), for the password manager to match its logins
+    /// against; an empty hint when no page is known. The agent can steer
+    /// the page, but the password manager matches the host against the
+    /// item's own URIs, and the user sees it before anything is sent.
+    func secretHint() -> DeviceSecretHint {
+        guard let phase = feed?.phase,
+              let site = DeviceSecretSite((phase.state ?? phase.dormantState)?.url)
+        else { return DeviceSecretHint() }
+        return DeviceSecretHint(host: site.urlString)
     }
 
     /// Taints the browser of the feed showing now, through the chat's

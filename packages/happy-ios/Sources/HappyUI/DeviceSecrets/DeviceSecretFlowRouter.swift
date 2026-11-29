@@ -63,6 +63,10 @@ extension DeviceSecretFlow {
         }
         let taint = dock.secretTaint()
         let viewer = dock.noVNCPage?.viewer.flatMap { $0.stopped ? nil : $0 }
+        // The site matched is the page the login goes into, not the one the
+        // agent named; its label stays, shown as the agent's words.
+        var hint = hint
+        if let page = dock.secretHint().host { hint.host = page }
         Task {
             await run(hint: hint, origin: .agent, target: viewer, browserTaint: taint, presenter: (viewer as UIViewController?) ?? controller)
             // Copied with no viewer open: the browser shows, so the user can

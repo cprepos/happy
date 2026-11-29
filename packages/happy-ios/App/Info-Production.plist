@@ -45,6 +45,7 @@
 	<array>
 		<string>bitwarden</string>
 		<string>onepassword</string>
+		<string>org-appextension-feature-password-management</string>
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
