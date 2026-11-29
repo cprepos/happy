@@ -1079,5 +1079,26 @@
 
     <string name="sessions_filter_group_by_machine">Agrupar por máquina</string>
 
+    <string name="settings_voice_voice">Voz</string>
+    <string name="settings_voice_voice_description">Elige cómo suena el asistente de voz. Cada chat puede usar su propia voz desde su pantalla de información.</string>
+    <string name="settings_voice_voice_picker_accent_uk">Británica</string>
+    <string name="settings_voice_voice_picker_accent_us">Estadounidense</string>
+    <string name="settings_voice_voice_picker_chat_footer">Solo este chat usa esta voz; los demás chats mantienen la predeterminada.</string>
+    <string name="settings_voice_voice_picker_chat_title">Voz para este chat</string>
+    <string name="settings_voice_voice_picker_footer">Las voces se usan para respuestas en inglés. Los cambios se aplican la próxima vez que inicies la voz.</string>
+    <string name="settings_voice_voice_picker_server_default">Predeterminada del servidor</string>
+    <string name="settings_voice_voice_picker_server_default_subtitle">La voz configurada en tu servidor</string>
+    <string name="settings_voice_voice_picker_title">Voces</string>
+    <string name="settings_voice_voice_picker_tone_bright">Brillante</string>
+    <string name="settings_voice_voice_picker_tone_calm">Tranquila</string>
+    <string name="settings_voice_voice_picker_tone_deep">Grave</string>
+    <string name="settings_voice_voice_picker_tone_lively">Animada</string>
+    <string name="settings_voice_voice_picker_tone_soft">Suave</string>
+    <string name="settings_voice_voice_picker_tone_warm">Cálida</string>
+    <string name="settings_voice_voice_picker_use_default">Usar predeterminada</string>
+    <string name="settings_voice_voice_picker_use_default_subtitle">Predeterminada: %1$s</string>
+    <string name="settings_voice_voice_subtitle">Voz usada para las respuestas habladas</string>
+    <string name="settings_voice_voice_title">Voz</string>
+
     <string name="tools_request_user_input_loading">Cargando pregunta…</string>
 </resources>

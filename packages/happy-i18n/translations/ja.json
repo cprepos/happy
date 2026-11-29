@@ -1106,6 +1106,28 @@
     "claude.permissions.yesAskEachTime": "はい、ただし変更ごとに確認",
     "sessionInfo.harness": "ハーネス",
     "sessionsFilter.groupByMachine": "マシン別にグループ化",
+    "settingsVoice.voice": "声",
+    "settingsVoice.voiceDescription": "音声アシスタントの声を選択します。チャットごとに、チャット情報画面から別の声を選べます。",
+    "settingsVoice.voicePicker.accentUk": "イギリス英語",
+    "settingsVoice.voicePicker.accentUs": "アメリカ英語",
+    "settingsVoice.voicePicker.chatFooter": "この声はこのチャットでのみ使用されます。他のチャットはデフォルトのままです。",
+    "settingsVoice.voicePicker.chatTitle": "このチャットの声",
+    "settingsVoice.voicePicker.footer": "声は英語の応答に適用されます。変更は次に音声を開始したときに反映されます。",
+    "settingsVoice.voicePicker.serverDefault": "サーバーのデフォルト",
+    "settingsVoice.voicePicker.serverDefaultSubtitle": "サーバーで設定されている声",
+    "settingsVoice.voicePicker.title": "声",
+    "settingsVoice.voicePicker.toneBright": "明るい",
+    "settingsVoice.voicePicker.toneCalm": "落ち着いた",
+    "settingsVoice.voicePicker.toneDeep": "低い",
+    "settingsVoice.voicePicker.toneLively": "元気",
+    "settingsVoice.voicePicker.toneSoft": "柔らかい",
+    "settingsVoice.voicePicker.toneWarm": "温かい",
+    "settingsVoice.voicePicker.useDefault": "デフォルトを使用",
+    "settingsVoice.voicePicker.useDefaultSubtitle": {
+      "t": "デフォルト: ${name}"
+    },
+    "settingsVoice.voiceSubtitle": "音声応答に使用する声",
+    "settingsVoice.voiceTitle": "声",
     "tools.requestUserInput.loading": "質問を読み込み中…"
   }
 }

@@ -1161,6 +1161,28 @@
     "claude.permissions.yesAskEachTime": "Sí, pero pregúntame por cada cambio",
     "sessionInfo.harness": "Entorno",
     "sessionsFilter.groupByMachine": "Agrupar por máquina",
+    "settingsVoice.voice": "Voz",
+    "settingsVoice.voiceDescription": "Elige cómo suena el asistente de voz. Cada chat puede usar su propia voz desde su pantalla de información.",
+    "settingsVoice.voicePicker.accentUk": "Británica",
+    "settingsVoice.voicePicker.accentUs": "Estadounidense",
+    "settingsVoice.voicePicker.chatFooter": "Solo este chat usa esta voz; los demás chats mantienen la predeterminada.",
+    "settingsVoice.voicePicker.chatTitle": "Voz para este chat",
+    "settingsVoice.voicePicker.footer": "Las voces se usan para respuestas en inglés. Los cambios se aplican la próxima vez que inicies la voz.",
+    "settingsVoice.voicePicker.serverDefault": "Predeterminada del servidor",
+    "settingsVoice.voicePicker.serverDefaultSubtitle": "La voz configurada en tu servidor",
+    "settingsVoice.voicePicker.title": "Voces",
+    "settingsVoice.voicePicker.toneBright": "Brillante",
+    "settingsVoice.voicePicker.toneCalm": "Tranquila",
+    "settingsVoice.voicePicker.toneDeep": "Grave",
+    "settingsVoice.voicePicker.toneLively": "Animada",
+    "settingsVoice.voicePicker.toneSoft": "Suave",
+    "settingsVoice.voicePicker.toneWarm": "Cálida",
+    "settingsVoice.voicePicker.useDefault": "Usar predeterminada",
+    "settingsVoice.voicePicker.useDefaultSubtitle": {
+      "t": "Predeterminada: ${name}"
+    },
+    "settingsVoice.voiceSubtitle": "Voz usada para las respuestas habladas",
+    "settingsVoice.voiceTitle": "Voz",
     "tools.requestUserInput.loading": "Cargando pregunta…"
   }
 }

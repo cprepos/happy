@@ -1198,6 +1198,28 @@
     "claude.permissions.yesAskEachTime": "Tak, ale pytaj mnie o każdą zmianę",
     "sessionInfo.harness": "Narzędzie",
     "sessionsFilter.groupByMachine": "Grupuj według maszyny",
+    "settingsVoice.voice": "Głos",
+    "settingsVoice.voiceDescription": "Wybierz, jak brzmi asystent głosowy. Każdy czat może mieć własny głos, ustawiany na ekranie informacji o czacie.",
+    "settingsVoice.voicePicker.accentUk": "Brytyjski",
+    "settingsVoice.voicePicker.accentUs": "Amerykański",
+    "settingsVoice.voicePicker.chatFooter": "Tylko ten czat używa tego głosu; pozostałe czaty używają domyślnego.",
+    "settingsVoice.voicePicker.chatTitle": "Głos dla tego czatu",
+    "settingsVoice.voicePicker.footer": "Głosy dotyczą odpowiedzi po angielsku. Zmiany zaczną obowiązywać przy następnym uruchomieniu trybu głosowego.",
+    "settingsVoice.voicePicker.serverDefault": "Domyślny serwera",
+    "settingsVoice.voicePicker.serverDefaultSubtitle": "Głos skonfigurowany na Twoim serwerze",
+    "settingsVoice.voicePicker.title": "Głosy",
+    "settingsVoice.voicePicker.toneBright": "Jasny",
+    "settingsVoice.voicePicker.toneCalm": "Spokojny",
+    "settingsVoice.voicePicker.toneDeep": "Niski",
+    "settingsVoice.voicePicker.toneLively": "Żywy",
+    "settingsVoice.voicePicker.toneSoft": "Łagodny",
+    "settingsVoice.voicePicker.toneWarm": "Ciepły",
+    "settingsVoice.voicePicker.useDefault": "Użyj domyślnego",
+    "settingsVoice.voicePicker.useDefaultSubtitle": {
+      "t": "Domyślny: ${name}"
+    },
+    "settingsVoice.voiceSubtitle": "Głos używany do odpowiedzi mówionych",
+    "settingsVoice.voiceTitle": "Głos",
     "tools.requestUserInput.loading": "Ładowanie pytania…"
   }
 }

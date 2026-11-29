@@ -1041,5 +1041,26 @@
 
     <string name="sessions_filter_group_by_machine">按裝置分組</string>
 
+    <string name="settings_voice_voice">聲音</string>
+    <string name="settings_voice_voice_description">選擇語音助理的聲音。每個聊天都可以在其資訊頁面中使用自己的聲音。</string>
+    <string name="settings_voice_voice_picker_accent_uk">英式</string>
+    <string name="settings_voice_voice_picker_accent_us">美式</string>
+    <string name="settings_voice_voice_picker_chat_footer">只有此聊天使用該聲音，其他聊天保持預設。</string>
+    <string name="settings_voice_voice_picker_chat_title">此聊天的聲音</string>
+    <string name="settings_voice_voice_picker_footer">聲音適用於英語回覆。變更將在下次開始語音時生效。</string>
+    <string name="settings_voice_voice_picker_server_default">伺服器預設</string>
+    <string name="settings_voice_voice_picker_server_default_subtitle">伺服器上設定的聲音</string>
+    <string name="settings_voice_voice_picker_title">聲音</string>
+    <string name="settings_voice_voice_picker_tone_bright">明亮</string>
+    <string name="settings_voice_voice_picker_tone_calm">沉穩</string>
+    <string name="settings_voice_voice_picker_tone_deep">低沉</string>
+    <string name="settings_voice_voice_picker_tone_lively">活潑</string>
+    <string name="settings_voice_voice_picker_tone_soft">柔和</string>
+    <string name="settings_voice_voice_picker_tone_warm">溫暖</string>
+    <string name="settings_voice_voice_picker_use_default">使用預設</string>
+    <string name="settings_voice_voice_picker_use_default_subtitle">預設：%1$s</string>
+    <string name="settings_voice_voice_subtitle">語音回覆使用的聲音</string>
+    <string name="settings_voice_voice_title">聲音</string>
+
     <string name="tools_request_user_input_loading">載入問題中…</string>
 </resources>

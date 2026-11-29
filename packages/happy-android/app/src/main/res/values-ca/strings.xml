@@ -1079,5 +1079,26 @@
 
     <string name="sessions_filter_group_by_machine">Agrupa per màquina</string>
 
+    <string name="settings_voice_voice">Veu</string>
+    <string name="settings_voice_voice_description">Tria com sona l\'assistent de veu. Cada xat pot fer servir la seva pròpia veu des de la pantalla d\'informació.</string>
+    <string name="settings_voice_voice_picker_accent_uk">Britànica</string>
+    <string name="settings_voice_voice_picker_accent_us">Nord-americana</string>
+    <string name="settings_voice_voice_picker_chat_footer">Només aquest xat fa servir aquesta veu; els altres xats mantenen la predeterminada.</string>
+    <string name="settings_voice_voice_picker_chat_title">Veu per a aquest xat</string>
+    <string name="settings_voice_voice_picker_footer">Les veus s\'apliquen a les respostes en anglès. Els canvis s\'apliquen la propera vegada que iniciïs la veu.</string>
+    <string name="settings_voice_voice_picker_server_default">Predeterminada del servidor</string>
+    <string name="settings_voice_voice_picker_server_default_subtitle">La veu configurada al teu servidor</string>
+    <string name="settings_voice_voice_picker_title">Veus</string>
+    <string name="settings_voice_voice_picker_tone_bright">Brillant</string>
+    <string name="settings_voice_voice_picker_tone_calm">Tranquil·la</string>
+    <string name="settings_voice_voice_picker_tone_deep">Greu</string>
+    <string name="settings_voice_voice_picker_tone_lively">Animada</string>
+    <string name="settings_voice_voice_picker_tone_soft">Suau</string>
+    <string name="settings_voice_voice_picker_tone_warm">Càlida</string>
+    <string name="settings_voice_voice_picker_use_default">Fes servir la predeterminada</string>
+    <string name="settings_voice_voice_picker_use_default_subtitle">Predeterminada: %1$s</string>
+    <string name="settings_voice_voice_subtitle">Veu utilitzada per a les respostes parlades</string>
+    <string name="settings_voice_voice_title">Veu</string>
+
     <string name="tools_request_user_input_loading">Carregant pregunta…</string>
 </resources>

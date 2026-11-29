@@ -268,5 +268,8 @@
   },
   "botFailed": {
     "reason": "text"
+  },
+  "useDefaultSubtitle": {
+    "name": "text"
   }
 }

@@ -1079,5 +1079,26 @@
 
     <string name="sessions_filter_group_by_machine">Agrupar por máquina</string>
 
+    <string name="settings_voice_voice">Voz</string>
+    <string name="settings_voice_voice_description">Escolha como o assistente de voz soa. Cada chat pode usar sua própria voz na tela de informações.</string>
+    <string name="settings_voice_voice_picker_accent_uk">Britânica</string>
+    <string name="settings_voice_voice_picker_accent_us">Americana</string>
+    <string name="settings_voice_voice_picker_chat_footer">Somente este chat usa esta voz; os outros chats mantêm a padrão.</string>
+    <string name="settings_voice_voice_picker_chat_title">Voz para este chat</string>
+    <string name="settings_voice_voice_picker_footer">As vozes se aplicam a respostas em inglês. As alterações valem a partir da próxima vez que você iniciar a voz.</string>
+    <string name="settings_voice_voice_picker_server_default">Padrão do servidor</string>
+    <string name="settings_voice_voice_picker_server_default_subtitle">A voz configurada no seu servidor</string>
+    <string name="settings_voice_voice_picker_title">Vozes</string>
+    <string name="settings_voice_voice_picker_tone_bright">Brilhante</string>
+    <string name="settings_voice_voice_picker_tone_calm">Calma</string>
+    <string name="settings_voice_voice_picker_tone_deep">Grave</string>
+    <string name="settings_voice_voice_picker_tone_lively">Animada</string>
+    <string name="settings_voice_voice_picker_tone_soft">Suave</string>
+    <string name="settings_voice_voice_picker_tone_warm">Calorosa</string>
+    <string name="settings_voice_voice_picker_use_default">Usar padrão</string>
+    <string name="settings_voice_voice_picker_use_default_subtitle">Padrão: %1$s</string>
+    <string name="settings_voice_voice_subtitle">Voz usada nas respostas faladas</string>
+    <string name="settings_voice_voice_title">Voz</string>
+
     <string name="tools_request_user_input_loading">Carregando pergunta…</string>
 </resources>

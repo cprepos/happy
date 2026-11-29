@@ -1098,5 +1098,26 @@
 
     <string name="sessions_filter_group_by_machine">Grupuj według maszyny</string>
 
+    <string name="settings_voice_voice">Głos</string>
+    <string name="settings_voice_voice_description">Wybierz, jak brzmi asystent głosowy. Każdy czat może mieć własny głos, ustawiany na ekranie informacji o czacie.</string>
+    <string name="settings_voice_voice_picker_accent_uk">Brytyjski</string>
+    <string name="settings_voice_voice_picker_accent_us">Amerykański</string>
+    <string name="settings_voice_voice_picker_chat_footer">Tylko ten czat używa tego głosu; pozostałe czaty używają domyślnego.</string>
+    <string name="settings_voice_voice_picker_chat_title">Głos dla tego czatu</string>
+    <string name="settings_voice_voice_picker_footer">Głosy dotyczą odpowiedzi po angielsku. Zmiany zaczną obowiązywać przy następnym uruchomieniu trybu głosowego.</string>
+    <string name="settings_voice_voice_picker_server_default">Domyślny serwera</string>
+    <string name="settings_voice_voice_picker_server_default_subtitle">Głos skonfigurowany na Twoim serwerze</string>
+    <string name="settings_voice_voice_picker_title">Głosy</string>
+    <string name="settings_voice_voice_picker_tone_bright">Jasny</string>
+    <string name="settings_voice_voice_picker_tone_calm">Spokojny</string>
+    <string name="settings_voice_voice_picker_tone_deep">Niski</string>
+    <string name="settings_voice_voice_picker_tone_lively">Żywy</string>
+    <string name="settings_voice_voice_picker_tone_soft">Łagodny</string>
+    <string name="settings_voice_voice_picker_tone_warm">Ciepły</string>
+    <string name="settings_voice_voice_picker_use_default">Użyj domyślnego</string>
+    <string name="settings_voice_voice_picker_use_default_subtitle">Domyślny: %1$s</string>
+    <string name="settings_voice_voice_subtitle">Głos używany do odpowiedzi mówionych</string>
+    <string name="settings_voice_voice_title">Głos</string>
+
     <string name="tools_request_user_input_loading">Ładowanie pytania…</string>
 </resources>
