@@ -526,7 +526,7 @@ restart_stdio_mcps() {
     while read -r s b r c; do
         [ "$r" = stdio_mcps ] && wanted "$s" || continue
         # The Happy Agent restarted just now (restart_agent, earlier in the registry): its children are new.
-        case "$s" in agent-*) if [ "$AG_RESTARTED" = 1 ]; then say "  $s: $([ "$CONFIRM" = 1 ] && echo 'new' || echo 'would be new') with the happy-agent restart"; continue; fi ;; esac
+        case "$s" in agent-*) if [ "$HAG_RESTARTED" = 1 ]; then say "  $s: $([ "$CONFIRM" = 1 ] && echo 'new' || echo 'would be new') with the happy-agent restart"; continue; fi ;; esac
         pieces="${pieces:+$pieces,}$s"
     done < "$WORK/rows"
     [ -n "$pieces" ] || return 0
@@ -1000,53 +1000,53 @@ check_gateway_client() {
 # fine: unauthenticated), and its stdio children (vault-mcp, bridge mcp.mjs, the gateway clients,
 # tailcat) are back: the kinds running before its last restart here.
 # ============================================================================================
-AG_VERSION="${HIVE_AGENT_VERSION:-}"
-AG_DIST="${HIVE_AGENT_DIST:-}"
-AG_WAIT="${HIVE_AGENT_WAIT:-120}"
-AG_FINISH="${HIVE_AGENT_FINISH:-7200}"
-AG_HIVE="${HIVE_HIVE_HOST:-prep-ml}"
-AG_LABEL=com.happy.agent-daemon
-AG_PLIST="$HOME/Library/LaunchAgents/$AG_LABEL.plist"
-AG_TRASH="$HOME/happy/trash/${TS}_happy-agent"
-AG_RESTARTED=0
-case "$AG_WAIT" in ''|*[!0-9]*) die "HIVE_AGENT_WAIT must be a number of seconds" ;; esac
-ag_target() { case "$OS-$(uname -m)" in Darwin-arm64) echo darwin-arm64 ;; Linux-x86_64) echo linux-x64 ;; *) echo "unsupported-$OS-$(uname -m)" ;; esac; }
-ag_pick() { # sets AG_SRC (the build on the hive) and AG_SHA (its sha256; empty: none built)
-    AG_SRC="$AG_DIST/happy-agent-$(ag_target)"
-    case "$(ag_target)" in darwin-arm64) AG_SHA="${HIVE_AGENT_SHA_DARWIN_ARM64:-}" ;; linux-x64) AG_SHA="${HIVE_AGENT_SHA_LINUX_X64:-}" ;; *) AG_SHA="" ;; esac
+HAG_VERSION="${HIVE_AGENT_VERSION:-}"
+HAG_DIST="${HIVE_AGENT_DIST:-}"
+HAG_WAIT="${HIVE_AGENT_WAIT:-120}"
+HAG_FINISH="${HIVE_AGENT_FINISH:-7200}"
+HAG_HIVE="${HIVE_HIVE_HOST:-prep-ml}"
+HAG_LABEL=com.happy.agent-daemon
+HAG_PLIST="$HOME/Library/LaunchAgents/$HAG_LABEL.plist"
+HAG_TRASH="$HOME/happy/trash/${TS}_happy-agent"
+HAG_RESTARTED=0
+case "$HAG_WAIT" in ''|*[!0-9]*) die "HIVE_AGENT_WAIT must be a number of seconds" ;; esac
+hag_target() { case "$OS-$(uname -m)" in Darwin-arm64) echo darwin-arm64 ;; Linux-x86_64) echo linux-x64 ;; *) echo "unsupported-$OS-$(uname -m)" ;; esac; }
+hag_pick() { # sets HAG_SRC (the build on the hive) and HAG_SHA (its sha256; empty: none built)
+    HAG_SRC="$HAG_DIST/happy-agent-$(hag_target)"
+    case "$(hag_target)" in darwin-arm64) HAG_SHA="${HIVE_AGENT_SHA_DARWIN_ARM64:-}" ;; linux-x64) HAG_SHA="${HIVE_AGENT_SHA_LINUX_X64:-}" ;; *) HAG_SHA="" ;; esac
 }
-ag_where() { # sets AG_BIN (the installed path) and AG_HOME (HAPPY_HOME_DIR); 1: not deployed here
-    AG_BIN=""; AG_HOME=""
+hag_where() { # sets HAG_BIN (the installed path) and HAG_HOME (HAPPY_HOME_DIR); 1: not deployed here
+    HAG_BIN=""; HAG_HOME=""
     if [ "$ROLE" = hive ]; then
         docker inspect happy-agent >/dev/null 2>&1 || return 1
-        AG_BIN="$(docker inspect -f '{{index .Config.Cmd 0}}' happy-agent)"
-        AG_HOME="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' happy-agent | sed -n 's/^HAPPY_HOME_DIR=//p' | head -1)"
+        HAG_BIN="$(docker inspect -f '{{index .Config.Cmd 0}}' happy-agent)"
+        HAG_HOME="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' happy-agent | sed -n 's/^HAPPY_HOME_DIR=//p' | head -1)"
     elif [ "$OS" = Darwin ]; then
-        [ -f "$AG_PLIST" ] || return 1
-        AG_BIN="$(pl_raw "$AG_PLIST" ProgramArguments.0)"
-        AG_HOME="$(pl_raw "$AG_PLIST" EnvironmentVariables.HAPPY_HOME_DIR)"
+        [ -f "$HAG_PLIST" ] || return 1
+        HAG_BIN="$(pl_raw "$HAG_PLIST" ProgramArguments.0)"
+        HAG_HOME="$(pl_raw "$HAG_PLIST" EnvironmentVariables.HAPPY_HOME_DIR)"
     else
         systemctl --user cat happy-agent.service >/dev/null 2>&1 || return 1
-        AG_BIN="$(systemctl --user show -p ExecStart --value happy-agent | sed -n 's/.*argv\[\]=\([^ ;]*\).*/\1/p' | head -1)"
-        AG_HOME="$(systemctl --user show -p Environment --value happy-agent | tr ' ' '\n' | sed -n 's/^HAPPY_HOME_DIR=//p' | head -1)"
+        HAG_BIN="$(systemctl --user show -p ExecStart --value happy-agent | sed -n 's/.*argv\[\]=\([^ ;]*\).*/\1/p' | head -1)"
+        HAG_HOME="$(systemctl --user show -p Environment --value happy-agent | tr ' ' '\n' | sed -n 's/^HAPPY_HOME_DIR=//p' | head -1)"
     fi
-    [ -n "$AG_HOME" ] || AG_HOME="$HOME/.local/share/happy-agent/.happy"
-    [ -n "$AG_BIN" ]
+    [ -n "$HAG_HOME" ] || HAG_HOME="$HOME/.local/share/happy-agent/.happy"
+    [ -n "$HAG_BIN" ]
 }
-ag_restart_how() {
+hag_restart_how() {
     if [ "$ROLE" = hive ]; then echo "bash $SELFHOST/happy-agent/run-container.sh (a new container with --init and --pid host; the old one kept, renamed)"
-    elif [ "$OS" = Darwin ]; then echo "launchctl kickstart -k gui/$(id -u)/$AG_LABEL"
+    elif [ "$OS" = Darwin ]; then echo "launchctl kickstart -k gui/$(id -u)/$HAG_LABEL"
     else echo "systemctl --user restart happy-agent"; fi
 }
-# ag_run FILE ARGS...: a happy-agent binary against this host's daemon (on the hive, inside the
+# hag_run FILE ARGS...: a happy-agent binary against this host's daemon (on the hive, inside the
 # container: the binary needs its glibc, and drain must signal from the daemon's side).
-ag_run() {
+hag_run() {
     local f="$1"; shift
-    if [ "$ROLE" = hive ]; then docker exec -u "$(id -u):$(id -g)" -e HAPPY_HOME_DIR="$AG_HOME" happy-agent "$f" "$@" < /dev/null
-    else HAPPY_HOME_DIR="$AG_HOME" "$f" "$@" < /dev/null; fi
+    if [ "$ROLE" = hive ]; then docker exec -u "$(id -u):$(id -g)" -e HAPPY_HOME_DIR="$HAG_HOME" happy-agent "$f" "$@" < /dev/null
+    else HAPPY_HOME_DIR="$HAG_HOME" "$f" "$@" < /dev/null; fi
 }
-ag_pid() { local p; p="$(tr -cd 0-9 < "$AG_HOME/agent/daemon.pid" 2>/dev/null || true)"; [ -n "$p" ] && ps -p "$p" >/dev/null 2>&1 && echo "$p"; }
-ag_children() { # ag_children PID: one line per stdio child kind, sorted (no arguments beyond --url)
+hag_pid() { local p; p="$(tr -cd 0-9 < "$HAG_HOME/agent/daemon.pid" 2>/dev/null || true)"; [ -n "$p" ] && ps -p "$p" >/dev/null 2>&1 && echo "$p"; }
+hag_children() { # hag_children PID: one line per stdio child kind, sorted (no arguments beyond --url)
     local a rest k u
     [ -n "${1:-}" ] || return 0
     # Zombies (state Z, "[sh]": exited, not yet reaped) are no stdio server.
@@ -1061,14 +1061,14 @@ ag_children() { # ag_children PID: one line per stdio child kind, sorted (no arg
         esac
     done | LC_ALL=C sort
 }
-ag_ports() { # ag_ports PID: the TCP ports it listens on
+hag_ports() { # hag_ports PID: the TCP ports it listens on
     if [ "$OS" = Darwin ]; then lsof -nP -a -p "$1" -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 { sub(/.*:/, "", $9); print $9 }'
     else ss -ltnpH 2>/dev/null | awk -v p="pid=$1," 'index($0, p) { n = split($4, a, ":"); print a[n] }'; fi | LC_ALL=C sort -un
 }
-ag_ports_answer() { # ag_ports_answer PID: sets ports_out ("port:code ..."); 1 when one does not answer
+hag_ports_answer() { # hag_ports_answer PID: sets ports_out ("port:code ..."); 1 when one does not answer
     local p c bad=0
     ports_out=""
-    for p in $(ag_ports "$1"); do
+    for p in $(hag_ports "$1"); do
         c="$(curl -s -o /dev/null --max-time 3 -w '%{http_code}' "http://127.0.0.1:$p/" 2>/dev/null || true)"
         case "$c" in ''|000) bad=1; c=000 ;; esac
         ports_out="${ports_out:+$ports_out }$p:$c"
@@ -1076,30 +1076,30 @@ ag_ports_answer() { # ag_ports_answer PID: sets ports_out ("port:code ..."); 1 w
     [ -n "$ports_out" ] || { ports_out="no listening port"; return 1; }
     return $bad
 }
-ag_status_ok() { # ag_status_ok PID: happy-agent status reports the daemon running as PID
+hag_status_ok() { # hag_status_ok PID: happy-agent status reports the daemon running as PID
     local s
-    s="$(ag_run "$AG_BIN" status 2>&1 || true)"
+    s="$(hag_run "$HAG_BIN" status 2>&1 || true)"
     case "$s" in *"Daemon is running"*) ;; *) return 1 ;; esac
     case "$s" in *"Daemon PID: $1"*) return 0 ;; esac
     return 1
 }
-ag_bin_ctime() { stat -c %Z "$1" 2>/dev/null || stat -f %c "$1"; }
-# ag_runs_installed PID: it runs AG_BIN as installed (Linux: its exe; a Mac: started after the install).
-ag_runs_installed() {
+hag_bin_ctime() { stat -c %Z "$1" 2>/dev/null || stat -f %c "$1"; }
+# hag_runs_installed PID: it runs HAG_BIN as installed (Linux: its exe; a Mac: started after the install).
+hag_runs_installed() {
     local e
     if [ -r "/proc/$1/exe" ] || [ -L "/proc/$1/exe" ]; then
         e="$(readlink "/proc/$1/exe" 2>/dev/null || true)"
-        [ -z "$e" ] || { [ "$e" = "$AG_BIN" ]; return; }
+        [ -z "$e" ] || { [ "$e" = "$HAG_BIN" ]; return; }
     fi
-    [ "$(pid_epoch "$1" || echo 0)" -ge "$(ag_bin_ctime "$AG_BIN")" ]
+    [ "$(pid_epoch "$1" || echo 0)" -ge "$(hag_bin_ctime "$HAG_BIN")" ]
 }
-# ag_drain: a bounded `happy-agent drain`. Sets drain_out; 0 drained, 1 still busy at the
+# hag_drain: a bounded `happy-agent drain`. Sets drain_out; 0 drained, 1 still busy at the
 # deadline (the daemon stays draining), 2 the drain failed.
-ag_drain() {
+hag_drain() {
     local f="$WORK/agent-drain.out" dp i=0
-    ag_run "$AG_BIN" drain > "$f" 2>&1 &
+    hag_run "$HAG_BIN" drain > "$f" 2>&1 &
     dp=$!
-    while kill -0 "$dp" 2>/dev/null && [ "$i" -lt "$AG_WAIT" ]; do sleep 1; i=$((i + 1)); done
+    while kill -0 "$dp" 2>/dev/null && [ "$i" -lt "$HAG_WAIT" ]; do sleep 1; i=$((i + 1)); done
     if kill -0 "$dp" 2>/dev/null; then
         kill "$dp" 2>/dev/null || true
         wait "$dp" 2>/dev/null || true
@@ -1110,18 +1110,18 @@ ag_drain() {
     drain_out="$(grep -v '^[[:space:]]*$' "$f" | tail -1 | cut -c1-200)"
     return 2
 }
-ag_finisher_stop() { # an earlier run's finisher, if still waiting: this run takes over
+hag_finisher_stop() { # an earlier run's finisher, if still waiting: this run takes over
     local p f="$REC_DIR/happy-agent-finisher.pid"
     p="$(tr -cd 0-9 < "$f" 2>/dev/null || true)"
     [ -n "$p" ] || return 0
     if ps -o args= -p "$p" 2>/dev/null | grep -q 'happy-agent-finisher'; then kill "$p" 2>/dev/null || true; say "    happy-agent: stopped the earlier finisher (pid $p); this run restarts it"; fi
 }
-ag_finisher() { # ag_finisher PID: restart the daemon once drained, detached
-    local until=$(( $(date +%s) + AG_FINISH )) launcher=""
+hag_finisher() { # hag_finisher PID: restart the daemon once drained, detached
+    local until=$(( $(date +%s) + HAG_FINISH )) launcher=""
     mkdir -p "$REC_DIR"
     command -v setsid >/dev/null 2>&1 && launcher=setsid
     if [ "$ROLE" = hive ]; then set -- "$1" "$until" bash "$SELFHOST/happy-agent/run-container.sh"
-    elif [ "$OS" = Darwin ]; then set -- "$1" "$until" launchctl kickstart -k "gui/$(id -u)/$AG_LABEL"
+    elif [ "$OS" = Darwin ]; then set -- "$1" "$until" launchctl kickstart -k "gui/$(id -u)/$HAG_LABEL"
     else set -- "$1" "$until" systemctl --user restart happy-agent; fi
     # shellcheck disable=SC2016
     $launcher nohup bash -c '
@@ -1133,57 +1133,57 @@ ag_finisher() { # ag_finisher PID: restart the daemon once drained, detached
             if grep -q "\"phase\":\"drained\"" "$home/agent/drain.json" 2>/dev/null; then echo "$(date): drained: $*"; "$@"; exit $?; fi
             sleep 10
         done
-        echo "$(date): not drained by the limit; left running, still draining"' happy-agent-finisher "$AG_HOME" "$@" \
+        echo "$(date): not drained by the limit; left running, still draining"' happy-agent-finisher "$HAG_HOME" "$@" \
         >> "$REC_DIR/happy-agent-finisher.log" 2>&1 < /dev/null &
     echo $! > "$REC_DIR/happy-agent-finisher.pid"
 }
-ag_install() { # copy the build in (old binary to AG_TRASH); dies when the copy is not the build
+hag_install() { # copy the build in (old binary to HAG_TRASH); dies when the copy is not the build
     local cur="" got old_v
-    [ ! -f "$AG_BIN" ] || cur="$(sha_file "$AG_BIN")"
-    if [ "$cur" = "$AG_SHA" ]; then say "    happy-agent: $AG_BIN is already the $(ag_target) build (${AG_SHA:0:12})"; return 0; fi
-    mkdir -p "$(dirname "$AG_BIN")"
-    if [ "$ROLE" = hive ]; then cp "$AG_SRC" "$AG_BIN.new"
-    else scp -q -o BatchMode=yes -o ConnectTimeout=10 "$AG_HIVE:$AG_SRC" "$AG_BIN.new" < /dev/null; fi
-    chmod +x "$AG_BIN.new"
-    [ "$OS" != Darwin ] || xattr -d com.apple.quarantine "$AG_BIN.new" 2>/dev/null || true
-    [ "$(sha_file "$AG_BIN.new")" = "$AG_SHA" ] || die "happy-agent: the copy at $AG_BIN.new is not the build (sha256 differs); $AG_BIN untouched"
-    got="$(ag_run "$AG_BIN.new" -v 2>/dev/null | head -1 || true)"
-    [ "$got" = "Happy Agent $AG_VERSION" ] || die "happy-agent: $AG_BIN.new says '$got', not 'Happy Agent $AG_VERSION'; $AG_BIN untouched"
-    [ "$OS" != Darwin ] || codesign --verify --strict "$AG_BIN.new" 2>/dev/null || die "happy-agent: $AG_BIN.new's signature does not verify; $AG_BIN untouched"
-    if [ -e "$AG_BIN" ]; then
-        old_v="$(ag_run "$AG_BIN" -v 2>/dev/null | head -1 || echo unknown)"
-        mkdir -p "$AG_TRASH"
-        mv "$AG_BIN" "$AG_TRASH/$(basename "$AG_BIN")"
+    [ ! -f "$HAG_BIN" ] || cur="$(sha_file "$HAG_BIN")"
+    if [ "$cur" = "$HAG_SHA" ]; then say "    happy-agent: $HAG_BIN is already the $(hag_target) build (${HAG_SHA:0:12})"; return 0; fi
+    mkdir -p "$(dirname "$HAG_BIN")"
+    if [ "$ROLE" = hive ]; then cp "$HAG_SRC" "$HAG_BIN.new"
+    else scp -q -o BatchMode=yes -o ConnectTimeout=10 "$HAG_HIVE:$HAG_SRC" "$HAG_BIN.new" < /dev/null; fi
+    chmod +x "$HAG_BIN.new"
+    [ "$OS" != Darwin ] || xattr -d com.apple.quarantine "$HAG_BIN.new" 2>/dev/null || true
+    [ "$(sha_file "$HAG_BIN.new")" = "$HAG_SHA" ] || die "happy-agent: the copy at $HAG_BIN.new is not the build (sha256 differs); $HAG_BIN untouched"
+    got="$(hag_run "$HAG_BIN.new" -v 2>/dev/null | head -1 || true)"
+    [ "$got" = "Happy Agent $HAG_VERSION" ] || die "happy-agent: $HAG_BIN.new says '$got', not 'Happy Agent $HAG_VERSION'; $HAG_BIN untouched"
+    [ "$OS" != Darwin ] || codesign --verify --strict "$HAG_BIN.new" 2>/dev/null || die "happy-agent: $HAG_BIN.new's signature does not verify; $HAG_BIN untouched"
+    if [ -e "$HAG_BIN" ]; then
+        old_v="$(hag_run "$HAG_BIN" -v 2>/dev/null | head -1 || echo unknown)"
+        mkdir -p "$HAG_TRASH"
+        mv "$HAG_BIN" "$HAG_TRASH/$(basename "$HAG_BIN")"
         printf '%s: make hive-services (update-all) moved %s here (%s, sha256 %s) before installing the %s build %s (sha256 %s).\nRestore: stop the daemon, mv %s %s, start it.\n' \
-            "$(date)" "$AG_BIN" "$old_v" "${cur:-?}" "$(ag_target)" "$AG_VERSION" "$AG_SHA" "$AG_TRASH/$(basename "$AG_BIN")" "$AG_BIN" >> "$AG_TRASH/NOTE.txt"
+            "$(date)" "$HAG_BIN" "$old_v" "${cur:-?}" "$(hag_target)" "$HAG_VERSION" "$HAG_SHA" "$HAG_TRASH/$(basename "$HAG_BIN")" "$HAG_BIN" >> "$HAG_TRASH/NOTE.txt"
     fi
-    mv "$AG_BIN.new" "$AG_BIN"
-    record happy-agent "$AG_SHA"
-    say "    happy-agent: installed the $(ag_target) build $AG_VERSION (${AG_SHA:0:12}) at $AG_BIN${cur:+; the old one is in $AG_TRASH}"
+    mv "$HAG_BIN.new" "$HAG_BIN"
+    record happy-agent "$HAG_SHA"
+    say "    happy-agent: installed the $(hag_target) build $HAG_VERSION (${HAG_SHA:0:12}) at $HAG_BIN${cur:+; the old one is in $HAG_TRASH}"
 }
 restart_agent() {
     local pid new="" kids want missing rc i ports_out drain_out how
-    ag_where || { notready happy-agent "not deployed here (no container happy-agent, unit happy-agent.service or $AG_PLIST)"; return 0; }
-    ag_pick
-    [ -n "$AG_SHA" ] || { notready happy-agent "no $(ag_target) build on the hive ($AG_SRC): make agent-build-all"; return 0; }
-    pid="$(ag_pid || true)"
-    how="$(ag_restart_how)"
+    hag_where || { notready happy-agent "not deployed here (no container happy-agent, unit happy-agent.service or $HAG_PLIST)"; return 0; }
+    hag_pick
+    [ -n "$HAG_SHA" ] || { notready happy-agent "no $(hag_target) build on the hive ($HAG_SRC): make agent-build-all"; return 0; }
+    pid="$(hag_pid || true)"
+    how="$(hag_restart_how)"
     if [ "$CONFIRM" != 1 ]; then
-        say "  happy-agent (pid ${pid:-none}, $AG_BIN): would $([ "$FORCE" = 1 ] && echo 'skip the drain wait (FORCE=1)' || echo "drain it (at most ${AG_WAIT}s; still busy: NOT READY, restarted by a finisher once drained)"),"
-        say "    install the $(ag_target) build $AG_VERSION (${AG_SHA:0:12}) from $([ "$ROLE" = hive ] && echo "$AG_SRC" || echo "$AG_HIVE:$AG_SRC") $([ "$(sha_file "$AG_BIN" 2>/dev/null || true)" = "$AG_SHA" ] && echo '(already installed)' || echo "(old one to $AG_TRASH)"),"
-        say "    restart it ($how), then check -v, status within 60 s, its ports and its stdio children ($(ag_children "$pid" | tr '\n' ',' | sed 's/,$//; s/,/, /g'))"
-        AG_RESTARTED=1; CHANGED=$((CHANGED + 1)); return 0
+        say "  happy-agent (pid ${pid:-none}, $HAG_BIN): would $([ "$FORCE" = 1 ] && echo 'skip the drain wait (FORCE=1)' || echo "drain it (at most ${HAG_WAIT}s; still busy: NOT READY, restarted by a finisher once drained)"),"
+        say "    install the $(hag_target) build $HAG_VERSION (${HAG_SHA:0:12}) from $([ "$ROLE" = hive ] && echo "$HAG_SRC" || echo "$HAG_HIVE:$HAG_SRC") $([ "$(sha_file "$HAG_BIN" 2>/dev/null || true)" = "$HAG_SHA" ] && echo '(already installed)' || echo "(old one to $HAG_TRASH)"),"
+        say "    restart it ($how), then check -v, status within 60 s, its ports and its stdio children ($(hag_children "$pid" | tr '\n' ',' | sed 's/,$//; s/,/, /g'))"
+        HAG_RESTARTED=1; CHANGED=$((CHANGED + 1)); return 0
     fi
-    ag_finisher_stop
-    kids="$(ag_children "$pid")"
+    hag_finisher_stop
+    kids="$(hag_children "$pid")"
     if [ -n "$pid" ] && [ "$FORCE" != 1 ]; then
-        say "  happy-agent (pid $pid): draining, at most ${AG_WAIT}s"
-        rc=0; ag_drain || rc=$?
+        say "  happy-agent (pid $pid): draining, at most ${HAG_WAIT}s"
+        rc=0; hag_drain || rc=$?
         if [ "$rc" != 0 ]; then
-            ag_install
+            hag_install
             if [ "$rc" = 1 ]; then
-                ag_finisher "$pid"
-                notready happy-agent "still busy after ${AG_WAIT}s of drain (${drain_out:-no progress line}); draining, it takes no new work: a finisher restarts it once drained ($REC_DIR/happy-agent-finisher.log)"
+                hag_finisher "$pid"
+                notready happy-agent "still busy after ${HAG_WAIT}s of drain (${drain_out:-no progress line}); draining, it takes no new work: a finisher restarts it once drained ($REC_DIR/happy-agent-finisher.log)"
             else
                 notready happy-agent "drain failed: ${drain_out:-no output}; left running on its old binary"
             fi
@@ -1191,60 +1191,60 @@ restart_agent() {
         fi
         say "    $drain_out"
     elif [ "$FORCE" = 1 ]; then say "    FORCE=1: happy-agent restarts without waiting for its drain"; fi
-    ag_install
+    hag_install
     say "    happy-agent: $how"
     if [ "$ROLE" = hive ]; then bash "$SELFHOST/happy-agent/run-container.sh" < /dev/null 2>&1 | while IFS= read -r l; do say "      $l"; done
-    elif [ "$OS" = Darwin ]; then launchctl kickstart -k "gui/$(id -u)/$AG_LABEL"
+    elif [ "$OS" = Darwin ]; then launchctl kickstart -k "gui/$(id -u)/$HAG_LABEL"
     else systemctl --user restart happy-agent; fi
     for i in $(seq 1 60); do
-        new="$(ag_pid || true)"
-        [ -n "$new" ] && [ "$new" != "$pid" ] && ag_status_ok "$new" && break
+        new="$(hag_pid || true)"
+        [ -n "$new" ] && [ "$new" != "$pid" ] && hag_status_ok "$new" && break
         new=""; sleep 1
     done
     [ -n "$new" ] || die "happy-agent: status does not report a new daemon 60 s after the restart"
-    ag_run "$AG_BIN" -v 2>/dev/null | grep -qx "Happy Agent $AG_VERSION" || die "happy-agent: -v is not 'Happy Agent $AG_VERSION' after the install"
-    ag_runs_installed "$new" || die "happy-agent: pid $new does not run $AG_BIN as installed"
+    hag_run "$HAG_BIN" -v 2>/dev/null | grep -qx "Happy Agent $HAG_VERSION" || die "happy-agent: -v is not 'Happy Agent $HAG_VERSION' after the install"
+    hag_runs_installed "$new" || die "happy-agent: pid $new does not run $HAG_BIN as installed"
     if [ "$ROLE" = hive ]; then
         [ "$(docker inspect -f '{{.HostConfig.Init}}' happy-agent)" = true ] || die "happy-agent: the new container's HostConfig.Init is not true"
         [ "$(docker inspect -f '{{.HostConfig.PidMode}}' happy-agent)" = host ] || die "happy-agent: the new container's PidMode is not host"
     fi
     for i in $(seq 1 60); do
-        missing="$(printf '%s\n' "$kids" | grep -v '^$' | LC_ALL=C comm -23 - <(ag_children "$new") | tr '\n' ',' | sed 's/,$//')"
-        [ -z "$missing" ] && ag_ports_answer "$new" && break
+        missing="$(printf '%s\n' "$kids" | grep -v '^$' | LC_ALL=C comm -23 - <(hag_children "$new") | tr '\n' ',' | sed 's/,$//')"
+        [ -z "$missing" ] && hag_ports_answer "$new" && break
         sleep 1
     done
     mkdir -p "$REC_DIR"; printf '%s\n' "$kids" | grep -v '^$' > "$REC_DIR/happy-agent.children" || true
     [ -z "$missing" ] || die "happy-agent: its stdio children did not come back within 60 s: $missing"
-    ag_ports_answer "$new" || die "happy-agent: a port does not answer HTTP: $ports_out"
-    AG_RESTARTED=1; CHANGED=$((CHANGED + 1))
-    say "    happy-agent: restarted (pid $new, $AG_VERSION ${AG_SHA:0:12}), status running, ports $ports_out, children back: $(printf '%s\n' "$kids" | grep -c . || true)"
+    hag_ports_answer "$new" || die "happy-agent: a port does not answer HTTP: $ports_out"
+    HAG_RESTARTED=1; CHANGED=$((CHANGED + 1))
+    say "    happy-agent: restarted (pid $new, $HAG_VERSION ${HAG_SHA:0:12}), status running, ports $ports_out, children back: $(printf '%s\n' "$kids" | grep -c . || true)"
 }
 check_agent() {
     local pid started v sha probs="" ports_out h kids missing="" want="$REC_DIR/happy-agent.children"
-    ag_where || { ready "$1" - - "not deployed" "NOT READY" "no container happy-agent, unit happy-agent.service or $AG_PLIST here"; return; }
-    ag_pick
-    pid="$(ag_pid || true)"
-    [ -n "$pid" ] || { ready "$1" - - "not running" "NOT READY" "no live pid in $AG_HOME/agent/daemon.pid"; return; }
+    hag_where || { ready "$1" - - "not deployed" "NOT READY" "no container happy-agent, unit happy-agent.service or $HAG_PLIST here"; return; }
+    hag_pick
+    pid="$(hag_pid || true)"
+    [ -n "$pid" ] || { ready "$1" - - "not running" "NOT READY" "no live pid in $HAG_HOME/agent/daemon.pid"; return; }
     started="$(pid_epoch "$pid" || true)"
-    v="$(ag_run "$AG_BIN" -v 2>/dev/null | head -1 || true)"
-    sha="$(sha_file "$AG_BIN" 2>/dev/null || true)"
-    [ "$v" = "Happy Agent $AG_VERSION" ] || probs="$probs; -v says '${v:-nothing}', not $AG_VERSION"
-    if [ -z "$AG_SHA" ]; then probs="$probs; no $(ag_target) build on the hive to compare with"
-    elif [ "$sha" != "$AG_SHA" ]; then probs="$probs; the installed binary is not the current build"; fi
-    ag_status_ok "$pid" || probs="$probs; status does not report pid $pid running"
-    ag_runs_installed "$pid" || probs="$probs; it runs a binary replaced since it started"
+    v="$(hag_run "$HAG_BIN" -v 2>/dev/null | head -1 || true)"
+    sha="$(sha_file "$HAG_BIN" 2>/dev/null || true)"
+    [ "$v" = "Happy Agent $HAG_VERSION" ] || probs="$probs; -v says '${v:-nothing}', not $HAG_VERSION"
+    if [ -z "$HAG_SHA" ]; then probs="$probs; no $(hag_target) build on the hive to compare with"
+    elif [ "$sha" != "$HAG_SHA" ]; then probs="$probs; the installed binary is not the current build"; fi
+    hag_status_ok "$pid" || probs="$probs; status does not report pid $pid running"
+    hag_runs_installed "$pid" || probs="$probs; it runs a binary replaced since it started"
     fresh "$started" || probs="$probs; $STALE"
     if [ "$ROLE" = hive ]; then
         [ "$(docker inspect -f '{{.HostConfig.Init}}' happy-agent)" = true ] || probs="$probs; HostConfig.Init is not true"
         [ "$(docker inspect -f '{{.HostConfig.PidMode}}' happy-agent)" = host ] || probs="$probs; PidMode is not host"
     fi
-    ag_ports_answer "$pid" || probs="$probs; a port does not answer"
-    kids="$(ag_children "$pid")"
+    hag_ports_answer "$pid" || probs="$probs; a port does not answer"
+    kids="$(hag_children "$pid")"
     [ ! -s "$want" ] || missing="$(LC_ALL=C comm -23 "$want" <(printf '%s\n' "$kids" | grep -v '^$') | tr '\n' ',' | sed 's/,$//')"
     [ -z "$missing" ] || probs="$probs; stdio children missing: $missing"
     h="status ok pid $pid; ports $ports_out"
-    if [ -n "$probs" ]; then ready "$1" "$AG_VERSION ${sha:0:8}" "$(iso "$started")" "$h" "NOT READY" "${probs#; }"
-    else ready "$1" "$AG_VERSION ${sha:0:8}" "$(iso "$started")" "$h" OK "children: $(printf '%s\n' "$kids" | grep -v '^$' | tr '\n' ',' | sed 's/,$//; s/,/, /g')"; fi
+    if [ -n "$probs" ]; then ready "$1" "$HAG_VERSION ${sha:0:8}" "$(iso "$started")" "$h" "NOT READY" "${probs#; }"
+    else ready "$1" "$HAG_VERSION ${sha:0:8}" "$(iso "$started")" "$h" OK "children: $(printf '%s\n' "$kids" | grep -v '^$' | tr '\n' ',' | sed 's/,$//; s/,/, /g')"; fi
 }
 
 # ============================================================================================
