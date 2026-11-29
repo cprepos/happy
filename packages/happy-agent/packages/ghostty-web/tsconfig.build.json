@@ -1,0 +1,9 @@
+{
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "declaration": true,
+        "noEmit": false,
+        "rootDir": "sources"
+    },
+    "exclude": ["sources/**/*.test.ts", "sources/testing/GhosttyTestTerminal.ts"]
+}

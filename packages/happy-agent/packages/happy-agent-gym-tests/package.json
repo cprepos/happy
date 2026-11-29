@@ -1,0 +1,25 @@
+{
+    "name": "@slopus/happy-agent-gym-tests",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "check": "tsc --noEmit",
+        "test:gym": "pnpm dlx bun@1.4.4 runGym.ts",
+        "test:gym:node": "pnpm dlx bun@1.4.4 runGym.ts --lane=node",
+        "test:gym:api": "pnpm dlx bun@1.4.4 scripts/runHappyApiSuite.ts",
+        "vitest:bun": "pnpm dlx bun@1.4.4 --bun node_modules/vitest/vitest.mjs"
+    },
+    "devDependencies": {
+        "@modelcontextprotocol/sdk": "^1.29.0",
+        "@sinclair/typebox": "^0.34.49",
+        "@slopus/happy-agent-client": "0.0.146",
+        "@slopus/happy-agent-gym": "workspace:*",
+        "@types/node": "^24.0.10",
+        "@types/ws": "8.18.1",
+        "tweetnacl": "0.14.5",
+        "typescript": "^5.8.3",
+        "vitest": "^3.2.4",
+        "ws": "^8.21.1",
+        "yjs": "13.6.31"
+    }
+}

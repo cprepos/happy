@@ -1,0 +1,8 @@
+{
+    "repository": "https://github.com/dmtrKovalenko/fff.git",
+    "tag": "v0.11.0",
+    "version": "0.11.0",
+    "commit": "95fd777c2529fc7b4d7572dabff64cc07268f2c5",
+    "toolchain": "1.95.0-x86_64-pc-windows-gnu",
+    "target": "x86_64-pc-windows-gnu"
+}

@@ -1,0 +1,37 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+# Local artifacts kept with this checkout but never pushed, such as reference
+# repositories, bug screenshots, investigation files, and draft notes.
+/.local/
+.context/
+# Short socket paths for API gyms in deeply nested worktrees.
+/.g/
+.rig-dev/
+.worktrees/
+artifacts/
+# The artifacts module's own sources and tests are code, not build output.
+!packages/happy-agent-modules/sources/artifacts/
+!packages/happy-agent-modules/tests/artifacts/
+coverage/
+dist/
+node_modules/
+target/
+.zig-cache/
+zig-out/
+
+# Bun standalone compiler target cache.
+.bun-cache/
+
+# Added on import into this repository (see UPSTREAM.md).
+# Build output: the JS builds, the standalone binaries and the build cache stamps.
+dist/
+.build-stamp*
+# Native build trees (the cloned monty and libsql sources under .local/native-*) and outputs.
+.local/
+native/target/
+packages/*/native/target/
+node_modules/
+# The repository root ignores every notes/ directory; upstream's design notes are source here.
+!master-plans/notes/

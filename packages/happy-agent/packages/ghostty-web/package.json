@@ -1,0 +1,38 @@
+{
+    "name": "@slopus/ghostty-web",
+    "version": "0.1.3",
+    "description": "Client/server protocol for efficiently remoting a Ghostty-backed terminal to web and native clients.",
+    "license": "MIT",
+    "files": [
+        "dist",
+        "LICENSE",
+        "README.md"
+    ],
+    "type": "module",
+    "exports": {
+        ".": {
+            "types": "./sources/index.ts",
+            "default": "./sources/index.ts"
+        }
+    },
+    "publishConfig": {
+        "exports": {
+            ".": {
+                "types": "./dist/index.d.ts",
+                "default": "./dist/index.js"
+            }
+        },
+        "access": "public"
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.build.json",
+        "check": "tsc --noEmit",
+        "test": "vitest run"
+    },
+    "devDependencies": {
+        "@slopus/ghostty-wasm": "1.3.6",
+        "@types/node": "^24.0.10",
+        "typescript": "^5.8.3",
+        "vitest": "^3.2.4"
+    }
+}

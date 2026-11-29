@@ -1,0 +1,37 @@
+{
+    "name": "@slopus/happy-agent-gym",
+    "version": "0.0.0",
+    "private": true,
+    "description": "End-to-end harness that starts the Happy agent with scripted inference and no host machine.",
+    "type": "module",
+    "exports": {
+        ".": "./sources/index.ts"
+    },
+    "scripts": {
+        "check": "tsc --noEmit",
+        "test": "pnpm dlx bun@1.4.4 --bun node_modules/vitest/vitest.mjs run",
+        "test:watch": "pnpm dlx bun@1.4.4 --bun node_modules/vitest/vitest.mjs",
+        "vitest:bun": "pnpm dlx bun@1.4.4 --bun node_modules/vitest/vitest.mjs"
+    },
+    "dependencies": {
+        "@paralleldrive/cuid2": "^3.3.0",
+        "@sinclair/typebox": "^0.34.49",
+        "@slopus/happy-agent": "workspace:*",
+        "@slopus/happy-agent-base": "npm:@slopus/happy-agent-base@0.0.67",
+        "@slopus/happy-agent-client": "0.0.146",
+        "@slopus/happy-agent-compute": "npm:@slopus/happy-agent-compute@0.1.26",
+        "@slopus/happy-agent-modules": "workspace:*",
+        "@slopus/happy-providers": "0.0.51",
+        "@steve.kite/stdlib": "0.0.12",
+        "ws": "^8.21.1"
+    },
+    "devDependencies": {
+        "@types/node": "^24.0.10",
+        "@types/ws": "^8.18.1",
+        "typescript": "^7.0.2",
+        "vitest": "^3.2.4"
+    },
+    "engines": {
+        "node": ">=22.19.0"
+    }
+}
