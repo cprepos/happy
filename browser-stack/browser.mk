@@ -106,9 +106,10 @@ export EVIDENCE_TZ
 # one the app keeps for each paired computer, from its health) and the host name the CLI daemon
 # reports. Read here, on the host: the id file is the agent user's own (0600), which the bridge's
 # uid could not read through a mount. Unset parts are left out; the app then matches the host name.
-BOX_INSTANCE_ID ?= $(shell tr -d '[:space:]' 2>/dev/null < $(HOME)/.happy/agent/instance-id)
-BOX_HOST ?= $(shell hostname 2>/dev/null)
-export BOX_INSTANCE_ID BOX_HOST
+# Only the browser targets read it (every compose call is in one): an account that runs no agent,
+# such as happy-filler, has no id file, and its own targets must not touch the agent's state.
+browser-%: export BOX_INSTANCE_ID ?= $(shell tr -d '[:space:]' 2>/dev/null < $(HOME)/.happy/agent/instance-id)
+browser-%: export BOX_HOST ?= $(shell hostname 2>/dev/null)
 BROWSER_BIND_OK = ^127\.0\.0\.1:$(if $(BRIDGE_LAN_BIND),|^$(subst .,\.,$(BRIDGE_LAN_BIND)):$(BRIDGE_LAN_PORT)$$)
 # Each anchor's pinned default (the node's is written $${BROWSER_NODE_IMAGE:-<image>}).
 COMPOSE_IMAGE = $(shell sed -nE 's/^x-$(1)-image: &[a-z_]+ (\$$\{[A-Z_]+:-)?([^}[:space:]]+)\}?[[:space:]]*$$/\2/p' $(BROWSER_DIR)/compose.browser.yml)
