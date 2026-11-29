@@ -96,6 +96,15 @@ function fakePods(store) {
         touchViewer: (key) => calls.touch.push(key),
         wake(key) { calls.wake.push(key); pods.ensure(key); return 'starting'; },
         status: () => ({ max_pods: 8, pods: [], chats: [...chats.keys()].map((k) => ({ chat: k.slice(0, 8) })) }),
+        busyCounts: () => ({ starting: 0, stopping: 0, restarting: 0 }),
+        sessions: async () => [...chats].map(([k, c]) => ({ slot: c.slot, chat: k.slice(0, 8), session_id: c.sessionId, tabs: [] })),
+        restartGate: null,
+        async restartSlot(slot, o) {
+            calls.restart = [...(calls.restart || []), { slot, waitMs: o.waitMs }];
+            if (pods.restartGate) await pods.restartGate;
+            return { outcome: 'deferred', slot, why: 'held' };
+        },
+        _pods: new Map(),
     };
     return pods;
 }
@@ -1047,4 +1056,58 @@ test('/api/pod and /live/chat name the box the bridge runs on', async () => {
     const d = await (await fetch(`${base}/live/chat/${KEY_A}`)).json();
     assert.equal(d.id, a.link_id);
     assert.deepEqual(d.box, box);
+});
+
+
+test('/api/drain counts the requests in flight; /api/sessions and /api/pod/restart answer for the restart', async () => {
+    await start();
+    const get = (p) => fetch(base + p, { headers: { Authorization: `Bearer ${TOKEN}` } }).then((r) => r.json());
+    assert.equal((await fetch(base + '/api/drain')).status, 401);
+    let d = await get('/api/drain');
+    assert.equal(d.idle, true);
+    assert.equal(d.inflight, 0);
+    await api('/api/pod', { chat_key: KEY_A, source: 'happy' });
+    assert.deepEqual((await get('/api/sessions')).sessions.map((x) => x.chat), [KEY_A.slice(0, 8)]);
+    // A restart waiting on its pod is the restart itself, not work the drain waits for.
+    let open;
+    pods.restartGate = new Promise((r) => { open = r; });
+    const restarting = api('/api/pod/restart', { slot: 0, wait_s: 5 });
+    await new Promise((r) => setTimeout(r, 30));
+    d = await get('/api/drain');
+    assert.equal(d.inflight, 0, 'the restart call is not in the count');
+    open();
+    const r = await (await restarting).json();
+    assert.deepEqual(r, { outcome: 'deferred', slot: 0, why: 'held' });
+    assert.deepEqual(pods.calls.restart, [{ slot: 0, waitMs: 5000 }]);
+    assert.equal((await api('/api/pod/restart', { slot: -1 })).status, 400);
+    assert.equal((await api('/api/pod/restart', { slot: 0, wait_s: 'x' })).status, 400);
+    // A held link makes the bridge not idle.
+    store.update(store.findChat(KEY_A), { status: 'user' });
+    d = await get('/api/drain');
+    assert.deepEqual([d.held_links, d.idle], [1, false]);
+});
+
+test('/api/drain sees a request the bridge is still answering', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    await start({ tools: null });
+    bridgeApp.close();
+    // A slow tool list stands in for any slow request.
+    server.close();
+    const dir = mkdtempSync(join(tmpdir(), 'chatpods-'));
+    store = new LinkStore({ path: join(dir, 'links.json'), idleMs: 3600_000 });
+    pods = fakePods(store);
+    bridgeApp = createBridge({ client: podClient('x', { observe: [], takeover: [], close: [] }), store, log: () => {},
+        config: { bridgeToken: TOKEN, vncPassword: 'sharedpw', novncUrl: 'http://localhost:6080/vnc.html', pods, listTools: async () => { await gate; return []; } } });
+    server = createServer(bridgeApp.handler);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    base = `http://127.0.0.1:${server.address().port}`;
+    const slow = api('/api/tools', {});
+    await new Promise((r) => setTimeout(r, 30));
+    const d = await (await fetch(base + '/api/drain', { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+    assert.deepEqual([d.inflight, d.idle, d.inflight_routes], [1, false, ['POST /api/tools']]);
+    release();
+    await slow;
+    const after = await (await fetch(base + '/api/drain', { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+    assert.deepEqual([after.inflight, after.idle], [0, true]);
 });

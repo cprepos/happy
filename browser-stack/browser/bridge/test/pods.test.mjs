@@ -29,6 +29,13 @@ function harness({ maxPods = 2, warm = 0, ensureMs = 0, readyAfter = 0, createFa
                 return { slot: args.slot, pod_id: args.pod_id, ports: { novnc: 6100 + args.slot, api: 8100 + args.slot, playwright: 9300 + args.slot }, existing: false };
             }
             if (op === 'stop') { up.delete(args.slot); slotAuth.delete(args.slot); return { slot: args.slot }; }
+            if (op === 'restart') {
+                if (state.restartFail) throw new Error('launcher restart failed');
+                if (up.get(args.slot)?.pod_id !== args.pod_id) throw new Error('slot does not run that pod');
+                calls[calls.length - 1] = `launcher.restart:${args.slot}:${args.vnc_password.length}`;
+                up.set(args.slot, { pod_id: args.pod_id, state: 'running', at: Date.now() });
+                return { slot: args.slot, pod_id: args.pod_id, ports: { novnc: 6100 + args.slot, api: 8100 + args.slot, playwright: 9300 + args.slot }, restarted: true };
+            }
             if (op === 'list') {
                 return { pods: [...up].map(([slot, p]) => ({ slot, pod_id: p.pod_id, ports: { novnc: 6100 + slot, api: 8100 + slot, playwright: 9300 + slot }, containers: { node: { state: p.state }, controller: { state: p.state } } })) };
             }
@@ -94,6 +101,16 @@ function harness({ maxPods = 2, warm = 0, ensureMs = 0, readyAfter = 0, createFa
                 if (e) throw e;
                 const raw = redact === false && !c.ignoresRedact;
                 return { ...(c.echo || {}), url: 'https://example.com/', title: 'Example', screenshot_path: `/data/artifacts/${sid}/x-${label}.png`, screenshot_url: `/artifacts/${sid}/x-${label}.png`, width: 1280, height: 800, png: raw ? 'UkFX' : 'U0NSVUJCRUQ=', pii_scrubbed: !raw, redaction: raw ? 'off_by_request' : 'on' };
+            },
+            inflight: 0,
+            tabs: null, // the session's tabs, as the controller lists them
+            async busy() { return c.noBusy ? null : c.inflight; },
+            async listTabs(sid) { calls.push(`ctl.listTabs:${slot}:${sid}`); return c.tabs ?? [{ index: 0, active: true, url: 'about:blank', title: '' }]; },
+            async openTab(sid, url, activate) { calls.push(`ctl.openTab:${slot}:${sid}:${url}:${activate}`); return {}; },
+            async activateTab(sid, index) { calls.push(`ctl.activateTab:${slot}:${sid}:${index}`); return {}; },
+            async restoreSession({ sessionId, authProfile, startUrl }) {
+                calls.push(`ctl.restoreSession:${slot}:${sessionId}${authProfile ? ':' + authProfile : ''}${startUrl ? ' ' + startUrl : ''}`);
+                return { id: sessionId, status: 'active' };
             },
             async getSession(sid) {
                 calls.push(`ctl.getSession:${slot}`);
@@ -963,4 +980,109 @@ test('screenShot view "tab": the controller\'s window rectangle is what the laun
     c.noRect = false;
     c.screenQueue.push(null, Object.assign(new PodError('pod POST -> 400', 400, 'raw_hash_mismatch'), { detail: 'The image is not the one the capture produced' }));
     await assert.rejects(h.mgr.screenShot(A), (e) => e.status === 400 && e.code === 'raw_hash_mismatch' && /not the one/.test(e.message));
+});
+
+
+// ── A graceful restart (make update-all) ──────────────────────────────────
+
+test('restartSlot: an idle chat pod comes back with the same session id, its login and its tabs', async () => {
+    const h = harness();
+    const d = await h.mgr.ensure(A);
+    const podId = h.mgr._pods.get(0).podId;
+    const linkId = h.store.findChat(A).id;
+    h.advance(60_000);
+    const tabs = [{ index: 0, active: false, url: 'https://one.example/a?q=secret', title: 'One' }, { index: 1, active: true, url: 'https://two.example/b', title: 'Two' }];
+    h.clients.get(0).tabs = tabs;
+    h.calls.length = 0;
+    const r = await h.mgr.restartSlot(0, { waitMs: 0 });
+    assert.equal(r.outcome, 'restarted');
+    assert.equal(r.session_id, d.session_id);
+    assert.deepEqual(r.tabs_before, [{ host: 'one.example', active: false }, { host: 'two.example', active: true }]);
+    const seq = h.calls.filter((c) => !c.startsWith('ctl.readyz'));
+    assert.deepEqual(seq, [
+        `ctl.listTabs:0:${d.session_id}`, 'ctl.saveAuthProfile:0:happy-chat', 'launcher.stash_auth:0', 'launcher.restart:0:8',
+        `ctl.restoreSession:0:${d.session_id}:happy-chat https://one.example/a?q=secret`,
+        `ctl.openTab:0:${d.session_id}:https://two.example/b:false`, `ctl.activateTab:0:${d.session_id}:1`, `ctl.listTabs:0:${d.session_id}`,
+    ]);
+    assert.equal(h.mgr._pods.get(0).podId, podId, 'same pod');
+    assert.equal(h.mgr._pods.get(0).state, 'assigned');
+    assert.equal(h.store.findChat(A).id, linkId, 'same link');
+    const again = await h.mgr.ensure(A, { check: true });
+    assert.equal(again.session_id, d.session_id);
+    assert.equal(again.recovered, undefined);
+});
+
+test('restartSlot waits for idle and defers a busy pod without touching it', async () => {
+    const h = harness();
+    await h.mgr.ensure(A);
+    const c = h.clients.get(0);
+    // The agent's last call was just now.
+    let r = await h.mgr.restartSlot(0, { waitMs: 0 });
+    assert.deepEqual([r.outcome, r.why], ['deferred', 'agent_active']);
+    h.advance(60_000);
+    c.inflight = 1;
+    r = await h.mgr.restartSlot(0, { waitMs: 0 });
+    assert.deepEqual([r.outcome, r.why], ['deferred', 'browser_call_running']);
+    c.inflight = 0;
+    c.approvals = 1;
+    r = await h.mgr.restartSlot(0, { waitMs: 0 });
+    assert.equal(r.why, 'approval_pending');
+    c.approvals = 0;
+    const release = h.mgr.hold(A, 'wait_for_human');
+    r = await h.mgr.restartSlot(0, { waitMs: 0 });
+    assert.equal(r.why, 'wait_for_human');
+    release();
+    h.advance(60_000);
+    r = await h.mgr.restartSlot(0, { waitMs: 0, viewerOpen: (k) => k === A });
+    assert.equal(r.why, 'viewer_open');
+    h.store.update(h.store.findChat(A), { status: 'user' });
+    r = await h.mgr.restartSlot(0, { waitMs: 0 });
+    assert.equal(r.why, 'held');
+    h.store.update(h.store.findChat(A), { status: 'watching' });
+    // An older controller (no count): a longer quiet window.
+    c.noBusy = true;
+    h.advance(-50_000);
+    r = await h.mgr.restartSlot(0, { waitMs: 0 });
+    assert.equal(r.why, 'agent_active');
+    assert.ok(!h.calls.some((x) => x.startsWith('launcher.restart')), 'nothing restarted');
+    h.advance(60_000);
+    assert.equal((await h.mgr.restartSlot(0, { waitMs: 0 })).outcome, 'restarted');
+});
+
+test('restartSlot: a browser call during the restart waits for it and gets the same session', async () => {
+    const h = harness();
+    const d = await h.mgr.ensure(A);
+    h.advance(60_000);
+    const restarting = h.mgr.restartSlot(0, { waitMs: 0 });
+    await delay(0);
+    const call = h.mgr.ensure(A, { check: true });
+    const [r, e] = await Promise.all([restarting, call]);
+    assert.equal(r.outcome, 'restarted');
+    assert.equal(e.session_id, d.session_id);
+    assert.equal(e.state, 'running');
+});
+
+test('restartSlot: a warm spare is replaced; a failed restart leaves the chat asleep with its login', async () => {
+    const h = harness({ warm: 1 });
+    await h.mgr.refill();
+    const spare = [...h.mgr._pods.values()][0];
+    const r = await h.mgr.restartSlot(spare.slot, { waitMs: 0 });
+    assert.equal(r.outcome, 'replaced_spare');
+    assert.ok([...h.mgr._pods.values()].some((p) => !p.chatKey && p.state === 'ready'), 'refilled');
+    const d = await h.mgr.ensure(A);
+    h.advance(60_000);
+    h.state.restartFail = true;
+    await assert.rejects(h.mgr.restartSlot(d.slot, { waitMs: 0 }), /launcher restart failed/);
+    assert.equal(h.mgr.podState(A), 'asleep');
+    assert.equal(h.authDirs.get(A), true, 'login saved first');
+    await assert.rejects(h.mgr.restartSlot(7, { waitMs: 0 }), (e) => e instanceof PodError && e.code === 'no_pod');
+});
+
+test('sessions() lists each pod with its session and tab hosts only', async () => {
+    const h = harness();
+    const d = await h.mgr.ensure(A);
+    h.clients.get(0).tabs = [{ index: 0, active: true, url: 'https://one.example/private?token=x', title: 'Secret title' }];
+    const rows = await h.mgr.sessions();
+    assert.deepEqual(rows, [{ slot: 0, pod: rows[0].pod, state: 'assigned', chat: A.slice(0, 8), session_id: d.session_id, tabs: [{ host: 'one.example', active: true }] }]);
+    assert.ok(!JSON.stringify(rows).includes('token'));
 });

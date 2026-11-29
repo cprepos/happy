@@ -105,6 +105,13 @@
 //   POST /api/tools     {}                          -> {tools}: auto-browser's tool list, cached, so
 //                       listing tools never starts a pod
 //   GET  /api/pods                                  -> slots, chats, recent start timings
+//   GET  /api/drain                                 -> {inflight, held_links, tunnels, starting, stopping,
+//                       restarting, idle}: whether the bridge can restart without cutting anything off
+//   GET  /api/sessions                              -> {sessions: [{slot, pod, state, chat, session_id,
+//                       tabs: [{host, active}]}]}: each pod's session and tab hosts, read-only
+//   POST /api/pod/restart {slot, wait_s?}           -> {outcome: restarted | replaced_spare | deferred,
+//                       why?, session_id?, tabs_before?, tabs_after?}: that pod on the current code,
+//                       once idle, same session id (make update-all)
 // A link then belongs to a chat (one link per chat, across pod restarts). While its pod is asleep,
 // frame.jpg answers 503 {error: asleep} and does not wake it, /state carries pod: asleep, and
 // /take wakes it (202, pod: starting; ask again).
@@ -749,10 +756,13 @@ export function createBridge({ client, store, config, now = Date.now, log = () =
         const presented = auth.startsWith('Bearer ') ? auth.slice(7) : '';
         if (!presented || !sameSecret(presented, bridgeToken)) return send(res, 401, { error: 'unauthorized' });
         if (path === '/api/pods' && req.method === 'GET') return send(res, 200, pods ? { pods: true, ...pods.status() } : { pods: false });
+        if (path === '/api/drain' && req.method === 'GET') return send(res, 200, drainState());
+        if (path === '/api/sessions' && req.method === 'GET') return send(res, 200, { pods: !!pods, sessions: pods ? await pods.sessions() : [] });
         if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
         // Its own body limit and no JSON: before readJson and its MAX_BODY.
         if (path === '/api/pod/upload') return podUpload(req, res, new URL(req.url, 'http://bridge.invalid').searchParams);
         const body = await readJson(req);
+        if (path === '/api/pod/restart') return podRestart(res, body);
         if (path.startsWith('/api/pod') || path === '/api/tools' || path === '/api/screen' || path === '/api/page-shot') return podApi(res, path, body);
 
         if (path === '/api/links' || path === '/api/takeover') {
@@ -896,6 +906,42 @@ export function createBridge({ client, store, config, now = Date.now, log = () =
         const rec = store.findChat(chatKeyOf(body));
         if (!rec || !rec.sessionId) throw Object.assign(new Error('this chat has no browser yet'), { status: 404 });
         return { sid: rec.sessionId, rec };
+    }
+
+    // ── A graceful restart (make update-all; selfhost/hive/node-services.sh) ──
+    // GET /api/drain: is the bridge idle enough to restart? Requests it is answering (but for the
+    // drain and status reads, health and the live view's GET polls), held links (the user or a
+    // takeover has a browser), open noVNC sockets, and the pod starts, stops and restarts under
+    // way. idle: all of them zero.
+    // GET /api/sessions: each assigned pod's chat (key prefix), session id and tabs (host and
+    // whether in front only, never the URL), read-only, so a restart can be checked against it.
+    // POST /api/pod/restart {slot, wait_s?}: that pod again on the launcher's current code, once it
+    // is idle (pods.restartSlot): {outcome: restarted | replaced_spare | deferred, ...}.
+    function drainState() {
+        const held = store.all().filter((r) => HELD_STATUSES.has(r.status)).length;
+        const counts = pods ? pods.busyCounts() : { starting: 0, stopping: 0, restarting: 0 };
+        const out = { inflight: inflight.size, inflight_routes: [...inflight.values()].slice(0, 10), held_links: held, tunnels: tunnels.size, ...counts };
+        out.idle = !out.inflight && !held && !out.tunnels && !counts.starting && !counts.stopping && !counts.restarting;
+        return out;
+    }
+    const viewerOpen = (chatKey) => [...tunnels].some((t) => store.lookup(t.id)?.rec?.chatKey === chatKey);
+    async function podRestart(res, body) {
+        if (!pods) return send(res, 409, { error: 'pods_disabled' });
+        if (!Number.isInteger(body.slot) || body.slot < 0) return send(res, 400, { error: 'bad slot' });
+        const waitS = body.wait_s === undefined ? 120 : body.wait_s;
+        if (typeof waitS !== 'number' || !(waitS >= 0 && waitS <= 3600)) return send(res, 400, { error: 'bad wait_s' });
+        try {
+            const r = await pods.restartSlot(body.slot, { waitMs: waitS * 1000, viewerOpen });
+            if (r.outcome === 'restarted' && r.session_id) {
+                // The new controller signs its own share tokens; the next frame mints one.
+                const rec = store.findChat?.(pods._pods.get(body.slot)?.chatKey);
+                if (rec) { const x = rt(rec.id); x.share = null; x.frame = null; }
+            }
+            return send(res, 200, r);
+        } catch (err) {
+            const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 503;
+            return send(res, status, { error: err.message, ...(err.code ? { code: err.code } : {}) });
+        }
     }
 
     // The pod endpoints. Without a pod manager they answer 409 pods_disabled, which tells the
@@ -1337,12 +1383,23 @@ export function createBridge({ client, store, config, now = Date.now, log = () =
         return held.map((r) => ({ id: r.id.slice(0, 8), title: r.title ?? null }));
     }
 
+    // The requests being answered, for /api/drain: all but health, the drain and status reads,
+    // and the live view's GET polls (frames, state, noVNC files), which are not work to finish.
+    const inflight = new Map(); // token -> route
+    const NOT_WORK = new Set(['/healthz', '/api/drain', '/api/sessions', '/api/pods', '/api/pod/restart']);
     async function handle(view, req, res) {
         const started = now();
         const url = new URL(req.url, 'http://bridge.invalid');
         const path = url.pathname;
         let route = path;
         res.on('finish', () => log(`${req.method} ${route} ${res.statusCode} ${now() - started}ms`));
+        if (!NOT_WORK.has(path) && !(req.method === 'GET' && path.startsWith('/live/'))) {
+            const token = Symbol('req');
+            inflight.set(token, `${req.method} ${path.replace(/^(\/live\/[^/]{6})[^/]*/, '$1…')}`);
+            const done = () => inflight.delete(token);
+            res.once('finish', done);
+            res.once('close', done);
+        }
         try {
             // A LAN listener serves only its allowlisted clients, before any routing.
             if (!clientAllowed(view, req.socket)) {

@@ -159,6 +159,22 @@ export function createPodClient({ baseUrl, token, fetchImpl = fetch, timeoutMs =
         saveAuthProfile: (sid, name) =>
             call('POST', `/sessions/${encodeURIComponent(sid)}/auth-profiles`, { profile_name: name }).then(() => true),
         listTabs: (sid) => call('GET', `/sessions/${encodeURIComponent(sid)}/tabs`),
+        openTab: (sid, url, activate = false) => call('POST', `/sessions/${encodeURIComponent(sid)}/tabs/open`, { url, activate }, 30_000),
+        activateTab: (sid, index) => call('POST', `/sessions/${encodeURIComponent(sid)}/tabs/activate`, { index }, 15_000),
+        // A graceful restart's two controller steps (controller-patch, "a graceful pod restart"):
+        // how many requests the controller is answering (null from a controller without the route),
+        // and a session made again under the id it had.
+        async busy() {
+            try { return (await call('GET', '/happy/busy', undefined, 3000))?.inflight ?? null; }
+            catch (err) { if (err.status === 404) return null; throw err; }
+        },
+        async restoreSession({ sessionId, authProfile, startUrl } = {}) {
+            const body = { session_id: sessionId };
+            if (authProfile) body.auth_profile = authProfile;
+            if (startUrl) body.start_url = startUrl;
+            const s = await call('POST', '/happy/sessions/restore', body, 60_000);
+            return { id: s.id, status: s.status ?? null };
+        },
         // The whole-screen capture's controller steps (controller-patch/happy_live_frames.py):
         // the session's tab to the front -> {token, url, title, view, capture_rect} (view "desktop":
         // the whole screen, capture_rect null; "tab": the window's rectangle, which the launcher reads
@@ -906,6 +922,174 @@ export function createPodManager({
         persist();
     }
 
+    // ── A graceful restart (make update-all) ─────────────────────────────
+    // Why this pod must not be restarted right now, or null. Unlike protectedBy nothing here
+    // expires: a held link (the user or a takeover has the browser), an open noVNC socket, a hold
+    // (a wait for the human, an upload), an approval waiting, a start or stop under way, a
+    // browser_* call the controller is answering, or the agent's last call within quietMs (the
+    // MCP server asks the bridge first and the controller next, so a call between the two is
+    // not in the controller's count yet).
+    async function restartBlocker(pod, { viewerOpen = () => false, quietMs = 5000 } = {}) {
+        const key = pod.chatKey;
+        if (!key) return null;
+        const chat = chats.get(key);
+        if (pending.has(key)) return 'starting';
+        if (stopping.has(key)) return 'stopping';
+        if (held(key)) return 'held';
+        if (viewerOpen(key)) return 'viewer_open';
+        const h = holds.get(key);
+        if (h && h.size) return [...h.values()][0];
+        if (chat?.sessionId && pod.client?.pendingApprovals) {
+            try { if (await pod.client.pendingApprovals(chat.sessionId) > 0) return 'approval_pending'; }
+            catch { return 'controller_not_answering'; }
+        }
+        let inflight = null;
+        try { inflight = await pod.client.busy(); } catch { return 'controller_not_answering'; }
+        if (inflight > 0) return 'browser_call_running';
+        // An older controller has no count: only the quiet window tells.
+        const quiet = inflight === null ? Math.max(quietMs, 15_000) : quietMs;
+        if (now() - (chat?.lastAgentAt || 0) < quiet) return 'agent_active';
+        return null;
+    }
+
+    const tabUrl = (t) => (typeof t?.url === 'string' && /^https?:\/\//i.test(t.url) ? t.url : null);
+    const hostOf = (u) => { try { return new URL(u).host; } catch { return null; } };
+    const tabsShape = (tabs) => (Array.isArray(tabs) ? tabs : []).map((t) => ({ host: tabUrl(t) ? hostOf(t.url) : null, active: !!t?.active }));
+
+    /**
+     * The pod in `slot` again, on the code the launcher has now, once it is idle (see
+     * restartBlocker), for at most waitMs; past that {outcome: 'deferred', why}, and nothing was
+     * touched. A warm spare is simply replaced. A chat's pod: its tabs are listed, its login saved,
+     * the launcher replaces its containers (same pod id, ports, password, slot directory), and the
+     * session is made again under its old id with the saved login, its tabs reopened and the one
+     * that was in front activated. A browser call meanwhile waits for it (it is the chat's pending
+     * start). -> {outcome: 'restarted', slot, chat, session_id, tabs_before, tabs_after}; a
+     * failure after the containers went leaves the chat asleep (its login saved) and throws.
+     */
+    async function restartSlot(slot, { waitMs = 120_000, pollMs = 1000, viewerOpen, quietMs } = {}) {
+        if (!Number.isInteger(slot)) throw new PodError('bad slot', 400, 'bad_request');
+        if (closed) throw new PodError('bridge is shutting down');
+        const deadline = now() + Math.max(0, waitMs);
+        let pod = pods.get(slot);
+        if (!pod) throw new PodError(`no pod in slot ${slot}`, 404, 'no_pod');
+        if (!pod.chatKey) {
+            if (pod.state !== 'ready') return { outcome: 'deferred', slot, why: `spare is ${pod.state}` };
+            pods.delete(slot);
+            persist();
+            await launcher.call('stop', { slot });
+            await refill();
+            log(`pod slot ${slot}: warm spare replaced`);
+            return { outcome: 'replaced_spare', slot };
+        }
+        let why;
+        for (;;) {
+            pod = pods.get(slot);
+            if (!pod || pod.state !== 'assigned' || !pod.chatKey) return { outcome: 'deferred', slot, why: 'pod changed while waiting' };
+            why = await restartBlocker(pod, { viewerOpen, quietMs });
+            if (!why) {
+                // Claimed: from here a browser call for this chat waits for the restart.
+                if (pending.has(pod.chatKey) || stopping.has(pod.chatKey)) continue;
+                break;
+            }
+            if (now() >= deadline) return { outcome: 'deferred', slot, chat: pod.chatKey.slice(0, 8), why };
+            await sleep(pollMs);
+        }
+        const chatKey = pod.chatKey;
+        const chat = chats.get(chatKey);
+        const sid = chat.sessionId;
+        const tag = `pod slot ${slot}: chat ${chatKey.slice(0, 8)}`;
+        const p = (async () => {
+            const tabsBefore = sid ? await pod.client.listTabs(sid) : [];
+            const activeBefore = (Array.isArray(tabsBefore) ? tabsBefore : []).findIndex((t) => t?.active);
+            // The login first: refused to go on without it (the saved one would be older).
+            if (sid) {
+                await pod.client.saveAuthProfile(sid, AUTH_PROFILE);
+                const r = await launcher.call('stash_auth', { slot, chat_hash: chatKey, keep: true });
+                if (r?.stashed) chat.hasAuth = true;
+            }
+            lastCheckpoint.set(chatKey, now());
+            pod.state = 'restarting';
+            chat.state = 'starting';
+            chat.startedAt = now();
+            persist();
+            try {
+                const r = await launcher.call('restart', { slot, pod_id: pod.podId, vnc_password: pod.vncPassword });
+                pod.ports = r.ports;
+                pod.client = clientFor({ apiPort: r.ports.api, slot });
+                await waitReady(pod);
+                const urls = (Array.isArray(tabsBefore) ? tabsBefore : []).map(tabUrl);
+                const first = urls.find(Boolean) || null;
+                let session = null;
+                if (sid) {
+                    const profiles = chat.hasAuth ? [AUTH_PROFILE, null] : [null];
+                    let lastErr = null;
+                    for (const authProfile of profiles) {
+                        try { session = await pod.client.restoreSession({ sessionId: sid, authProfile, startUrl: first }); break; }
+                        catch (err) { lastErr = err; log(`${tag}: restoring the session${authProfile ? ' with the saved login' : ''} failed: ${short(err)}`); }
+                    }
+                    if (!session) throw lastErr;
+                    if (session.id !== sid) throw new PodError(`session came back as ${session.id}, not ${sid}`);
+                    // The rest of the tabs, in order, then the one in front.
+                    const firstIdx = urls.findIndex(Boolean);
+                    for (let i = 0; i < urls.length; i++) {
+                        if (i === firstIdx || !urls[i]) continue;
+                        try { await pod.client.openTab(sid, urls[i], false); }
+                        catch (err) { log(`${tag}: reopening tab ${i} failed: ${short(err)}`); }
+                    }
+                    if (activeBefore >= 0 && urls[activeBefore]) {
+                        const order = urls.filter(Boolean);
+                        const idx = order.indexOf(urls[activeBefore]);
+                        if (idx > 0) {
+                            try { await pod.client.activateTab(sid, idx); }
+                            catch (err) { log(`${tag}: activating tab ${idx} failed: ${short(err)}`); }
+                        }
+                    }
+                }
+                pod.state = 'assigned';
+                failures.delete(slot);
+                Object.assign(chat, { state: 'running', checkedAt: now() });
+                if (sid) {
+                    const link = store?.forChat?.(chatKey, sid);
+                    if (link) chat.linkId = link.id;
+                }
+                persist();
+                const tabsAfter = sid ? await pod.client.listTabs(sid) : [];
+                log(`${tag} restarted on the new code, session ${sid ?? 'none'} kept`);
+                return { outcome: 'restarted', slot, chat: chatKey.slice(0, 8), session_id: sid, tabs_before: tabsShape(tabsBefore), tabs_after: tabsShape(tabsAfter) };
+            } catch (err) {
+                log(`${tag}: restart failed: ${short(err)}; the chat is asleep, its login saved`);
+                if (pods.get(slot) === pod) pods.delete(slot);
+                await launcher.call('stop', { slot }).catch(() => {});
+                Object.assign(chat, { state: 'asleep', slot: null, podId: null });
+                persist();
+                refill();
+                throw err instanceof PodError ? err : new PodError(short(err));
+            }
+        })();
+        // A browser call for the chat meanwhile waits for this, as for a start, and then goes on.
+        const asStart = p.then(() => describe(chat));
+        asStart.catch(() => {});
+        pending.set(chatKey, asStart);
+        try { return await p; } finally { if (pending.get(chatKey) === asStart) pending.delete(chatKey); }
+    }
+
+    /** What update-all compares across a restart: each assigned pod's chat, session and tab hosts (read-only). */
+    async function sessions() {
+        const out = [];
+        for (const pod of [...pods.values()].sort((a, b) => a.slot - b.slot)) {
+            const chat = pod.chatKey ? chats.get(pod.chatKey) : null;
+            const row = { slot: pod.slot, pod: pod.podId.slice(0, 8), state: pod.state, chat: pod.chatKey ? pod.chatKey.slice(0, 8) : null, session_id: chat?.sessionId ?? null, tabs: null };
+            if (chat?.sessionId && pod.state === 'assigned' && pod.client) {
+                try { row.tabs = tabsShape(await pod.client.listTabs(chat.sessionId)); }
+                catch (err) { row.tabs_error = err.status ? `HTTP ${err.status}` : 'not answering'; }
+            }
+            out.push(row);
+        }
+        return out;
+    }
+    /** For the bridge's drain: starts and stops under way (each a launcher call in progress). */
+    const busyCounts = () => ({ starting: pending.size, stopping: stopping.size, restarting: [...pods.values()].filter((p) => p.state === 'restarting').length });
+
     // ── Lookups for the HTTP side ─────────────────────────────────────────
     function chatForLink(linkId) {
         for (const c of chats.values()) if (c.linkId === linkId) return c;
@@ -1121,7 +1305,7 @@ export function createPodManager({
     return {
         ensure, stopChat, checkpointAuth, idleSweep, healthCheck, reconcile, refill, start, close,
         chatForLink, chatForSession, podOf, peek, podState, touchViewer, wake, status, hold, screen, screenShot, pageShot, stageUpload,
-        liveness, sessionSeen, phantomSweep,
+        liveness, sessionSeen, phantomSweep, restartSlot, sessions, busyCounts,
         get timings() { return timings.slice(); },
         _pods: pods, _chats: chats,
     };
