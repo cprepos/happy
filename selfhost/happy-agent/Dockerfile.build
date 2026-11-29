@@ -1,0 +1,52 @@
+# Build image for the linux-x64 Happy Agent binary (make agent-build TARGET=linux-x64).
+# The host (prep-ml) has Bun 1.3.12, Node 20, glibc 2.35 and pnpm 10.11; the agent needs
+# Bun >= 1.4.3 (build-binary.ts refuses older), Node 24, pnpm 10.28.1 and Rust 1.95.0, and its
+# native addons must link against the glibc of the runtime image (ubuntu:24.04, see Dockerfile).
+# The tree is bind-mounted at /src and built as uid 1000; caches live in /cache (a host dir).
+FROM ubuntu:24.04
+
+ARG NODE_VERSION=24.22.3
+ARG NODE_SHA256=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+ARG PNPM_VERSION=10.28.1
+ARG BUN_VERSION=1.4.4
+ARG BUN_SHA256=e0446eb55995772eb9894bebae9a6be368d985a8b9271ee124486f9946eedd76
+ARG RUST_TOOLCHAIN=1.95.0
+ARG RUSTUP_VERSION=1.29.3
+ARG RUSTUP_INIT_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      build-essential cmake pkg-config git curl ca-certificates python3 xz-utils unzip \
+ && rm -rf /var/lib/apt/lists/*
+
+# Node 24 (official tarball, checksum-pinned) and pnpm via corepack.
+ENV COREPACK_HOME=/opt/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN curl -fsSLo /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+ && echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c - \
+ && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
+ && rm /tmp/node.tar.xz \
+ && corepack enable pnpm \
+ && corepack prepare "pnpm@${PNPM_VERSION}" --activate \
+ && chmod -R a+rwX /opt/corepack \
+ && pnpm -v
+
+# Bun 1.4.4 (baseline build: the binary target is bun-linux-x64-baseline).
+RUN curl -fsSLo /tmp/bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64-baseline.zip" \
+ && echo "${BUN_SHA256}  /tmp/bun.zip" | sha256sum -c - \
+ && unzip -q /tmp/bun.zip -d /tmp/bun \
+ && install -m 0755 /tmp/bun/bun-linux-x64-baseline/bun /usr/local/bin/bun \
+ && rm -rf /tmp/bun /tmp/bun.zip \
+ && bun --version
+
+# Rust 1.95.0 via rustup. RUSTUP_HOME stays in the image; CARGO_HOME (the registry and git
+# caches) is pointed at /cache at run time, the proxies come from /opt/cargo/bin on PATH.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -fsSLo /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
+ && echo "${RUSTUP_INIT_SHA256}  /tmp/rustup-init" | sha256sum -c - \
+ && chmod +x /tmp/rustup-init \
+ && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "${RUST_TOOLCHAIN}" \
+ && rm /tmp/rustup-init \
+ && chmod -R a+rwX /opt/rustup /opt/cargo \
+ && rustc "+${RUST_TOOLCHAIN}" --version
+
+WORKDIR /src

@@ -1,4 +1,26 @@
-# Happy Agent container (prep-ml)
+# Happy Agent (build and prep-ml container)
+
+## Building the binary
+
+The agent is built from this repository's `packages/happy-agent` (copied from
+slopus/happy-agent v0.4.113, see its `UPSTREAM.md`); `VERSION` here is the
+single version string. From `selfhost/`:
+
+- `make agent-build TARGET=linux-x64`: in the `happy-agent-build` container
+  (`Dockerfile.build`: ubuntu 24.04, Node 24, pnpm 10.28.1, Bun 1.4.4, Rust
+  1.95.0), caches in `~/.cache/happy-agent-build`.
+- `make agent-build TARGET=darwin-arm64`: natively on prep-air, with a
+  user-space toolchain (`darwin-tools.sh`), ad-hoc signed with upstream's
+  entitlements and copied back.
+- `make agent-build-all`: both.
+
+The binaries land in `packages/happy-agent/packages/happy-agent/dist/bin/`.
+A build is skipped while its `.stamp` matches the source and recipe hash
+(`AGENT_REBUILD=1` rebuilds); every run checks `--version` against `VERSION`.
+The Mac installer (`../cli-service/install-happy-agent-daemon.command`)
+installs the darwin-arm64 binary built here.
+
+## The prep-ml container
 
 The upstream Happy Agent daemon on prep-ml runs in the `happy-agent` Docker
 container. Its bundled native addon needs glibc >= 2.38 and the host has 2.35,

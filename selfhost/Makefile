@@ -91,6 +91,7 @@ stack-down:
 -include cli.mk
 -include vault.mk
 -include hive.mk # addons
+-include happy-agent/agent.mk # addons
 -include $(BROWSER_STACK_DIR)/browser.mk
 -include $(BROWSER_STACK_DIR)/filler.mk
 -include $(BROWSER_STACK_DIR)/register.mk
