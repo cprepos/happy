@@ -7,6 +7,9 @@
 #
 # A service restarts only when the code it runs differs from the snapshot's (a sha256 over its
 # source files; the per-file list says which), so a run with nothing changed restarts nothing.
+# The hive's browser stack is the exception: with BROWSER_RESTART=always (the default) every
+# piece of it restarts, each once it is idle (below); BROWSER_RESTART=changed restarts only what
+# changed, as above, and leaves the per-chat pods alone.
 #
 # The hive (Linux, compose project happy-browser): its containers bind-mount the hive's
 # checkout (HIVE_SERVICES_SRC), which is the snapshot's source, so a restart loads the snapshot.
@@ -15,7 +18,20 @@
 # compose config itself (its config hash against the container's label) recreates the service
 # through browser.mk instead. Order: docker-proxy, launcher, controller, browser-node, bridge
 # (through make browser-bridge-restart: it releases the held links on the way down; pods stay
-# and the new bridge adopts them).
+# and the new bridge adopts them), then each per-chat pod, one at a time.
+#
+# Graceful (browser-stack/browser/scripts/stack-restart.mjs does the checks): a piece restarts
+# only once it is idle, waiting at most HIVE_BROWSER_WAIT s (120); still busy then, it is left
+# running and reported "deferred: busy (why)", never forced. Idle means: docker-proxy and
+# launcher, no pod starting, stopping or restarting; controller and browser-node (the shared
+# browser), no live session in it; the bridge, also no request in flight, no held link (a human
+# takeover or a pending approval) and no live view open. After the bridge: healthy, the same
+# pods with the same chats and session ids as before, the running stdio MCP servers still up,
+# and a new one lists the browser's tools through it. A pod (POST /api/pod/restart on the
+# bridge): once no browser call, approval or takeover is pending and no live view is open, its
+# login is saved and it is recreated under the same name, slot, chat and agent instance id on
+# the same profile dir; its session comes back under the same id with the same tabs and the
+# same tab in front. A spare pod is just replaced. Stops at the first failure.
 #
 # A Mac node (launchd): the voice jobs (com.happy.livekit, voice-stt, voice-tts, voice-agent)
 # run from the code dir their plist names (~/happy at first). A changed job's plist is copied to
@@ -27,7 +43,9 @@
 # (GET /health, livekit's GET /), still up 20 s later.
 #
 # Env: HIVE_CONFIRM, HIVE_NODE_NAME, HIVE_EXPECT_ID (the snapshot; on a node, current must be
-# it), HIVE_ROLE (hive|node), HIVE_SERVICES_SRC and HIVE_SELFHOST_DIR (the hive's checkout).
+# it), HIVE_ROLE (hive|node), HIVE_SERVICES_SRC and HIVE_SELFHOST_DIR (the hive's checkout),
+# HIVE_BROWSER_RESTART (always|changed), HIVE_BROWSER_WAIT (s), HIVE_BROWSER_ONLY (make
+# hive-browser-restart: the pieces to restart, e.g. "launcher bridge pod-3"; empty: all).
 
 set -euo pipefail
 CONFIRM="${HIVE_CONFIRM:-0}"
@@ -42,6 +60,12 @@ TS="$(date +%Y%m%d_%H%M%S)"
 TRASH="$HOME/happy/trash/${TS}_hive-services"
 REC_DIR="$HOME/happy-hive/services"
 CHANGED=0
+DEFERRED=0
+BROWSER_RESTART="${HIVE_BROWSER_RESTART:-always}"
+BROWSER_WAIT="${HIVE_BROWSER_WAIT:-120}"
+BROWSER_ONLY="${HIVE_BROWSER_ONLY:-}"   # make hive-browser-restart: only these pieces (svc names, pod-<slot>)
+case "$BROWSER_RESTART" in always|changed) ;; *) die "BROWSER_RESTART must be always or changed, not $BROWSER_RESTART" ;; esac
+case "$BROWSER_WAIT" in ''|*[!0-9]*) die "HIVE_BROWSER_WAIT must be a number of seconds" ;; esac
 
 sha_stdin() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | awk '{print $1}'; else shasum -a 256 | awk '{print $1}'; fi; }
 sha_file() { sha_stdin < "$1"; }
@@ -91,7 +115,30 @@ recorded_hash() { { sed -n 's/.*"hash":"\([0-9a-f]*\)".*/\1/p' "$REC_DIR/$1.json
 hive_services() {
     SRC="${HIVE_SERVICES_SRC:?}"
     local SELFHOST="${HIVE_SELFHOST_DIR:?}" BDIR wd hashes svc c srcs files h rec started newest changed why drift want have before after i health
+    local launcher_ok=1 out rc mcp_before mcp_left slot pstate pchat label npods
     BDIR="$(cd "$SRC/browser-stack/browser" && pwd -P)"
+    # The graceful checks and the pod restarts (stdin closed: this script itself is on stdin).
+    sr() { node "$BDIR/scripts/stack-restart.mjs" "$@" < /dev/null; }
+    # gate SVC: wait (bounded) until SVC may restart. 0: go; 1: still busy, reported, left running.
+    gate() {
+        local o r=0
+        case "$1" in
+            docker-proxy|launcher) o="$(sr drain launcher "$BROWSER_WAIT" 2>&1)" || r=$? ;;
+            controller|browser-node) o="$(sr controller-idle "$BROWSER_WAIT" 2>&1)" || r=$? ;;
+            bridge) o="$(sr drain bridge "$BROWSER_WAIT" 2>&1)" || r=$? ;;
+        esac
+        if [ "$r" = 0 ]; then say "    $o"; return 0; fi
+        if [ "$r" = 3 ]; then say "    $1: $o; left running"; DEFERRED=$((DEFERRED + 1)); return 1; fi
+        say "    $o"; die "the idle check for $1 failed"
+    }
+    only() { [ -z "$BROWSER_ONLY" ] || case " $BROWSER_ONLY " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+    idle_means() {
+        case "$1" in
+            docker-proxy|launcher) echo "no pod starting, stopping or restarting" ;;
+            controller|browser-node) echo "no live session in the shared browser" ;;
+            bridge) echo "no request in flight, no held link (takeover or approval), no live view open, no pod moving" ;;
+        esac
+    }
     c="$(docker ps -q --filter label=com.docker.compose.project=happy-browser --filter label=com.docker.compose.service=bridge | head -1)"
     if [ -z "$c" ]; then
         say "  browser stack (compose project happy-browser): not running; nothing to restart (make browser-up starts it)"
@@ -115,6 +162,7 @@ hive_services() {
         esac
         c="happy-browser-$svc-1"
         if ! docker inspect "$c" >/dev/null 2>&1; then say "  $svc: no container $c; skipped"; continue; fi
+        if ! only "$svc"; then say "  $svc: not in BROWSER_ONLY ($BROWSER_ONLY); skipped"; continue; fi
         # shellcheck disable=SC2086
         list_files "$BDIR" $srcs > "$WORK/$svc.files"
         file_sums "$BDIR" < "$WORK/$svc.files" > "$WORK/$svc.sums"
@@ -137,18 +185,32 @@ hive_services() {
         drift=0
         [ -n "$want" ] && [ "$want" != "$have" ] && drift=1
         if [ "$changed" = 0 ] && [ "$drift" = 0 ]; then
-            say "  $svc: up to date (sources sha ${h:0:12}, compose config unchanged)"
-            [ -n "$rec" ] || [ "$CONFIRM" != 1 ] || record "browser-$svc" "$h"
-            continue
+            if [ "$BROWSER_RESTART" = changed ]; then
+                say "  $svc: up to date (sources sha ${h:0:12}, compose config unchanged)"
+                [ -n "$rec" ] || [ "$CONFIRM" != 1 ] || record "browser-$svc" "$h"
+                continue
+            fi
+            say "  $svc: up to date (sources sha ${h:0:12}, compose config unchanged); restarting anyway (BROWSER_RESTART=always)"
         fi
         [ "$changed" = 1 ] && say "  $svc: $why"
         [ "$drift" = 1 ] && say "  $svc: compose config changed (container ${have:0:12}, compose now ${want:0:12})"
         case "$svc" in
             bridge) say "    $([ "$CONFIRM" = 1 ] && echo running || echo 'would run'): make browser-bridge-restart$([ "$drift" = 1 ] && echo ' BRIDGE_ENV=1') (releases the held links; pods stay, the new bridge adopts them)" ;;
-            browser-node) say "    $([ "$CONFIRM" = 1 ] && echo restarting || echo 'would restart') the shared browser node $([ "$drift" = 1 ] && echo '(recreate)'): its browser and any session in it restart; per-chat pods are not touched" ;;
+            browser-node) say "    $([ "$CONFIRM" = 1 ] && echo restarting || echo 'would restart') the shared browser node$([ "$drift" = 1 ] && echo ' (recreate)'): its browser and any session in it restart; per-chat pods are not touched" ;;
             *) say "    $([ "$CONFIRM" = 1 ] && echo 'restarting' || echo 'would restart') $c$([ "$drift" = 1 ] && echo ' (recreate: make browser-svc-recreate)')" ;;
         esac
-        [ "$CONFIRM" = 1 ] || { CHANGED=$((CHANGED + 1)); continue; }
+        if [ "$CONFIRM" != 1 ]; then
+            say "    once idle ($(idle_means "$svc"); waits up to ${BROWSER_WAIT} s, else deferred: busy)$([ "$svc" = bridge ] && echo '; then checks: healthy, the same pods, chats and session ids, the stdio MCP servers still up and a new one listing the tools')"
+            CHANGED=$((CHANGED + 1)); continue
+        fi
+        if ! gate "$svc"; then
+            [ "$svc" = launcher ] && launcher_ok=0
+            continue
+        fi
+        if [ "$svc" = bridge ]; then
+            sr snapshot "$WORK/sessions.json" | sed 's/^/      before: /' || die "reading the bridge's sessions failed"
+            mcp_before="$(pgrep -f 'bridge/mcp\.mjs' | LC_ALL=C sort || true)"
+        fi
         before="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$c")"
         if [ "$svc" = bridge ]; then
             env -u DRY_RUN -u CONFIRM make -s -C "$SELFHOST" --no-print-directory browser-bridge-restart $([ "$drift" = 1 ] && echo BRIDGE_ENV=1) 2>&1 \
@@ -172,9 +234,47 @@ hive_services() {
         record "browser-$svc" "$h"
         CHANGED=$((CHANGED + 1))
         say "    $c restarted (started $(docker inspect -f '{{.State.StartedAt}}' "$c" | cut -c1-19)), healthy, on sources sha ${h:0:12}"
+        if [ "$svc" = bridge ]; then
+            out="$(sr compare "$WORK/sessions.json" 60 2>&1)" || { say "      $out"; die "the bridge came back without the pods it had"; }
+            say "      $out"
+            mcp_left=0
+            for i in $mcp_before; do kill -0 "$i" 2>/dev/null && mcp_left=$((mcp_left + 1)); done
+            say "      $mcp_left of $(echo "$mcp_before" | grep -c . || true) running stdio MCP server(s) (chats' and the LAN gateway's) still up; each reaches the new bridge on its next call"
+            out="$(sr mcp-check "$BDIR/bridge/mcp.mjs" 2>&1)" || { say "      $out"; die "a new MCP client cannot reach the bridge"; }
+            say "      $out"
+        fi
     done
-    if [ -n "$(docker ps -q --filter label=happy-browser.pod=1 --filter label=happy-browser.project=happy-browser | head -1)" ]; then
-        say "  skipped: $(docker ps -q --filter label=happy-browser.pod=1 --filter label=happy-browser.project=happy-browser | wc -l | tr -d ' ') per-chat browser pod(s): a restart would end a chat's browser; each new pod starts on the checkout's files"
+    # The per-chat pods, one at a time, each once idle (the bridge's POST /api/pod/restart).
+    npods="$(docker ps -q --filter label=happy-browser.pod=1 --filter label=happy-browser.project=happy-browser --filter label=happy-browser.role=controller | wc -l | tr -d ' ')"
+    [ "$npods" != 0 ] || npods="$(docker ps -q --filter label=happy-browser.pod=1 --filter label=happy-browser.project=happy-browser | wc -l | tr -d ' ')"
+    if [ "$BROWSER_RESTART" = changed ]; then
+        [ "$npods" = 0 ] || say "  skipped: the per-chat browser pods (BROWSER_RESTART=changed); each new pod starts on the checkout's files"
+    elif [ "$npods" = 0 ]; then
+        say "  per-chat pods: none running"
+    elif [ "$launcher_ok" = 0 ]; then
+        say "  per-chat pods: skipped: the launcher was not restarted onto this code (deferred), so it cannot restart a pod in place"
+    else
+        sr pods > "$WORK/pods" 2>&1 || { sed 's/^/    /' "$WORK/pods"; die "listing the pods failed"; }
+        while read -r slot pstate pchat; do
+            if ! only "pod-$slot"; then say "  pod slot $slot: not in BROWSER_ONLY; skipped"; continue; fi
+            case "$pstate" in
+                assigned) label="slot $slot (chat $pchat…)" ;;
+                ready) label="slot $slot (a spare)" ;;
+                *) say "  pod slot $slot: $pstate; skipped (neither in use nor a ready spare)"; continue ;;
+            esac
+            if [ "$CONFIRM" != 1 ]; then
+                if [ "$pstate" = ready ]; then say "  pod $label: would replace it with a new spare on this code"
+                else say "  pod $label: would restart it once idle (no browser call, approval or takeover pending, no live view open; waits up to ${BROWSER_WAIT} s, else deferred: busy), keeping its name, chat, agent instance id, profile and login, its session id and its tabs; then checks the same session and tabs"; fi
+                CHANGED=$((CHANGED + 1)); continue
+            fi
+            rc=0; out="$(sr pod-restart "$slot" "$BROWSER_WAIT" 2>&1)" || rc=$?
+            case "$rc" in
+                0) say "  pod $out"; CHANGED=$((CHANGED + 1)) ;;
+                3) say "  pod $out; left running"; DEFERRED=$((DEFERRED + 1)) ;;
+                4) say "  per-chat pods: $out; skipped (the bridge was not restarted onto this code)"; break ;;
+                *) say "  pod $out"; die "restarting the pod in slot $slot failed" ;;
+            esac
+        done < "$WORK/pods"
     fi
     # The secret filler runs a reviewed release as its own account; only reported here.
     local rel
@@ -359,4 +459,4 @@ case "$(uname -s)" in
         say "  skipped: com.happy.cli-daemon (the repoint step), com.happy.agent-daemon (the upstream happy-agent), livekit-server's own binary (Homebrew), other jobs (not from this repo)" ;;
     *) die "unsupported OS $(uname -s)" ;;
 esac
-if [ "$CONFIRM" = 1 ]; then say "  services: $CHANGED restarted, all healthy"; else say "  services: $CHANGED would restart"; fi
+if [ "$CONFIRM" = 1 ]; then say "  services: $CHANGED restarted, all healthy$([ "$DEFERRED" = 0 ] || echo "; $DEFERRED deferred: busy (left running)")"; else say "  services: $CHANGED would restart"; fi

@@ -28,20 +28,37 @@
 #                                    server-rs (recreates happy-server-rs only if the image changed),
 #                                    then checks healthy, GET /health and that every daemon reconnects.
 #   make hive-services CONFIRM=1     restart, from the snapshot, every long-running service a host runs from
-#                                    this repo besides the daemon (hive/node-services.sh), only where its code
-#                                    changed, then check each is healthy and on the new code; stops at the
-#                                    first failure. The hive (NODES may omit it; it is always included): the
-#                                    happy-browser containers docker-proxy, launcher, controller, browser-node,
-#                                    bridge (bind mounts of this checkout, which must be the snapshot; the
-#                                    bridge through browser-bridge-restart; a changed compose config recreates
-#                                    the service). A Mac node: com.happy.livekit, voice-stt, voice-tts and
+#                                    this repo besides the daemon (hive/node-services.sh), then check each is
+#                                    healthy and on the new code; stops at the first failure. A Mac node:
+#                                    only where its code changed: com.happy.livekit, voice-stt, voice-tts and
 #                                    voice-agent, their plists (backed up to ~/happy/trash/<ts>_hive-services/)
 #                                    pointed at ~/happy-hive/<id>, changed requirements installed with uv into
-#                                    the venvs they keep in ~/happy. Skipped, and listed in the output: chats
-#                                    and the CLI daemon (other steps), per-chat browser pods (a restart ends a
-#                                    chat's browser), happy-filler (a reviewed release as its own account:
+#                                    the venvs they keep in ~/happy. The hive (NODES may omit it; it is always
+#                                    included): the browser stack (bind mounts of this checkout, which must be
+#                                    the snapshot). BROWSER_RESTART=always (the default) restarts all of it,
+#                                    gracefully, one piece at a time: docker-proxy, launcher, controller,
+#                                    browser-node, bridge, then every per-chat pod. Each waits until it is idle
+#                                    (at most 120 s; no browser call in flight, no takeover or approval pending,
+#                                    no live view open, no pod starting or stopping, no session in the shared
+#                                    browser) and is otherwise left running and reported "deferred: busy",
+#                                    never forced. The bridge goes through browser-bridge-restart, then is
+#                                    checked to show the same pods, chats and session ids and to answer a new
+#                                    stdio MCP client (the running ones and the LAN gateway's reconnect on
+#                                    their own). A pod is recreated under the same name, chat and agent
+#                                    instance id on its profile dir (cookies, logins), its login saved first;
+#                                    its session comes back under the same id with the same tabs and the same
+#                                    tab in front, so the next browser call and the live link keep working.
+#                                    BROWSER_RESTART=changed: only the containers whose code or compose config
+#                                    changed, and no pod. Skipped, and listed in the output: chats and the CLI
+#                                    daemon (other steps), happy-filler (a reviewed release as its own account:
 #                                    filler-install), and what is not built from this repo (vaultwarden,
 #                                    agentgateway, the upstream happy-agent, llama-server, Homebrew livekit).
+#                                    Without CONFIRM=1: the plan.
+#   make hive-browser-restart CONFIRM=1 [BROWSER_ONLY="launcher bridge pod-3"]
+#                                    the hive's browser stack alone, as hive-services restarts it
+#                                    (BROWSER_RESTART=always, gracefully), from this checkout and with no
+#                                    snapshot check; run it on the hive. BROWSER_ONLY: only those pieces
+#                                    (docker-proxy launcher controller browser-node bridge pod-<slot>).
 #                                    Without CONFIRM=1: the plan.
 #   make hive-relaunch-chats CONFIRM=1
 #                                    SIGTERM each idle chat still on older code and resume it in
@@ -51,7 +68,8 @@
 #                                    restarting). Prints its pid and log, exits 0. In order, stopping at
 #                                    the first failure: hive-build, hive-repoint of the hive, hive-server,
 #                                    hive-rollout + hive-repoint of NODES, hive-services (the hive and
-#                                    NODES), hive-relaunch-chats on the hive and NODES, hive-status. Then it writes ~/.happy/hive-update/
+#                                    NODES; the browser stack per BROWSER_RESTART, gracefully by default),
+#                                    hive-relaunch-chats on the hive and NODES, hive-status. Then it writes ~/.happy/hive-update/
 #                                    last.json and, last of all, hands the chat that ran it (its process
 #                                    ancestry) to a detached helper that relaunches it (SELF=0: not).
 #                                    Log ~/.happy/logs/hive-update-<ts>.log (newest: hive-update-current).
@@ -61,6 +79,8 @@
 #   make update-all-wait             block until the running job ends; exit with its exit code
 #
 # Variables: NODES (default "prep-air prep-max"), DRY_RUN, SWITCH, CHATS, CONFIRM, SELF (default 1),
+# BROWSER_RESTART (always, the default: the whole browser stack, each piece once idle; changed: only
+# what changed, no per-chat pod),
 # HIVE_TERMINAL_WATCH (seconds hive-repoint watches a restarted daemon; default 60),
 # FOREGROUND, HIVE_PROTECT (opt-in, empty: session ids never relaunched),
 # HIVE_UNSTAMPED_OK=1 (roll out the hive's tree without a stamp), HIVE_SCOPE / HIVE_EXCLUDE (what
@@ -77,12 +97,14 @@ CONFIRM ?= 0
 SELF ?= 1
 FOREGROUND ?= 0
 HIVE_PROTECT ?=
+BROWSER_RESTART ?= always
+BROWSER_ONLY ?=
 HIVE_VARS = NODES="$(NODES)" DRY_RUN="$(DRY_RUN)" SWITCH="$(SWITCH)" CHATS="$(CHATS)" CONFIRM="$(CONFIRM)" \
-	SELF="$(SELF)" FOREGROUND="$(FOREGROUND)" HIVE_PROTECT="$(HIVE_PROTECT)"
+	SELF="$(SELF)" FOREGROUND="$(FOREGROUND)" HIVE_PROTECT="$(HIVE_PROTECT)" BROWSER_RESTART="$(BROWSER_RESTART)"
 # update-all is real unless DRY_RUN is given on the command line or in the environment.
 UPDATE_DRY_RUN = $(if $(filter command line environment,$(origin DRY_RUN)),$(DRY_RUN),0)
 
-.PHONY: hive-status hive-snapshot hive-build hive-rollout hive-repoint hive-relaunch-chats hive-server hive-services \
+.PHONY: hive-status hive-snapshot hive-build hive-rollout hive-repoint hive-relaunch-chats hive-server hive-services hive-browser-restart \
 	update-all update-all-status update-all-wait
 
 hive-status:
@@ -108,6 +130,11 @@ hive-server:
 
 hive-services:
 	@$(HIVE_VARS) $(HIVE_SH) services
+
+hive-browser-restart:
+	@HIVE_CONFIRM="$(CONFIRM)" HIVE_ROLE=hive HIVE_NODE_NAME="$$(hostname -s)" HIVE_SERVICES_SRC="$(abspath $(HIVE_MK_DIR)/..)" \
+		HIVE_SELFHOST_DIR="$(HIVE_MK_DIR)" HIVE_BROWSER_RESTART="$(BROWSER_RESTART)" HIVE_BROWSER_ONLY="$(BROWSER_ONLY)" \
+		bash $(HIVE_MK_DIR)/hive/node-services.sh < /dev/null
 
 update-all:
 	@$(HIVE_VARS) DRY_RUN="$(UPDATE_DRY_RUN)" SWITCH=1 CHATS=0 CONFIRM=0 $(HIVE_SH) update

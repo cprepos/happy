@@ -40,6 +40,9 @@ DRY_RUN="${DRY_RUN:-1}"
 CHATS="${CHATS:-0}"
 SWITCH="${SWITCH:-1}"
 CONFIRM="${CONFIRM:-0}"
+# The hive's browser stack in the services step: always (every piece, each once idle) or changed.
+BROWSER_RESTART="${BROWSER_RESTART:-always}"
+case "$BROWSER_RESTART" in always|changed) ;; *) echo "BROWSER_RESTART must be always or changed, not $BROWSER_RESTART" >&2; exit 2 ;; esac
 # Never relaunched, whatever its state: matched against the happy and the agent session id.
 # Opt-in: empty by default, so every chat is covered (the calling chat last, unless SELF=0).
 HIVE_PROTECT="${HIVE_PROTECT:-}"
@@ -366,7 +369,7 @@ cmd_services() {
     for n in $hosts; do
         {
             echo "export HIVE_CONFIRM='$CONFIRM' HIVE_NODE_NAME='$n' HIVE_EXPECT_ID='$expect'"
-            if is_hive "$n"; then echo "export HIVE_ROLE=hive HIVE_SERVICES_SRC='$HIVE_SRC' HIVE_SELFHOST_DIR='$SELFHOST_DIR'"; else echo "export HIVE_ROLE=node"; fi
+            if is_hive "$n"; then echo "export HIVE_ROLE=hive HIVE_SERVICES_SRC='$HIVE_SRC' HIVE_SELFHOST_DIR='$SELFHOST_DIR' HIVE_BROWSER_RESTART='$BROWSER_RESTART'"; else echo "export HIVE_ROLE=node"; fi
             cat "$HERE/node-services.sh"
         } | on_host "$n" || { rc=1; break; }
     done
@@ -633,7 +636,7 @@ cmd_update_launch() {
     local code="$UPDATE_DIR/runs/$run.code"
     mkdir -p "$code"
     cp "$HERE/hive.sh" "$HERE/hive-agent.mjs" "$HERE/node-apply.sh" "$HERE/node-repoint.sh" "$HERE/node-services.sh" "$code/"
-    export HIVE_RUN_ID="$run" HIVE_RUN_LOG="$log" HIVE_SELF_PIDS="$self" NODES DRY_RUN SELF HIVE_PROTECT HIVE_SRC
+    export HIVE_RUN_ID="$run" HIVE_RUN_LOG="$log" HIVE_SELF_PIDS="$self" NODES DRY_RUN SELF HIVE_PROTECT HIVE_SRC BROWSER_RESTART
     export HIVE_SELFHOST_DIR="$SELFHOST_DIR"
     if [ "$FOREGROUND" = 1 ]; then
         say "update-all$([ "$DRY_RUN" = 1 ] && echo ' DRY RUN') in the FOREGROUND (FOREGROUND=1), log $log"
