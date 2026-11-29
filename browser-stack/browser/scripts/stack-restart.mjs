@@ -19,12 +19,18 @@
 //       and the same tab in front.
 //   stack-restart.mjs mcp-check <mcp.mjs>
 //       A new stdio MCP server lists the browser's tools through the bridge (as a chat does).
+//   stack-restart.mjs agent-mcp <always|changed> <mcp.mjs> <wait_s|plan>
+//       The upstream Happy Agent daemon keeps one long-lived stdio MCP server (this repo's
+//       mcp.mjs) for its chats, and nothing else restarts it, so its chats keep old bridge-client
+//       code. Once the agent has no run under way (bounded wait), stop that server (SIGTERM, never
+//       SIGKILL); the agent starts it again on its own, from the current code. `changed` only when
+//       it started before the newest bridge client file; `plan` only prints what would happen.
 //
 // Exit: 0 done/idle, 3 deferred (busy past the wait), 1 a real failure, 4 not supported by the
 // running code (an older bridge or launcher).
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, statSync, openSync, readSync, fstatSync, closeSync } from 'node:fs';
 import { spawn, execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 
 const home = process.env.HAPPY_BROWSER_HOME || join(process.env.HOME, '.local/share/happy-browser');
 const BRIDGE = process.env.BROWSER_BRIDGE || 'http://127.0.0.1:6090';
@@ -34,6 +40,7 @@ const secret = (n) => readFileSync(join(home, 'secrets', n), 'utf8').trim();
 // A route the running bridge does not have: 405 for a GET it does not know, 404 for a POST.
 const OLD = (r) => r.status === 405 || (r.status === 404 && !r.json?.code);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+process.stdout.on('error', () => {});
 const out = (s) => process.stdout.write(`${s}\n`);
 const fail = (s, code = 1) => { out(s); process.exit(code); };
 
@@ -215,7 +222,76 @@ async function mcpCheck(path) {
     send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'stack-restart', version: '1' } } });
 }
 
-const [cmd, a, b] = process.argv.slice(2);
+// /proc helpers (the agent's container shares the host's pid namespace).
+const BOOT = Number(/btime (\d+)/.exec(readFileSync('/proc/stat', 'utf8'))[1]);
+const HZ = 100;
+function proc(pid) {
+    try {
+        const argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
+        const st = readFileSync(`/proc/${pid}/stat`, 'utf8');
+        const f = st.slice(st.lastIndexOf(')') + 2).split(' ');
+        return { pid: Number(pid), ppid: Number(f[1]), argv, started: (BOOT + Number(f[19]) / HZ) * 1000 };
+    } catch { return null; }
+}
+const procs = () => readdirSync('/proc').filter((d) => /^\d+$/.test(d)).map(proc).filter(Boolean);
+const isAgentDaemon = (p) => p && p.argv.some((x) => x.endsWith('/happy-agent-linux-x64')) && p.argv.includes('run');
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+// Runs under way in the agent: agent:run:start lines (since the daemon started) without a finish.
+function agentRunsOpen(sinceMs) {
+    const log = join(process.env.HAPPY_AGENT_HOME || join(process.env.HOME, '.local/share/happy-agent/.happy/agent'), 'observation/agent.log');
+    let fd;
+    try { fd = openSync(log, 'r'); } catch { return null; }
+    try {
+        const size = fstatSync(fd).size, len = Math.min(size, 4 << 20), buf = Buffer.alloc(len);
+        readSync(fd, buf, 0, len, size - len);
+        const open = new Set();
+        for (const line of buf.toString('utf8').split('\n')) {
+            const m = /"time":"([^"]+)".*"msg":"agent:run:(start|finish) [^"]*?loopId=\\"(\w+)\\"/.exec(line);
+            if (!m || Date.parse(m[1]) < sinceMs) continue;
+            if (m[2] === 'start') open.add(m[3]); else open.delete(m[3]);
+        }
+        return open.size;
+    } finally { closeSync(fd); }
+}
+
+async function agentMcp(mode, mcpPath, waitS, plan) {
+    if (!['always', 'changed'].includes(mode) || !mcpPath) fail('usage: agent-mcp <always|changed> <mcp.mjs> <wait_s|plan>');
+    const all = procs();
+    const byPid = new Map(all.map((p) => [p.pid, p]));
+    const servers = all.filter((p) => p.argv.some((x) => x.endsWith('/bridge/mcp.mjs')) && isAgentDaemon(byPid.get(p.ppid)));
+    if (!servers.length) { out('no Happy Agent browser MCP server running (it starts one on first use)'); return; }
+    const dir = dirname(mcpPath);
+    const newest = Math.max(statSync(mcpPath).mtimeMs, ...readdirSync(join(dir, 'lib')).filter((f) => f.endsWith('.mjs')).map((f) => statSync(join(dir, 'lib', f)).mtimeMs));
+    const when = (ms) => new Date(ms).toISOString().slice(0, 16) + 'Z';
+    const todo = servers.filter((p) => mode !== 'changed' || p.started < newest);
+    for (const p of servers) out(`Happy Agent browser MCP server pid ${p.pid}, up since ${when(p.started)}${p.started < newest ? ' (older than the bridge client code)' : ''}`);
+    if (!todo.length) { out('Happy Agent browser MCP server: up to date'); return; }
+    if (plan) { out(`would stop ${todo.length} of them once the agent has no run under way; the agent starts it again`); return; }
+    const daemon = byPid.get(todo[0].ppid);
+    const deadline = Date.now() + waitS * 1000;
+    for (;;) {
+        const n = agentRunsOpen(daemon.started);
+        if (n === null) fail('agent-mcp: cannot read the agent observation log, so cannot tell whether it is idle', 3);
+        if (n === 0) break;
+        if (Date.now() >= deadline) fail(`deferred: busy (the Happy Agent has ${n} run(s) under way after ${waitS} s)`, 3);
+        await sleep(3000);
+    }
+    const before = new Set(servers.map((p) => p.pid));
+    for (const p of todo) process.kill(p.pid, 'SIGTERM');
+    for (let i = 0; i < 20 && todo.some((p) => alive(p.pid)); i++) await sleep(500);
+    const left = todo.filter((p) => alive(p.pid));
+    if (left.length) fail(`agent-mcp: pid ${left.map((p) => p.pid).join(', ')} did not stop on SIGTERM within 10 s (left running, not killed)`);
+    out(`stopped the old server (pid ${todo.map((p) => p.pid).join(', ')})`);
+    for (let i = 0; i < 40; i++) {
+        const fresh = procs().filter((p) => p.ppid === daemon.pid && !before.has(p.pid) && p.argv.some((x) => x.endsWith('/bridge/mcp.mjs')));
+        if (fresh.length) { out(`the Happy Agent started it again: pid ${fresh.map((p) => p.pid).join(', ')} on the current code`); return; }
+        await sleep(500);
+    }
+    out('the Happy Agent has not started it again yet; it does on its next browser call, from the current code');
+}
+
+const [cmd, a, b, c] = process.argv.slice(2);
 const int = (v, what) => { const n = Number(v); if (!Number.isInteger(n) || n < 0) fail(`bad ${what}: ${v}`); return n; };
 try {
     if (cmd === 'drain') await drain(a, int(b ?? 120, 'wait_s'));
@@ -225,7 +301,8 @@ try {
     else if (cmd === 'pods') await podsList();
     else if (cmd === 'pod-restart') await podRestart(int(a, 'slot'), int(b ?? 120, 'wait_s'));
     else if (cmd === 'mcp-check') await mcpCheck(a);
-    else fail('usage: stack-restart.mjs drain|controller-idle|snapshot|compare|pods|pod-restart|mcp-check ...');
+    else if (cmd === 'agent-mcp') await agentMcp(a, b, c === 'plan' ? 0 : int(c ?? 120, 'wait_s'), c === 'plan');
+    else fail('usage: stack-restart.mjs drain|controller-idle|snapshot|compare|pods|pod-restart|mcp-check|agent-mcp ...');
 } catch (err) {
     fail(`${cmd}: ${err.message}`);
 }
