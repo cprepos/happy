@@ -45,6 +45,16 @@ extension BrowserDaemon {
         /// The happy-agent instance id `/v0/health` answers with; nil
         /// answers `{}`, a computer with none recorded.
         var instanceId: String?
+        /// What `GET /v0/workspaces/<ws>/agents/<agent>/proxy` answers;
+        /// nil answers `{}`, as the rest of the fake does.
+        var agentRoute: AgentRoute?
+    }
+
+    /// The agent's network as the computer names it, or a 404 from one
+    /// too old to name it (the workspace proxy is the fallback).
+    enum AgentRoute {
+        case notFound
+        case network(String)
     }
 
     var pageHeads: [(line: String, host: String?, origin: String?)] {
@@ -62,15 +72,23 @@ extension BrowserDaemon {
     func setLiveAutoApproved(_ json: String) { pluginState.liveAutoApproved = json }
     var liveAuto: Bool { pluginState.liveAuto }
     func setInstanceId(_ id: String?) { pluginState.instanceId = id }
+    func setAgentRoute(_ route: AgentRoute?) { pluginState.agentRoute = route }
 
-    /// `/v0/health` (with an instance id), `/v0/config` and
-    /// `/v0/workspaces` as our fake answers them.
-    func forkRequest(_ path: String) -> String? {
+    /// `/v0/health` (with an instance id), `/v0/config`, `/v0/workspaces`
+    /// and the agent's network lookup as our fake answers them.
+    func forkRequest(_ path: String) -> HTTP1Response? {
+        func ok(_ text: String) -> HTTP1Response { HTTP1Response(status: 200, body: Data(text.utf8)) }
         if path == "/v0/health", let id = pluginState.instanceId {
-            return #"{"ready":true,"version":{"protocol":27},"instanceId":"\#(id)"}"#
+            return ok(#"{"ready":true,"version":{"protocol":27},"instanceId":"\#(id)"}"#)
         }
-        if path == "/v0/config" { return #"{"config":{"node":{"name":"\#(nodeName)"}}}"# }
-        if path == "/v0/workspaces" { return workspaces }
+        if path == "/v0/config" { return ok(#"{"config":{"node":{"name":"\#(nodeName)"}}}"#) }
+        if path == "/v0/workspaces" { return ok(workspaces) }
+        if path.hasPrefix("/v0/workspaces/"), path.contains("/agents/"), path.hasSuffix("/proxy"), let route = pluginState.agentRoute {
+            switch route {
+            case .notFound: return HTTP1Response(status: 404, body: Data(#"{"error":{"code":"not_found"}}"#.utf8))
+            case .network(let id): return ok(#"{"networkId":"\#(id)"}"#)
+            }
+        }
         return nil
     }
 
@@ -222,6 +240,37 @@ extension BrowserDaemon.Socket {
 }
 
 extension HostedBrowserTests {
+    /// testChatLocalhostLinkUsesItsWorkspace on a computer that names the
+    /// agent's network: the link tunnels through that network, never the
+    /// workspace proxy.
+    func testChatLocalhostLinkUsesItsAgentsNetwork() async throws {
+        let daemon = BrowserDaemon()
+        await daemon.setAgentRoute(.network("net-agent1_a"))
+        let networkConnect = try XCTUnwrap(BrowserNetwork.network("net-agent1_a").path)
+        let account = AccountController(serverConfig: ServerConfig(storage: InMemoryKeyValueStore()), clientID: "browser-test", credentialStore: InMemoryCredentialStore(), storeDirectory: nil, agentTransport: { _ in daemon })
+        await account.agentConnections.setForeground(false)
+        let connection = try await account.agentConnections.add(JSONDecoder().decode(AgentConnectionCredentials.self,
+            from: Data(#"{"address":"browser-test","port":1,"deviceID":"\#(UUID().uuidString)","deviceToken":"native-secret"}"#.utf8)), name: "Studio Mac")
+        let context = AppContext(account: account, variant: .preview, version: "test")
+        let session = try XCTUnwrap(Session.session(for: connection.id, context: context))
+        let chat = ChatViewController(session: session, agentId: "agent1", title: "Preview", spaceId: nil, intro: nil, previewing: true)
+        let navigation = UINavigationController(rootViewController: chat)
+        let window = hostedKeyWindow(in: try await hostedActiveScene(), root: navigation)
+        defer {
+            window.isHidden = true; Session.forget(connection.id)
+            Task { try? await account.agentConnections.remove(connection.id) }
+        }
+        chat.transcriptOpened("http://localhost:5173")
+        let browser = try XCTUnwrap(navigation.topViewController as? BrowserViewController)
+        let web = try await waitForWeb(browser)
+        try await waitForText("ws-live", web: web)
+        let requests = await daemon.requests
+        XCTAssertEqual(networkConnect, "/v0/networks/net-agent1_a/proxy")
+        XCTAssertTrue(requests.contains { $0.hasPrefix("CONNECT \(networkConnect) ") }, "\(requests)")
+        XCTAssertFalse(requests.contains { $0.hasPrefix("CONNECT /v0/workspaces/") }, "No workspace tunnel: \(requests)")
+        await assertLoopbackAlias(browser, web: web, daemon: daemon, requests: requests)
+    }
+
     /// A device's WebKit never proxies loopback: the page loads under the
     /// alias, and the computer's server still sees its own localhost.
     func assertLoopbackAlias(_ browser: BrowserViewController, web: WKWebView, daemon: BrowserDaemon, requests: [String], file: StaticString = #filePath, line: UInt = #line) async {

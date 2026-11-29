@@ -24,7 +24,7 @@ actor BrowserDaemon: AgentTransport {
     func browserConnection() async throws -> any BrowserStream { connections += 1; return Socket(self) }
     func close() async {}
     func request(method: String, path: String, credential: String, body: Data?, headers: [String: String]) async throws -> HTTP1Response {
-        if let text = forkRequest(path) { return HTTP1Response(status: 200, body: Data(text.utf8)) }
+        if let response = forkRequest(path) { return response }
         let text: String
         if path == "/v0/config" { text = #"{"config":{"node":{"name":"Studio Mac"}}}"# }
         else if path == "/v0/workspaces" { text = #"{"workspaces":[{"id":"host1","status":"active","compute":{"type":"host"}}]}"# }
@@ -219,6 +219,7 @@ final class HostedBrowserTests: XCTestCase {
 
     func testChatLocalhostLinkUsesItsWorkspace() async throws {
         let daemon = BrowserDaemon()
+        await daemon.setAgentRoute(.notFound) // addons: a computer too old to name the agent's network
         let account = AccountController(serverConfig: ServerConfig(storage: InMemoryKeyValueStore()), clientID: "browser-test", credentialStore: InMemoryCredentialStore(), storeDirectory: nil, agentTransport: { _ in daemon })
         await account.agentConnections.setForeground(false)
         let connection = try await account.agentConnections.add(JSONDecoder().decode(AgentConnectionCredentials.self,
@@ -270,14 +271,14 @@ final class HostedBrowserTests: XCTestCase {
         XCTAssertTrue(targets.allSatisfy { $0 == "none" })
     }
 
-    private func waitForWeb(_ browser: BrowserViewController) async throws -> WKWebView {
+    func waitForWeb(_ browser: BrowserViewController) async throws -> WKWebView { // addons: not private
         for _ in 0..<150 {
             if let web = browser.view.subviews.compactMap({ $0 as? WKWebView }).first { return web }
             try await Task.sleep(for: .milliseconds(100))
         }
         throw BrowserError.unavailable
     }
-    private func waitForText(_ text: String, web: WKWebView) async throws {
+    func waitForText(_ text: String, web: WKWebView) async throws { // addons: not private
         for _ in 0..<200 {
             if let result = try? await web.evaluateJavaScript("document.querySelector('#result')?.textContent"), result as? String == text { return }
             try await Task.sleep(for: .milliseconds(100))
