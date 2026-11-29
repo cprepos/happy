@@ -32,7 +32,13 @@ private actor LineComputer: AgentTransport {
     static func text(_ text: String) -> JSONValue { .object(["type": .string("text"), "text": .string(text)]) }
 
     static func message(_ id: String, role: String, _ content: [JSONValue]) -> JSONValue {
-        .object(["id": .string(id), "role": .string(role), "createdAt": .number(1), "metadata": .object([:]), "content": .array(content)])
+        var fields: [String: JSONValue] = ["id": .string(id), "role": .string(role), "createdAt": .number(1), "metadata": .object([:]), "content": .array(content)]
+        if role == "user" {
+            // What the schema asks of a person's message.
+            fields.merge(["status": .string("accepted"), "delivery": .string("queue"), "runId": .null,
+                          "mode": .object(["providerId": .string("claude"), "modelId": .string("opus"), "effort": .string("medium"), "serviceTier": .null, "permissionMode": .string("auto")])]) { $1 }
+        }
+        return .object(fields)
     }
 
     func setCalls(_ count: Int) { calls = count }

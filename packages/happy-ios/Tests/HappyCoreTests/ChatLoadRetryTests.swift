@@ -121,7 +121,8 @@ private actor FlakyServer: AgentTransport {
             value = .object(["hasMore": .bool(false), "runs": .array([
                 .object(["id": .string("r0"), "status": .string("completed"), "startedAt": .number(0), "messages": .array([
                     .object(["id": .string("u0"), "role": .string("user"), "createdAt": .number(0), "metadata": .object([:]),
-                             "content": .array([.object(["type": .string("text"), "text": .string("hello")])])]),
+                             "content": .array([.object(["type": .string("text"), "text": .string("hello")])])]
+                        .merging(TurnServer.userFields) { $1 }),
                 ])]),
             ])])
         } else if path.hasSuffix("/bootstrap") {
