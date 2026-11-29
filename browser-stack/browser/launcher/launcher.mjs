@@ -19,6 +19,7 @@
 //   {"id":5,"op":"stash_auth","slot":0,"chat_hash":"<32 hex>","keep":false}
 //   {"id":6,"op":"copy_auth","from_chat_hash":"<32 hex>","chat_hash":"<32 hex>"}
 //   {"id":7,"op":"screen","slot":0,"pod_id":"<32 hex>","rect":{"x":0,"y":28,"width":1920,"height":1172}}
+//   {"id":8,"op":"restart","slot":0,"pod_id":"<32 hex>","vnc_password":"<8 alnum>"}
 //
 // screen is the one op that runs something inside a pod: scripts/screen-capture.py, read from
 // this repo when the launcher starts, run as the node's uid in that slot's node container
@@ -30,7 +31,8 @@
 // raw_sha256 is the sha256 of exactly the PNG bytes the capture printed, taken here, where the
 // capture ran; the controller recomputes it before it files the image.
 //
-// ensure and stop wipe the slot's directory first. A slot that cannot be wiped (files in it someone
+// restart replaces a running pod's containers (same pod id, names, ports, password) and keeps its
+// slot directory; only a slot that runs that pod. ensure and stop wipe the slot's directory first. A slot that cannot be wiped (files in it someone
 // else owns) is renamed aside into data/pods/.quarantine rather than failing the op, so it never
 // keeps a new pod out of its slot; list's "quarantine" is {entries, bytes} of what sits there.
 //
@@ -54,7 +56,7 @@ import { fileURLToPath } from 'node:url';
 export const HARD_MAX_PODS = 32;
 export const ID_RE = /^[0-9a-f]{32}$/;
 export const VNC_RE = /^[A-Za-z0-9]{8}$/;
-export const OPS = new Set(['ensure', 'stop', 'list', 'adopt_auth', 'stash_auth', 'copy_auth', 'screen']);
+export const OPS = new Set(['ensure', 'restart', 'stop', 'list', 'adopt_auth', 'stash_auth', 'copy_auth', 'screen']);
 // The height of Chromium's tab strip and toolbar in a maximized window (measured on the pinned
 // image at 1920x1200). With BROWSER_KIOSK=0 the page gets the screen less this and less the
 // desktop panel (BROWSER_PANEL_HEIGHT, browser.mk reads it from kiosk/fluxbox/init.window), so
@@ -177,11 +179,11 @@ export const slotDir = (cfg, slot) => join(cfg.podsDir, `slot-${slot}`);
 export function validate(cfg, req) {
     if (!req || typeof req !== 'object' || Array.isArray(req)) throw new Error('bad request');
     if (!OPS.has(req.op)) throw new Error('unknown op');
-    const allowed = { ensure: ['slot', 'pod_id', 'vnc_password'], stop: ['slot'], list: [], adopt_auth: ['slot', 'chat_hash'], stash_auth: ['slot', 'chat_hash', 'keep'], copy_auth: ['from_chat_hash', 'chat_hash'], screen: ['slot', 'pod_id', 'rect'] }[req.op];
+    const allowed = { ensure: ['slot', 'pod_id', 'vnc_password'], restart: ['slot', 'pod_id', 'vnc_password'], stop: ['slot'], list: [], adopt_auth: ['slot', 'chat_hash'], stash_auth: ['slot', 'chat_hash', 'keep'], copy_auth: ['from_chat_hash', 'chat_hash'], screen: ['slot', 'pod_id', 'rect'] }[req.op];
     for (const k of Object.keys(req)) if (k !== 'id' && k !== 'op' && !allowed.includes(k)) throw new Error(`unexpected field ${k}`);
     if (allowed.includes('slot') && !(Number.isInteger(req.slot) && req.slot >= 0 && req.slot < cfg.maxPods)) throw new Error('bad slot');
     if (allowed.includes('pod_id') && (typeof req.pod_id !== 'string' || !ID_RE.test(req.pod_id))) throw new Error('bad pod_id');
-    if (req.op === 'ensure') {
+    if (req.op === 'ensure' || req.op === 'restart') {
         if (typeof req.vnc_password !== 'string' || !VNC_RE.test(req.vnc_password)) throw new Error('bad vnc_password');
     }
     if (allowed.includes('chat_hash') && (typeof req.chat_hash !== 'string' || !ID_RE.test(req.chat_hash))) throw new Error('bad chat_hash');
@@ -543,6 +545,30 @@ export function createLauncher(cfg, { engine, images, seccomp, secrets, captureS
                 const created = Date.now() - t0;
                 await Promise.all([engine.start(node.Id), engine.start(ctl.Id)]);
                 return { slot, pod_id: podId, ports: ports(cfg, slot), existing: false, timings: { created_ms: created, started_ms: Date.now() - t0 } };
+            });
+        },
+        // The same pod again, on the files and image the launcher has now (make update-all, through
+        // the bridge's restartSlot): its containers are replaced, with the same names, ports, pod id
+        // and noVNC password, and its slot directory is kept as it is (the session store, saved login,
+        // downloads, uploads and artifacts), but for the node's browser endpoint file, which the new
+        // node writes again. Only a slot that runs this pod and no other: anything else is refused.
+        async restart({ slot, pod_id: podId, vnc_password: vncPassword }) {
+            return serial(slot, async () => {
+                const t0 = Date.now();
+                const cs = await containersFor(slot);
+                if (!cs.length || cs.some((c) => c.Labels['happy-browser.pod_id'] !== podId)) throw new Error('slot does not run that pod');
+                const dir = slotDir(cfg, slot);
+                if (!existsSync(dir)) throw new Error('slot has no directory');
+                await removeAll(cs);
+                const endpoint = join(dir, 'browser-profile', 'browser-ws-endpoint.txt');
+                try { unlinkSync(endpoint); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+                const n = names(cfg, slot);
+                const [node, ctl] = await Promise.all([
+                    engine.create(n.node, nodeSpec(cfg, { slot, podId, vncPassword, image: images.node, seccomp })),
+                    engine.create(n.controller, controllerSpec(cfg, { slot, podId, image: images.controller, secrets })),
+                ]);
+                await Promise.all([engine.start(node.Id), engine.start(ctl.Id)]);
+                return { slot, pod_id: podId, ports: ports(cfg, slot), restarted: true, timings: { started_ms: Date.now() - t0 } };
             });
         },
         async stop({ slot }) {

@@ -368,12 +368,15 @@ test('config: the Docker socket comes from DOCKER_SOCKET or DOCKER_HOST (the pro
     assert.throws(() => launcherConfig({ ...base, HOST_AGENT_UID: '1994' }), /HOST_AGENT_UID/);
 });
 
-test('validation: only the seven ops, with exact fields', () => {
+test('validation: only the eight ops, with exact fields', () => {
     const { cfg } = setup({ MAX_PODS: '4' });
     const ok = (r) => assert.doesNotThrow(() => validate(cfg, r));
     const bad = (r, re) => assert.throws(() => validate(cfg, r), re);
     ok({ op: 'ensure', slot: 0, pod_id: POD, vnc_password: 'Abcd1234' });
     ok({ op: 'stop', slot: 3 });
+    ok({ op: 'restart', slot: 1, pod_id: POD, vnc_password: 'Abcd1234' });
+    bad({ op: 'restart', slot: 1, pod_id: POD }, /bad vnc_password/);
+    bad({ op: 'restart', slot: 1, pod_id: POD, vnc_password: 'Abcd1234', keep: true }, /unexpected field keep/);
     ok({ op: 'list' });
     ok({ op: 'adopt_auth', slot: 1, chat_hash: CHAT });
     ok({ op: 'stash_auth', slot: 1, chat_hash: CHAT, keep: true });
@@ -493,6 +496,45 @@ test('lifecycle over the socket: ensure, idempotent ensure, list, auth round tri
     } finally {
         conn.destroy();
         server.close();
+        await eng.close();
+    }
+});
+
+test('restart: the same pod again, same names and ports, its slot directory kept; another pod refused', async () => {
+    const { home, cfg } = setup();
+    const eng = await fakeEngine(home);
+    const launcher = createLauncher(cfg, { engine: createEngine(eng.socketPath), images: composeImages(COMPOSE), seccomp: SECCOMP, secrets: SECRETS, log: { log() {}, warn() {} } });
+    try {
+        const e = await launcher.handle({ op: 'ensure', slot: 1, pod_id: POD, vnc_password: 'Abcd1234' });
+        assert.equal(e.ok, true, e.error);
+        const dir = join(home, 'data/pods/slot-1');
+        writeFileSync(join(dir, 'downloads/report.csv'), 'kept');
+        mkdirSync(join(dir, 'auth/profiles/happy-chat'), { recursive: true });
+        writeFileSync(join(dir, 'auth/profiles/happy-chat/state.enc'), 'login');
+        writeFileSync(join(dir, 'browser-profile/browser-ws-endpoint.txt'), 'ws://old');
+        const before = [...eng.containers.values()].map((c) => c.Id).sort();
+
+        const other = await launcher.handle({ op: 'restart', slot: 1, pod_id: 'c'.repeat(32), vnc_password: 'Abcd1234' });
+        assert.equal(other.ok, false);
+        assert.match(other.error, /does not run that pod/);
+        const empty = await launcher.handle({ op: 'restart', slot: 2, pod_id: POD, vnc_password: 'Abcd1234' });
+        assert.equal(empty.ok, false, 'a slot with no pod is not started by restart');
+        assert.equal(eng.containers.size, 2);
+
+        const r = await launcher.handle({ op: 'restart', slot: 1, pod_id: POD, vnc_password: 'Abcd1234' });
+        assert.equal(r.ok, true, r.error);
+        assert.deepEqual(r.result.ports, { novnc: 6101, api: 8101, playwright: 9301 });
+        assert.equal(r.result.restarted, true);
+        const after = [...eng.containers.values()];
+        assert.equal(after.length, 2);
+        assert.ok(after.every((c) => c.Labels['happy-browser.pod_id'] === POD), 'same pod id');
+        assert.notDeepEqual(after.map((c) => c.Id).sort(), before, 'new containers');
+        const created = eng.calls.filter((c) => c.path === '/containers/create').slice(-2).map((c) => c.query.name).sort();
+        assert.deepEqual(created, ['hbtest-pod-1-controller', 'hbtest-pod-1-node']);
+        assert.equal(readFileSync(join(dir, 'downloads/report.csv'), 'utf8'), 'kept');
+        assert.equal(readFileSync(join(dir, 'auth/profiles/happy-chat/state.enc'), 'utf8'), 'login');
+        assert.ok(!existsSync(join(dir, 'browser-profile/browser-ws-endpoint.txt')), 'the old endpoint is gone');
+    } finally {
         await eng.close();
     }
 });
