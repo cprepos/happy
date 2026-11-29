@@ -29,12 +29,24 @@ private struct NoComputer: AgentTransport {
 }
 
 /// A computer that never answers, telling which tunnels were let go of.
+/// Paired, its requests hang, as they do over a way out that went: one
+/// that failed would be a lost tunnel, let go of by the engine on its own
+/// (`SyncEngine.run`), and only the move's letting go is counted here.
 private final class MovingComputer: AgentTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var heard: [RequestCategory] = []
+    private var paired = false
     var resets: [RequestCategory] { lock.withLock { heard } }
-    func request(method: String, path: String, credential: String, body: Data?, headers: [String: String]) async throws -> HTTP1Response { throw URLError(.cannotConnectToHost) }
-    func stream(path: String, credential: String, headers: [String: String]) async throws -> HTTP1Stream { throw URLError(.cannotConnectToHost) }
+    /// From now on requests hang rather than fail.
+    func pair() { lock.withLock { paired = true } }
+    func request(method: String, path: String, credential: String, body: Data?, headers: [String: String]) async throws -> HTTP1Response { try await hang() }
+    func stream(path: String, credential: String, headers: [String: String]) async throws -> HTTP1Stream { try await hang() }
+    /// Until cancelled: a cancelled read is no lost tunnel.
+    private func hang<T>() async throws -> T {
+        guard lock.withLock({ paired }) else { throw URLError(.cannotConnectToHost) }
+        try await Task.sleep(for: .seconds(600))
+        throw URLError(.timedOut)
+    }
     func reset() async {}
     func reset(_ category: RequestCategory) async { lock.withLock { heard.append(category) } }
     func close() async {}
@@ -348,6 +360,7 @@ final class HostedLinkTitleTests: XCTestCase {
             name: "Studio Mac"
         )
         defer { Session.forget(connection.id) }
+        transport.pair()
         NetworkPath.shared.force(true)
         let context = AppContext(account: account, variant: .preview, version: "test")
         let session = try XCTUnwrap(Session.session(for: connection.id, context: context))
