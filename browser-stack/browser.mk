@@ -119,7 +119,7 @@ POD_FILTER = --filter label=happy-browser.pod=1 --filter label=happy-browser.pro
 .PHONY: browser-init browser-up browser-down browser-status browser-logs browser-verify browser-bridge-test browser-bridge-smoke browser-bridge-restart \
 	browser-config-hash browser-svc-recreate \
 	browser-pull browser-pods-status browser-pods-reap browser-entrypoint-check \
-	browser-pod-bench browser-pod-smoke browser-controller-patch-test browser-controller-scroll-test browser-node-chrome browser-acl-tools
+	browser-pod-bench browser-pod-smoke browser-controller-patch-test browser-controller-scroll-test browser-node-chrome browser-acl-tools browser-images browser-images-check
 
 browser-init: browser-acl-tools
 	@HAPPY_BROWSER_HOME="$(HAPPY_BROWSER_HOME)" $(BROWSER_ACL_IMAGE_ENV) bash $(BROWSER_DIR)/scripts/browser-init.sh
@@ -128,6 +128,38 @@ browser-init: browser-acl-tools
 browser-acl-tools:
 	@docker build -q -t $(ACL_TOOLS_TAG) $(ACL_TOOLS_DIR) >/dev/null
 	@echo "$(ACL_TOOLS_TAG): $$(docker image inspect -f '{{.Id}}' $(ACL_TOOLS_TAG))"
+
+# The stack's two local images (the launcher's acl-tools, and with BROWSER_NODE_CHROME=1 the browser
+# node's node-chrome), rebuilt when their build context changed: a sha256 over every file in the
+# context dir, stamped in $(HAPPY_BROWSER_HOME)/image-stamps/<name>.sha after a build, or when the
+# tag is missing. A rebuilt image has a new id, so compose's config hash of the services that run
+# it changes and make hive-services recreates them. BROWSER_IMAGES_PLAN=1: only say what it would do.
+BROWSER_IMAGE_STAMPS := $(HAPPY_BROWSER_HOME)/image-stamps
+browser-images:
+	@set -e; mkdir -p "$(BROWSER_IMAGE_STAMPS)"; \
+	one() { name="$$1"; tag="$$2"; dir="$$3"; \
+		sum="$$(cd "$$dir" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64)"; \
+		old="$$(cat "$(BROWSER_IMAGE_STAMPS)/$$name.sha" 2>/dev/null || true)"; \
+		if [ "$$sum" = "$$old" ] && docker image inspect "$$tag" >/dev/null 2>&1; then \
+			echo "$$name: up to date ($$tag $$(docker image inspect -f '{{.Id}}' "$$tag" | cut -c8-19), context sha $${sum:0:12})"; return 0; fi; \
+		if ! docker image inspect "$$tag" >/dev/null 2>&1; then why="no image $$tag"; \
+		elif [ -z "$$old" ]; then why="no stamp yet"; else why="context sha $${old:0:12} -> $${sum:0:12}"; fi; \
+		if [ "$(BROWSER_IMAGES_PLAN)" = 1 ]; then echo "$$name: would rebuild $$tag from $$dir ($$why)"; return 0; fi; \
+		docker build -q -t "$$tag" "$$dir" >/dev/null; \
+		echo "$$sum" > "$(BROWSER_IMAGE_STAMPS)/$$name.sha.tmp"; mv "$(BROWSER_IMAGE_STAMPS)/$$name.sha.tmp" "$(BROWSER_IMAGE_STAMPS)/$$name.sha"; \
+		echo "$$name: rebuilt $$tag -> $$(docker image inspect -f '{{.Id}}' "$$tag" | cut -c8-19) ($$why)"; }; \
+	one acl-tools "$(ACL_TOOLS_TAG)" "$(ACL_TOOLS_DIR)"; \
+	$(if $(filter 1,$(BROWSER_NODE_CHROME)),{ test -n "$(NODE_CHROME_VERSION)" && test -n "$(NODE_CHROME_REVISION)"; } \
+		|| { echo "node-chrome/Dockerfile lacks ARG CHROME_VERSION or IMAGE_REVISION" >&2; exit 1; }; \
+	one node-chrome "$(NODE_CHROME_TAG)" "$(NODE_CHROME_DIR)",echo "node-chrome: not used (BROWSER_NODE_CHROME=0)")
+
+# The image ids the running launcher and browser node have, against the tags now:
+# "<service> <tag> <tag's id> <container's image id>" per line.
+browser-images-check:
+	@for x in launcher=$(ACL_TOOLS_TAG) $(if $(filter 1,$(BROWSER_NODE_CHROME)),browser-node=$(NODE_CHROME_TAG)); do \
+		svc="$${x%%=*}"; tag="$${x#*=}"; \
+		printf '%s %s %s %s\n' "$$svc" "$$tag" "$$(docker image inspect -f '{{.Id}}' "$$tag" 2>/dev/null || echo missing)" \
+			"$$(docker inspect -f '{{.Image}}' $(BROWSER_PROJECT)-$$svc-1 2>/dev/null || echo none)"; done
 
 browser-up: browser-init $(if $(filter 1,$(BROWSER_NODE_CHROME)),browser-node-chrome)
 	$(BROWSER_COMPOSE) up -d --wait

@@ -18,10 +18,11 @@
 # host       service               build                  restart            check           note
 all          happy-cli-daemon      step:hive-build        step:repoint       daemon          the CLI daemon, on ~/happy-hive/<id> (rollout builds it on a node)
 hive         happy-server-rs       step:hive-server       step:hive-server   server          compose happy-selfhost, image built from the snapshot tree
+hive         browser-images        make:browser-images    browser_images     browser_images  the launcher (acl-tools/) and browser-node (node-chrome/) images, rebuilt when their context changes
 hive         browser-docker-proxy  -                      browser_stack      browser_svc     compose happy-browser, bind mounts of the checkout
-hive         browser-launcher      -                      browser_stack      browser_svc     its image (acl-tools/) is rebuilt by browser-images
+hive         browser-launcher      -                      browser_stack      browser_svc     recreated when its image or compose config changed
 hive         browser-controller    -                      browser_stack      browser_svc     the shared controller
-hive         browser-node          -                      browser_stack      browser_svc     the shared browser; its image (node-chrome/) is rebuilt by browser-images
+hive         browser-node          -                      browser_stack      browser_svc     the shared browser; recreated when its image or compose config changed
 hive         browser-bridge        -                      browser_stack      browser_svc     through make browser-bridge-restart; pods stay and are adopted
 hive         browser-pods          -                      browser_stack      browser_pods    each chat pod, via the bridge, same session id and tabs
 # hive       happy-agent           make:agent-build-all   agent              agent           the Happy Agent built from this repo (agent.mk): restart_agent/check_agent go here

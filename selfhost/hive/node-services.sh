@@ -250,6 +250,38 @@ check_server() {
     ready "$1" "${rec:-?}" "$(iso "$started")" "$health" "$st" "$note"
 }
 
+# --- the browser stack's local images (acl-tools for the launcher, node-chrome for the node) ----
+# Rebuilt by make browser-images when their build context changed; a new image id changes the
+# compose config of the services that run it, which restart_browser_stack then recreates.
+restart_browser_images() {
+    local line
+    if [ "$CONFIRM" != 1 ]; then
+        mk browser-images BROWSER_IMAGES_PLAN=1 2>&1 | sed 's/^/  image /'
+        return 0
+    fi
+    mk browser-images > "$WORK/images.out" 2>&1 || { sed 's/^/    /' "$WORK/images.out"; die "make browser-images failed"; }
+    while IFS= read -r line; do
+        say "  image $line"
+        case "$line" in *": rebuilt "*) CHANGED=$((CHANGED + 1)) ;; esac
+    done < "$WORK/images.out"
+}
+
+check_browser_images() {
+    local plan svc tag id run st note name
+    mk browser-images BROWSER_IMAGES_PLAN=1 > "$WORK/images.plan" 2>&1 || { ready "$1" - - "?" "NOT READY" "make browser-images failed"; return; }
+    mk browser-images-check > "$WORK/images.check" 2>&1 || { ready "$1" - - "?" "NOT READY" "make browser-images-check failed"; return; }
+    while read -r svc tag id run; do
+        name="$( [ "$svc" = launcher ] && echo acl-tools || echo node-chrome)"
+        plan="$(grep "^$name: " "$WORK/images.plan" || true)"
+        st=OK; note="$tag"
+        case "$plan" in
+            *"would rebuild"*) st="NOT READY"; note="${plan#*: }" ;;
+        esac
+        if [ "$st" = OK ] && [ "$run" != "$id" ]; then st="NOT READY"; note="happy-browser-$svc-1 runs image ${run:7:12}, $tag is ${id:7:12} (the services step recreates it)"; fi
+        ready "browser-image-$name" "${id:7:12}" - "$svc runs ${run:7:12}" "$st" "$note"
+    done < "$WORK/images.check"
+}
+
 # --- the browser stack ------------------------------------------------------------------------
 browser_svc_of() { case "$1" in browser-node) echo browser-node ;; *) echo "${1#browser-}" ;; esac; }
 browser_srcs() {
