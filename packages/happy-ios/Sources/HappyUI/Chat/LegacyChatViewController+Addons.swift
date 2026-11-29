@@ -48,7 +48,7 @@ extension LegacyChatViewController {
         let dock = LiveBrowserDock(host: self, chatKey: "session.\(chatId)")
         dock.onLayoutChange = { [weak self] in
             self?.measureLiveBrowserLine()
-            self?.refreshMiniChooser()
+            self?.refreshMiniHeader()
             self?.view.setNeedsLayout()
         }
         // The full screen's wait bar shows the chat where it is answered.

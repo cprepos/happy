@@ -4,20 +4,22 @@ import HappyStore
 import UIKit
 
 // Ours (addons): a Happy CLI chat's desktop mini player (`DesktopDock`),
-// the header's desktop button, and the one mini player slot the chat's
-// live browser and desktop share.
+// the header's menu that picks what the mini player shows, and the one
+// mini player slot the chat's live browser and desktop share.
 
 /// What the chat keeps for its desktop: the dock, whether its own computer
 /// shares a display, and which mini player has the slot.
 @MainActor
 final class LegacyChatDesktop {
     let dock: DesktopDock
-    /// The chat's own machine publishes screens: the header's button shows.
+    /// The chat's own machine publishes screens: the menu lists Desktop.
     var available = false
+    /// That machine's name, the menu's Desktop subtitle.
+    var machineName: String?
+    /// The header's button is in the header's items.
+    var headerShown = false
     /// The machine read for it, latest first.
     var reading: Task<Void, Never>?
-    /// The chooser as last given the players: nil, none; else its check.
-    var chooserShown: MiniPlayerKind??
     /// The mini player shown while both can show, kept per chat
     /// ("miniElected.<chatKey>").
     var elected: MiniPlayerKind {
@@ -44,7 +46,7 @@ extension LegacyChatViewController {
         let made = LegacyChatDesktop(dock: dock)
         objc_setAssociatedObject(self, &Self.desktopKey, made, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         dock.onLayoutChange = { [weak self] in
-            self?.refreshMiniChooser()
+            self?.refreshMiniHeader()
             self?.view.setNeedsLayout()
         }
         // The desktop's mini shows: it has the slot, the browser's player goes.
@@ -52,9 +54,11 @@ extension LegacyChatViewController {
             guard let self else { return }
             self.desktopState.elected = .desktop
             self.liveDock.closePlayer(animated: true)
-            self.refreshMiniChooser()
+            self.refreshMiniHeader()
         }
-        dock.onHeaderTap = { [weak self] in self?.desktopHeaderTapped() }
+        dock.headerItem.menu = UIMenu(title: Strings.Desktop.chooseTitle, children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done(self?.miniMenuItems() ?? [])
+        }])
         return made
     }
 
@@ -63,13 +67,13 @@ extension LegacyChatViewController {
     /// The live browser's part of the shared slot, set once with its dock
     /// (`liveBrowser`): its player showing elects the browser and hides the
     /// desktop's mini; a browser starting by itself doesn't take the slot
-    /// from a live desktop, only shows the chooser.
+    /// from a live desktop (the header's menu picks it).
     func shareMiniSlot(with dock: LiveBrowserDock) {
         dock.onPlayerOpens = { [weak self] in
             guard let self else { return }
             self.desktopState.elected = .browser
             self.desktopDock.hide()
-            self.refreshMiniChooser()
+            self.refreshMiniHeader()
         }
         dock.onPlayerMayAutoOpen = { [weak self] in
             guard let self else { return true }
@@ -86,29 +90,57 @@ extension LegacyChatViewController {
         max(liveDock.topInset(in: view), desktopDock.topInset(in: view))
     }
 
-    /// The header's desktop button, while the chat's computer shares a
-    /// display.
+    /// The header's mini player button, while the chat's computer shares a
+    /// display or the chat has a live browser.
     var desktopHeaderItems: [UIBarButtonItem] {
-        desktopState.available ? [desktopDock.headerItem] : []
+        desktopState.headerShown ? [desktopDock.headerItem] : []
     }
 
-    // MARK: The chooser
+    // MARK: The header's menu
 
-    /// Browser or Desktop on both mini players while the chat has a live
-    /// browser line and a docked desktop; none otherwise.
-    func refreshMiniChooser() {
+    /// The mini player showing now: nil, none.
+    private var miniShown: MiniPlayerKind? {
         let state = desktopState
-        let both = liveDock.indicatorText != nil && state.dock.desktop != nil
-        // The same chooser is left alone: a new menu would close one open.
-        let shown: MiniPlayerKind? = both ? state.elected : nil
-        if let last = state.chooserShown, last == shown { return }
-        state.chooserShown = .some(shown)
-        let menu = both ? MiniChooser.menu(elected: state.elected) { [weak self] kind in self?.electMini(kind) } : nil
-        liveDock.chooser = menu
-        state.dock.chooser = menu
+        if liveDock.player != nil { return .browser }
+        if state.dock.desktop != nil, !state.dock.isHidden { return .desktop }
+        return nil
     }
 
-    /// The chooser's pick: that one's mini player, the other hidden.
+    /// Desktop, while the chat's computer shares a display, and Browser,
+    /// greyed while the chat has no live browser; a check on the one shown.
+    private func miniMenuItems() -> [UIMenuElement] {
+        let state = desktopState
+        let shown = miniShown
+        var items: [UIMenuElement] = []
+        if state.available {
+            items.append(UIAction(title: Strings.Desktop.chooseDesktop, subtitle: state.machineName, image: UIImage(systemName: "display"),
+                                  state: shown == .desktop ? .on : .off) { [weak self] _ in self?.desktopPicked() })
+        }
+        let line = liveDock.indicatorText
+        items.append(UIAction(title: Strings.Desktop.chooseBrowser, subtitle: line ?? Strings.Desktop.noLiveBrowser, image: UIImage(systemName: "globe"),
+                              attributes: line == nil ? .disabled : [], state: shown == .browser ? .on : .off) { [weak self] _ in self?.electMini(.browser) })
+        return items
+    }
+
+    /// The header's button: its icon the mini shown (else the one there is
+    /// to pick), in or out of the header's items as they show now; a header
+    /// not shown yet takes it with the rest (`composeItems`).
+    func refreshMiniHeader() {
+        let state = desktopState
+        let item = state.dock.headerItem
+        let kind = miniShown ?? (state.available ? .desktop : .browser)
+        let image = kind == .browser ? "globe" : "display"
+        if item.image != UIImage(systemName: image) { item.image = UIImage(systemName: image) }
+        let shows = state.available || liveDock.indicatorText != nil
+        guard shows != state.headerShown else { return }
+        state.headerShown = shows
+        guard var items = navigationItem.rightBarButtonItems else { return }
+        items.removeAll { $0 === item }
+        if shows { items.append(item) }
+        navigationItem.setRightBarButtonItems(items, animated: view.window != nil)
+    }
+
+    /// The menu's pick: that one's mini player, the other hidden.
     func electMini(_ kind: MiniPlayerKind) {
         let state = desktopState
         state.elected = kind
@@ -119,20 +151,20 @@ extension LegacyChatViewController {
         case .desktop:
             state.dock.unhide()
         }
-        refreshMiniChooser()
+        refreshMiniHeader()
     }
 
-    /// The header's button: the desktop elected. Its mini shows again when
+    /// The menu's Desktop: the desktop elected. Its mini shows again when
     /// the browser had the slot, else it opens full screen; with none open,
     /// the chat's own computer's desktop opens (the registry decides when
     /// another chat has it).
-    private func desktopHeaderTapped() {
+    private func desktopPicked() {
         view.endEditing(true)
         let state = desktopState
         state.elected = .desktop
         if state.dock.desktop != nil {
             if state.dock.isHidden { state.dock.unhide() } else { state.dock.expand() }
-            refreshMiniChooser()
+            refreshMiniHeader()
         } else {
             openOwnDesktop()
         }
@@ -150,7 +182,7 @@ extension LegacyChatViewController {
     }
 
     /// Whether the chat's own machine shares a display (its metadata's
-    /// `screens`), read off the main thread; the header's button follows.
+    /// `screens`), read off the main thread; the header's menu follows.
     func refreshDesktopAvailability() {
         let state = desktopState
         guard !isComposing, let machineId = desktopOwnMachineId else { return setDesktopAvailable(false) }
@@ -159,21 +191,17 @@ extension LegacyChatViewController {
         state.reading = Task { @MainActor [weak self] in
             let machine = await Task.detached(priority: .utility) { try? store.machine(id: machineId) }.value
             guard !Task.isCancelled, let self else { return }
+            state.machineName = LegacyLinkRoute.displayName(machine: machine) ?? LegacyLinkRoute.host(session: nil, machine: machine)
             self.setDesktopAvailable(!MachineScreens.parse(machine?.metadata).isEmpty)
         }
     }
 
-    /// The button in or out of the header's items as they show now; a
-    /// header not shown yet takes it with the rest (`composeItems`).
+    /// The menu's Desktop listed or not; the header's button follows.
     private func setDesktopAvailable(_ available: Bool) {
         let state = desktopState
         guard available != state.available else { return }
         state.available = available
-        guard var items = navigationItem.rightBarButtonItems else { return }
-        let item = state.dock.headerItem
-        items.removeAll { $0 === item }
-        if available { items.append(item) }
-        navigationItem.setRightBarButtonItems(items, animated: view.window != nil)
+        refreshMiniHeader()
     }
 }
 #endif

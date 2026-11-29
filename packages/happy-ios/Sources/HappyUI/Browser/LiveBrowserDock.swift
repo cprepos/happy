@@ -132,8 +132,7 @@ final class LiveBrowserDock: NSObject {
     /// permission prompt), once the full screen has gone.
     var onShowWait: (() -> Void)?
     var onPlayerOpens: (() -> Void)? // addons: the chat's one mini player slot (`DesktopDock`)
-    var onPlayerMayAutoOpen: (() -> Bool)? // addons: false, a new browser shows only the chooser
-    var chooser: UIMenu? { didSet { player?.chooser = chooser } } // addons: Browser or Desktop in the mini
+    var onPlayerMayAutoOpen: (() -> Bool)? // addons: false, the desktop keeps the mini player
     /// What yolo mode approved by itself that this dock has seen; nil
     /// before the first state, whose list is history and never shown.
     private var seenAutoApproved: Set<String>?
@@ -641,7 +640,6 @@ final class LiveBrowserDock: NSObject {
         let player = LiveBrowserPlayerView()
         self.player = player
         player.big = big
-        player.chooser = chooser // addons
         player.onClose = { [weak self] in self?.closePlayer(animated: true) }
         player.onFullScreen = { [weak self] in self?.presentFullScreen(taking: false) }
         player.onResize = { [weak self] in self?.resize() }
@@ -2605,8 +2603,6 @@ final class LiveBrowserPlayerView: UIView, UIGestureRecognizerDelegate {
     var onGrip: ((LiveBrowserDockLayout.Corner, UIGestureRecognizer.State, CGPoint) -> Void)?
     /// VoiceOver's increment (+1) or decrement (-1) of the grip.
     var onGripStep: ((Int) -> Void)?
-    var chooser: UIMenu? { didSet { setNeedsLayout() } } // addons: Browser or Desktop (`MiniChooser`)
-    let chooseButton = MiniChooser.button() // addons
     /// A grip is being dragged: the size shows over the picture.
     var isResizing = false { didSet { if isResizing != oldValue { setNeedsLayout() } } }
     /// Whether Release is what's offered: the dock's word, which knows
@@ -2751,7 +2747,6 @@ final class LiveBrowserPlayerView: UIView, UIGestureRecognizerDelegate {
         yoloBadge.isHidden = true
         yoloBadge.accessibilityIdentifier = "live-browser-player-yolo-badge"
         for view in [bar, picture, message, footer, close, full, resize, menuButton, yoloButton, action, spinner, badge, yoloBadge] as [UIView] { addSubview(view) }
-        addSubview(chooseButton) // addons
         for view in [pillDot, pill] as [UIView] { footer.addSubview(view) }
         picture.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         let move = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
@@ -2820,14 +2815,13 @@ final class LiveBrowserPlayerView: UIView, UIGestureRecognizerDelegate {
         // Over the picture's middle; above the words when there are some.
         spinner.center = CGPoint(x: layout.picture.midX, y: layout.picture.midY - (message.isHidden ? 0 : 34))
         footer.frame = layout.footer
-        MiniChooser.place(chooseButton, in: layout, menu: chooser) // addons
         let pad = M.footerPadding
         let height = layout.footer.height
         // Take control in the bar's middle, its words where they fit, else
         // its glyph; on a bar too narrow for it, the footer's middle.
         let font = action.titleLabel?.font ?? Fonts.ui(.semiBold, size: 12)
         let textWidth = ceil((actionTitle as NSString).size(withAttributes: [.font: font]).width) + 16
-        if let slot = MiniChooser.room(layout.control, beside: chooseButton) { // addons: clear of the chooser
+        if let slot = layout.control {
             let fits = textWidth <= slot.width
             showAction(compact: !fits)
             let width = fits ? textWidth : M.button

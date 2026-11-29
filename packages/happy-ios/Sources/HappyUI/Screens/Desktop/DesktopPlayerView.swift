@@ -4,13 +4,14 @@ import HappyLayout
 import UIKit
 
 // Ours (addons): the desktop's mini player in a chat (`DesktopDock`), laid
-// out as the live browser's (`LiveBrowserDockLayout`), and the chooser both
-// mini players show while a chat has both.
+// out as the live browser's (`LiveBrowserDockLayout`), and the words of the
+// chat header's menu that picks what the one mini player shows.
 
 extension Strings.Desktop {
     static let chooseBrowser = "Browser"
     static let chooseDesktop = "Desktop"
     static let chooseTitle = "Show in mini player"
+    static let noLiveBrowser = "No live browser"
 }
 
 /// What a chat's one mini player shows: its live browser or its desktop.
@@ -18,65 +19,8 @@ enum MiniPlayerKind: String {
     case browser, desktop
 }
 
-/// The chooser's button on a mini player's bar: Browser or Desktop, from
-/// a menu, while the chat has both.
-@MainActor
-enum MiniChooser {
-    static func button() -> UIButton {
-        var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: "rectangle.2.swap", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
-        configuration.baseForegroundColor = UIColor(Palette.cardTitle)
-        configuration.contentInsets = .zero
-        let button = UIButton(configuration: configuration)
-        button.showsMenuAsPrimaryAction = true
-        button.accessibilityLabel = Strings.Desktop.chooseTitle
-        button.accessibilityIdentifier = "mini-choose"
-        button.isHidden = true
-        return button
-    }
-
-    /// The menu: each kind, a check on the one shown.
-    static func menu(elected: MiniPlayerKind, choose: @escaping @MainActor @Sendable (MiniPlayerKind) -> Void) -> UIMenu {
-        UIMenu(title: Strings.Desktop.chooseTitle, children: [
-            UIAction(title: Strings.Desktop.chooseBrowser, image: UIImage(systemName: "globe"), state: elected == .browser ? .on : .off) { _ in choose(.browser) },
-            UIAction(title: Strings.Desktop.chooseDesktop, image: UIImage(systemName: "display"), state: elected == .desktop ? .on : .off) { _ in choose(.desktop) },
-        ])
-    }
-
-    /// The live browser's player: the chooser just left of full screen
-    /// (else of ⇲) where the bar has room clear of its left buttons, else
-    /// over the picture's top-left corner on a dark disc.
-    static func place(_ button: UIButton, in layout: LiveBrowserDockLayout, menu: UIMenu?) {
-        button.menu = menu
-        button.isHidden = menu == nil
-        guard menu != nil else { return }
-        let b = LiveBrowserDockLayout.Metrics.button
-        let right = layout.fullScreen?.minX ?? layout.resize?.minX ?? layout.bar.maxX
-        let left = [layout.close, layout.menu, layout.yolo].compactMap { $0?.maxX }.max() ?? 0
-        if right - b >= left {
-            button.frame = CGRect(x: right - b, y: 0, width: b, height: b)
-            button.backgroundColor = .clear
-            button.layer.cornerRadius = 0
-        } else {
-            let side: CGFloat = 32
-            button.frame = CGRect(x: layout.picture.minX + 6, y: layout.picture.minY + 6, width: side, height: side)
-            button.backgroundColor = UIColor.black.withAlphaComponent(0.45)
-            button.layer.cornerRadius = side / 2
-        }
-    }
-
-    /// The bar's middle slot, cut short of the chooser where it stands in
-    /// it; nil when what is left is narrower than a button.
-    static func room(_ slot: CGRect?, beside button: UIButton) -> CGRect? {
-        guard let slot else { return nil }
-        guard !button.isHidden, button.frame.intersects(slot) else { return slot }
-        let width = button.frame.minX - slot.minX
-        return width >= LiveBrowserDockLayout.Metrics.button ? CGRect(x: slot.minX, y: slot.minY, width: width, height: slot.height) : nil
-    }
-}
-
-/// The desktop's floating picture: ✕ (disconnect), the chooser, full
-/// screen and ⇲ on the bar, the machine and display under the picture, and
+/// The desktop's floating picture: ✕ (disconnect), full screen and ⇲ on
+/// the bar, the machine and display under the picture, and
 /// Reconnect once the connection gave up. Dragged, it lands in the nearest
 /// corner; a grip in either bottom corner resizes it. Nothing is sent to
 /// the desktop from here: a tap opens full screen.
@@ -97,8 +41,6 @@ final class DesktopPlayerView: UIView, UIGestureRecognizerDelegate {
             resize.accessibilityLabel = big ? Strings.LiveBrowser.smaller : Strings.LiveBrowser.bigger
         }
     }
-    /// Browser or Desktop, while the chat has both; nil hides it.
-    var chooser: UIMenu? { didSet { setNeedsLayout() } }
     /// "machine · display" under the picture.
     var caption = "" {
         didSet {
@@ -119,7 +61,6 @@ final class DesktopPlayerView: UIView, UIGestureRecognizerDelegate {
     private let close = DesktopPlayerView.overlayButton("xmark")
     private let full = DesktopPlayerView.overlayButton("arrow.up.backward.and.arrow.down.forward.square", pointSize: 15)
     private let resize = DesktopPlayerView.overlayButton("arrow.up.left.and.arrow.down.right")
-    private let choose = MiniChooser.button()
     private let reconnect = UIButton(type: .system)
     private let footer = UIView()
     private let footerLabel = UILabel()
@@ -187,7 +128,7 @@ final class DesktopPlayerView: UIView, UIGestureRecognizerDelegate {
         badge.layer.cornerRadius = 8
         badge.layer.masksToBounds = true
         badge.isHidden = true
-        for view in [bar, picture, message, spinner, footer, close, full, resize, choose, reconnect, badge] as [UIView] { addSubview(view) }
+        for view in [bar, picture, message, spinner, footer, close, full, resize, reconnect, badge] as [UIView] { addSubview(view) }
         footer.addSubview(footerLabel)
         picture.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         let move = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
@@ -255,7 +196,6 @@ final class DesktopPlayerView: UIView, UIGestureRecognizerDelegate {
         super.layoutSubviews()
         guard let layout else { return }
         typealias M = LiveBrowserDockLayout.Metrics
-        let b = M.button
         bar.frame = layout.bar
         picture.frame = layout.picture
         CATransaction.begin()
@@ -269,20 +209,10 @@ final class DesktopPlayerView: UIView, UIGestureRecognizerDelegate {
         full.isHidden = layout.fullScreen == nil
         resize.frame = layout.resize ?? .zero
         resize.isHidden = layout.resize == nil
-        // The chooser in the menu's place (this player has no menu), else
-        // at the left of the bar's middle.
-        choose.menu = chooser
-        let chooseSlot = layout.menu ?? layout.control.flatMap { $0.width >= b ? CGRect(x: $0.minX, y: 0, width: b, height: b) : nil }
-        choose.isHidden = chooser == nil || chooseSlot == nil
-        choose.frame = chooseSlot ?? .zero
         // Reconnect in the bar's middle where it fits, else the footer's.
         let font = reconnect.titleLabel?.font ?? Fonts.ui(.semiBold, size: 12)
         let textWidth = ceil((Strings.Desktop.reconnect as NSString).size(withAttributes: [.font: font]).width) + 16
-        var slot = layout.control
-        if let control = slot, !choose.isHidden, choose.frame.intersects(control) {
-            slot = CGRect(x: choose.frame.maxX, y: control.minY, width: control.maxX - choose.frame.maxX, height: control.height)
-        }
-        if let slot, slot.width >= textWidth {
+        if let slot = layout.control, slot.width >= textWidth {
             reconnect.frame = CGRect(x: (slot.midX - textWidth / 2).rounded(), y: slot.minY, width: textWidth, height: slot.height)
         } else {
             let width = min(layout.footer.width - 2 * M.grip, textWidth)

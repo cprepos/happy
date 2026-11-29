@@ -37,10 +37,6 @@ final class DesktopDock: NSObject {
     var onLayoutChange: (() -> Void)?
     /// The mini player is about to show: the browser's player makes way.
     var onPlayerOpens: (() -> Void)?
-    /// The header's desktop button tapped (the chat decides what it does).
-    var onHeaderTap: (() -> Void)?
-    /// Browser or Desktop, while the chat has both.
-    var chooser: UIMenu? { didSet { player?.chooser = chooser } }
     private var corner: LiveBrowserDockLayout.Corner
     private var big: Bool
     private var width: CGFloat?
@@ -52,10 +48,11 @@ final class DesktopDock: NSObject {
     private var pause: Task<Void, Never>?
     static let pauseGrace: Duration = .seconds(5)
 
-    /// The chat header's desktop button.
+    /// The chat header's mini player button: its menu (Desktop or
+    /// Browser) and its icon are the chat's (`refreshMiniHeader`).
     private(set) lazy var headerItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(image: UIImage(systemName: "display"), primaryAction: UIAction { [weak self] _ in self?.onHeaderTap?() })
-        item.accessibilityLabel = Strings.Desktop.showDesktop
+        let item = UIBarButtonItem(image: UIImage(systemName: "display"), menu: nil)
+        item.accessibilityLabel = Strings.Desktop.chooseTitle
         item.accessibilityIdentifier = "desktop-dock-open"
         return item
     }()
@@ -284,7 +281,6 @@ final class DesktopDock: NSObject {
         let player = DesktopPlayerView()
         self.player = player
         player.big = big
-        player.chooser = chooser
         player.caption = Self.caption(desktop)
         player.onClose = { [weak self] in self?.end() }
         player.onFullScreen = { [weak self] in self?.expand() }
