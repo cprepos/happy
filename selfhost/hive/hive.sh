@@ -327,7 +327,7 @@ cmd_repoint() {
 cmd_relaunch() {
     local n rc=0 flag=""
     [ "$CONFIRM" = 1 ] && flag="--confirm"
-    [ "${HIVE_RELAUNCH_ALL:-0}" = 1 ] && flag="$flag --all"
+    [ "${HIVE_RELAUNCH_ALL:-1}" = 1 ] && flag="$flag --all"
     [ -n "${HIVE_EXPECT_ID:-}" ] && flag="$flag --expect-id $HIVE_EXPECT_ID"
     [ "$SELF" = 1 ] || flag="$flag --no-self"
     if [ "$CONFIRM" != 1 ]; then

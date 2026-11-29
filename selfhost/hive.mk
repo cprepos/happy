@@ -91,7 +91,8 @@
 # HIVE_TERMINAL_WATCH (seconds hive-repoint watches a restarted daemon; default 60),
 # FOREGROUND, HIVE_PROTECT (opt-in, empty: session ids never relaunched),
 # HIVE_UNSTAMPED_OK=1 (roll out the hive's tree without a stamp), HIVE_SCOPE / HIVE_EXCLUDE (what
-# the snapshot patch covers), HIVE_RELAUNCH_ALL=1 (relaunch idle chats whatever code they run).
+# the snapshot patch covers), HIVE_RELAUNCH_ALL (default 1: relaunch every idle chat, whatever code it
+# runs, so each reattaches its stdio MCP servers to the new code; 0: only chats on older code).
 
 HIVE_MK_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 HIVE_SH := $(HIVE_MK_DIR)/hive/hive.sh
