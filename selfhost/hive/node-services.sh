@@ -860,14 +860,6 @@ restart_mac_voice() {
         CHANGED=$((CHANGED + 1))
         say "    $label: pid $pid (was ${old_pid:-none}) on $SNAP, ${url:+GET $url ok, }still up 20 s later"
     done
-    # Reported only: not built from this repo, or owned by another step.
-    if [ -f "$HOME/.local/share/browser-stack/client/mcp-gateway-client.mjs" ]; then
-        if cmp -s "$HOME/.local/share/browser-stack/client/mcp-gateway-client.mjs" "$SNAP/browser-stack/client/mcp-gateway-client.mjs"; then
-            say "  skipped: the MCP gateway client (~/.local/share/browser-stack/client): same as the snapshot's; the upstream happy-agent spawns it per session"
-        else
-            say "  skipped: the MCP gateway client (~/.local/share/browser-stack/client) DIFFERS from the snapshot's browser-stack/client; not updated here (the upstream happy-agent spawns it per session)"
-        fi
-    fi
 }
 
 check_voice() {
@@ -890,6 +882,89 @@ check_voice() {
         else note="$label"; fi
     fi
     ready "$1" "$(basename "$run_root")" "$(iso "$started")" "$health" "$st" "$note"
+}
+
+# ============================================================================================
+# A node: the MCP gateway client (browser-stack/client + identity), installed from the snapshot.
+# The agent spawns it per chat session (node mcp-gateway-client.mjs --url http://<gateway>/{browser,vault}/mcp),
+# so a running one keeps its code until its session ends; the next session gets the new copy.
+# ============================================================================================
+GW_DIR="$HOME/.local/share/browser-stack"
+GW_URL="${HIVE_GATEWAY_URL:-http://192.168.2.72:8904}"
+gw_node() { # the node the agent runs the client with
+    local n
+    n="$({ ps -axo args= 2>/dev/null || true; } | awk '/mcp-gateway-client\.mjs/ && $1 !~ /awk/ {print $1; exit}')"
+    [ -n "$n" ] && [ -x "$n" ] && { echo "$n"; return; }
+    for n in "$(command -v node 2>/dev/null || true)" /opt/homebrew/bin/node "$HOME/happy/.node/bin/node"; do
+        [ -n "$n" ] && [ -x "$n" ] && { echo "$n"; return; }
+    done
+    return 1
+}
+gw_files() { # gw_files ROOT: "<sum>  <path>" for client/ and identity/ minus client/test
+    local d f
+    for d in client identity; do
+        [ -d "$1/$d" ] || continue
+        (cd "$1" && find "$d" -type f ! -path 'client/test/*' | LC_ALL=C sort) | while read -r f; do
+            printf '%s  %s\n' "$(sha_file "$1/$f")" "$f"
+        done
+    done
+}
+gw_running() { { ps -axo pid=,args= 2>/dev/null || true; } | awk '/mcp-gateway-client\.mjs/ && $2 !~ /awk/ {print $1}' | tr '\n' ' ' | sed 's/ *$//'; }
+gw_probe() { # gw_probe: sets probe_out, returns its exit
+    local n p="$GW_DIR/client/probe.mjs"
+    [ -f "$p" ] || p="$SNAP/browser-stack/client/probe.mjs"
+    [ -f "$p" ] || { probe_out="no probe.mjs (the snapshot predates it)"; return 2; }
+    n="$(gw_node)" || { probe_out="no node binary"; return 1; }
+    probe_out="$("$n" "$p" "$GW_DIR/client/mcp-gateway-client.mjs" "$GW_URL" < /dev/null 2>&1 | tr '\n' ';' | sed 's/;$//')"
+    case "$probe_out" in *FAIL*|'') return 1 ;; esac
+    return 0
+}
+restart_gateway_client() {
+    local diffs probe_out rc
+    mac_snapshot
+    [ -f "$SNAP/browser-stack/client/mcp-gateway-client.mjs" ] || { notready mcp-gateway-client "$SNAP has no browser-stack/client"; return; }
+    gw_files "$SNAP/browser-stack" > "$WORK/gw.new"
+    gw_files "$GW_DIR" > "$WORK/gw.old"
+    diffs="$(differing "$WORK/gw.old" "$WORK/gw.new")"
+    if [ "$CONFIRM" != 1 ]; then
+        if [ -n "$diffs" ]; then say "  would install the MCP gateway client from $SNAP into $GW_DIR/{client,identity} (old copy to $TRASH): $diffs"
+        else say "  would install the MCP gateway client from $SNAP into $GW_DIR (same files as installed), then probe $GW_URL"; fi
+        CHANGED=$((CHANGED + 1))
+        return
+    fi
+    if [ -n "$diffs" ]; then
+        mkdir -p "$TRASH"
+        [ ! -d "$GW_DIR/client" ] || mv "$GW_DIR/client" "$TRASH/browser-stack-client"
+        [ ! -d "$GW_DIR/identity" ] || mv "$GW_DIR/identity" "$TRASH/browser-stack-identity"
+        printf '%s: make hive-services replaced %s/{client,identity} with %s/browser-stack/{client,identity} (differing: %s)\n' \
+            "$(date)" "$GW_DIR" "$SNAP" "$diffs" >> "$TRASH/NOTE.txt"
+    fi
+    mkdir -p "$GW_DIR/client" "$GW_DIR/identity"
+    (cd "$SNAP/browser-stack" && find client identity -type f ! -path 'client/test/*') | while read -r f; do
+        cp -p "$SNAP/browser-stack/$f" "$GW_DIR/$f"
+    done
+    gw_files "$GW_DIR" > "$WORK/gw.now"
+    cmp -s "$WORK/gw.now" "$WORK/gw.new" || die "the MCP gateway client in $GW_DIR differs from $SNAP after the install"
+    record mcp-gateway-client "$(sha_file "$WORK/gw.new")"
+    CHANGED=$((CHANGED + 1))
+    rc=0; gw_probe || rc=$?
+    if [ "$rc" = 0 ]; then say "    mcp-gateway-client: installed from $SNAP${diffs:+ (changed: $diffs)}; probe $GW_URL: $probe_out"
+    else notready mcp-gateway-client "installed, but the probe of $GW_URL failed: $probe_out"; fi
+}
+check_gateway_client() {
+    local st=OK note probe_out rc running started="" p code
+    if [ ! -f "$GW_DIR/client/mcp-gateway-client.mjs" ]; then ready "$1" - - "not installed" "NOT READY" "no $GW_DIR/client"; return; fi
+    mac_snapshot
+    gw_files "$SNAP/browser-stack" > "$WORK/gw.new"
+    gw_files "$GW_DIR" > "$WORK/gw.old"
+    code="$(recorded_hash mcp-gateway-client | cut -c1-12)"
+    started="$(stat -c %Y "$GW_DIR/client/mcp-gateway-client.mjs" 2>/dev/null || stat -f %m "$GW_DIR/client/mcp-gateway-client.mjs")"
+    rc=0; gw_probe || rc=$?
+    running="$(gw_running)"
+    if ! cmp -s "$WORK/gw.old" "$WORK/gw.new"; then st="NOT READY"; note="differs from the snapshot: $(differing "$WORK/gw.old" "$WORK/gw.new")"
+    elif [ "$rc" = 1 ]; then st="NOT READY"; note="the probe failed"
+    else note="${running:+running pids $running (per session; the next session runs the installed copy)}"; [ "$rc" = 2 ] && note="the snapshot has no probe.mjs yet${note:+; $note}"; fi
+    ready "$1" "${code:-$(basename "$SNAP")}" "$(iso "$started")" "probe $GW_URL: ${probe_out}" "$st" "$note"
 }
 
 # ============================================================================================

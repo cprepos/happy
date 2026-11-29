@@ -37,4 +37,5 @@ mac          voice-livekit         -                      mac_voice          voi
 mac          voice-stt             -                      mac_voice          voice           com.happy.voice-stt: the snapshot code, the venv in ~/happy
 mac          voice-tts             -                      mac_voice          voice           com.happy.voice-tts: the snapshot code, the venv in ~/happy
 mac          voice-agent           -                      mac_voice          voice           com.happy.voice-agent: the snapshot code, VOICE_AGENT_VENV in ~/happy
+node         mcp-gateway-client    -                      gateway_client     gateway_client  browser-stack/client + identity into ~/.local/share/browser-stack, then a tools/list probe of the LAN gateway :8904
 all          external           -                      report             external        not built from this repo: reported only
