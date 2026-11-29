@@ -14,8 +14,8 @@
 //   stack-restart.mjs compare <file> <wait_s>
 //       Until <wait_s>: the bridge shows the same pods (slot, pod, chat, session id) as <file>.
 //   stack-restart.mjs pods                 one line per pod: slot state chat (chat prefix or -)
-//   stack-restart.mjs pod-restart <slot> <wait_s>
-//       POST /api/pod/restart, then check: the same session id as before, the same tab hosts
+//   stack-restart.mjs pod-restart <slot> <wait_s> [force]
+//       POST /api/pod/restart (force: without waiting for the pod to be idle), then check: the same session id as before, the same tab hosts
 //       and the same tab in front.
 //   stack-restart.mjs mcp-check <mcp.mjs>
 //       A new stdio MCP server lists the browser's tools through the bridge (as a chat does).
@@ -177,10 +177,10 @@ async function podsList() {
     for (const r of rows) out(`${r.slot} ${r.state} ${r.chat || '-'}`);
 }
 
-async function podRestart(slot, waitS) {
+async function podRestart(slot, waitS, force) {
     const before = (await sessions() || []).find((r) => r.slot === slot);
     if (!before) fail(`no pod in slot ${slot}`);
-    const r = await bridge('/api/pod/restart', { method: 'POST', body: { slot, wait_s: waitS }, timeoutMs: (waitS + 240) * 1000 });
+    const r = await bridge('/api/pod/restart', { method: 'POST', body: { slot, wait_s: waitS, ...(force ? { force: true } : {}) }, timeoutMs: (waitS + 240) * 1000 });
     if (OLD(r)) fail('the bridge has no POST /api/pod/restart (older code)', 4);
     if (r.status !== 200 || !r.json) fail(`slot ${slot}: restart failed: ${r.json?.error || `HTTP ${r.status}`}${r.json?.code ? ` (${r.json.code})` : ''}`);
     const x = r.json;
@@ -418,7 +418,7 @@ try {
     else if (cmd === 'snapshot') await snapshot(a);
     else if (cmd === 'compare') await compare(a, int(b ?? 60, 'wait_s'));
     else if (cmd === 'pods') await podsList();
-    else if (cmd === 'pod-restart') await podRestart(int(a, 'slot'), int(b ?? 120, 'wait_s'));
+    else if (cmd === 'pod-restart') await podRestart(int(a, 'slot'), int(b ?? 120, 'wait_s'), c === 'force');
     else if (cmd === 'mcp-check') await mcpCheck(a);
     else if (cmd === 'stdio-mcps') await stdioMcps(a, b, c === 'plan' ? 0 : int(c ?? 120, 'wait_s'), c === 'plan', d === 'force');
     else if (cmd === 'stdio-mcps-check') stdioMcpsCheck(a);

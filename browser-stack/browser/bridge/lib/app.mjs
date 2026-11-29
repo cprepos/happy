@@ -109,7 +109,7 @@
 //                       restarting, idle}: whether the bridge can restart without cutting anything off
 //   GET  /api/sessions                              -> {sessions: [{slot, pod, state, chat, session_id,
 //                       tabs: [{host, active}]}]}: each pod's session and tab hosts, read-only
-//   POST /api/pod/restart {slot, wait_s?}           -> {outcome: restarted | replaced_spare | deferred,
+//   POST /api/pod/restart {slot, wait_s?, force?}   -> {outcome: restarted | replaced_spare | deferred,
 //                       why?, session_id?, tabs_before?, tabs_after?}: that pod on the current code,
 //                       once idle, same session id (make update-all)
 // A link then belongs to a chat (one link per chat, across pod restarts). While its pod is asleep,
@@ -915,8 +915,8 @@ export function createBridge({ client, store, config, now = Date.now, log = () =
     // way. idle: all of them zero.
     // GET /api/sessions: each assigned pod's chat (key prefix), session id and tabs (host and
     // whether in front only, never the URL), read-only, so a restart can be checked against it.
-    // POST /api/pod/restart {slot, wait_s?}: that pod again on the launcher's current code, once it
-    // is idle (pods.restartSlot): {outcome: restarted | replaced_spare | deferred, ...}.
+    // POST /api/pod/restart {slot, wait_s?, force?}: that pod again on the launcher's current code, once
+    // it is idle, or at once with force: true (pods.restartSlot): {outcome: restarted | replaced_spare | deferred, ...}.
     function drainState() {
         const held = store.all().filter((r) => HELD_STATUSES.has(r.status)).length;
         const counts = pods ? pods.busyCounts() : { starting: 0, stopping: 0, restarting: 0 };
@@ -931,7 +931,7 @@ export function createBridge({ client, store, config, now = Date.now, log = () =
         const waitS = body.wait_s === undefined ? 120 : body.wait_s;
         if (typeof waitS !== 'number' || !(waitS >= 0 && waitS <= 3600)) return send(res, 400, { error: 'bad wait_s' });
         try {
-            const r = await pods.restartSlot(body.slot, { waitMs: waitS * 1000, viewerOpen });
+            const r = await pods.restartSlot(body.slot, { waitMs: waitS * 1000, viewerOpen, force: body.force === true });
             if (r.outcome === 'restarted' && r.session_id) {
                 // The new controller signs its own share tokens; the next frame mints one.
                 const rec = store.findChat?.(pods._pods.get(body.slot)?.chatKey);

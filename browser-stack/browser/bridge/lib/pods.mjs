@@ -966,10 +966,11 @@ export function createPodManager({
      * the launcher replaces its containers (same pod id, ports, password, slot directory), and the
      * session is made again under its old id with the saved login, its tabs reopened and the one
      * that was in front activated. A browser call meanwhile waits for it (it is the chat's pending
-     * start). -> {outcome: 'restarted', slot, chat, session_id, tabs_before, tabs_after}; a
+     * start). force: restart without waiting for it to be idle (a start or stop under way is still
+     * waited out). -> {outcome: 'restarted', slot, chat, session_id, tabs_before, tabs_after}; a
      * failure after the containers went leaves the chat asleep (its login saved) and throws.
      */
-    async function restartSlot(slot, { waitMs = 120_000, pollMs = 1000, viewerOpen, quietMs } = {}) {
+    async function restartSlot(slot, { waitMs = 120_000, pollMs = 1000, viewerOpen, quietMs, force = false } = {}) {
         if (!Number.isInteger(slot)) throw new PodError('bad slot', 400, 'bad_request');
         if (closed) throw new PodError('bridge is shutting down');
         const deadline = now() + Math.max(0, waitMs);
@@ -988,11 +989,12 @@ export function createPodManager({
         for (;;) {
             pod = pods.get(slot);
             if (!pod || pod.state !== 'assigned' || !pod.chatKey) return { outcome: 'deferred', slot, why: 'pod changed while waiting' };
-            why = await restartBlocker(pod, { viewerOpen, quietMs });
+            // force (make update-all FORCE=1): no idle wait; only a start or stop of the pod itself is waited out.
+            why = force ? null : await restartBlocker(pod, { viewerOpen, quietMs });
             if (!why) {
                 // Claimed: from here a browser call for this chat waits for the restart.
-                if (pending.has(pod.chatKey) || stopping.has(pod.chatKey)) continue;
-                break;
+                if (!pending.has(pod.chatKey) && !stopping.has(pod.chatKey)) break;
+                why = 'its pod is starting or stopping';
             }
             if (now() >= deadline) return { outcome: 'deferred', slot, chat: pod.chatKey.slice(0, 8), why };
             await sleep(pollMs);
