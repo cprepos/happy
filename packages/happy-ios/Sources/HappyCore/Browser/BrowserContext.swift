@@ -32,6 +32,13 @@ extension AgentClient {
         return choice.id
     }
 
+    /// Whether `GET /v0/workspaces` lists a host workspace a chat's browser
+    /// can go through (`BrowserHostWorkspaces.pick(path:)` has a candidate).
+    public func hasHostWorkspace() async throws -> Bool {
+        let listing = try await decode(BrowserHostWorkspaces.self, "GET", "/v0/workspaces")
+        return (try? listing.choose(path: nil)) != nil
+    }
+
     /// The network `agentID`'s commands run in, as desktop finds it:
     /// `GET /v0/workspaces/:ws/agents/:id/proxy` names it, on a computer
     /// and on Happy Cloud alike. A workspace whose agents run in containers

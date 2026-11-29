@@ -87,24 +87,47 @@ public enum LegacyLinkRoute: Equatable, Sendable {
     /// In order: the paired computer the chat belongs to (`owner`, an
     /// agent's own chat, `LegacyBrowserOwner`), always; else the one
     /// computer whose `instanceId` is the box's; else the one computer
-    /// whose `instanceId` is `chatAgent`; else `.noneNamed(nil)`. Two
-    /// computers with the same id are no match for that step. No name is
-    /// ever compared.
-    public static func resolve(owner: String? = nil, box: LiveBrowserBox?, chatAgent: String?, computers: [LegacyLinkComputer]) -> LegacyLinkRoute {
+    /// whose `instanceId` is `chatAgent`; else, when `hostWorkspaces` was
+    /// asked, the one paired computer that has an active host workspace
+    /// (`hostWorkspaceFallback`); else `.noneNamed(nil)`. Two computers
+    /// with the same id are no match for that step. No name is ever
+    /// compared.
+    ///
+    /// `hostWorkspaces` is what each connected computer answered to
+    /// `GET /v0/workspaces` (`LegacyBrowserHostComputers`): true for an
+    /// active host workspace, false for none, absent for no answer. Nil
+    /// asks nothing of it. A box or recorded computer that answered false
+    /// is passed over (a node whose chats' browsers run on the hive's
+    /// bridge); the owner never is.
+    public static func resolve(owner: String? = nil, box: LiveBrowserBox?, chatAgent: String?, computers: [LegacyLinkComputer], hostWorkspaces: [String: Bool]? = nil) -> LegacyLinkRoute {
         guard !computers.isEmpty else { return .unavailable(.noComputers) }
         if let owner, let own = computers.first(where: { $0.id == owner }) {
             debugLog("owner", own)
             return .computer(own.id)
         }
-        if let id = box?.instanceId, let one = only(id, among: computers) {
+        func usable(_ computer: LegacyLinkComputer) -> Bool { hostWorkspaces?[computer.id] != false }
+        if let id = box?.instanceId, let one = only(id, among: computers), usable(one) {
             debugLog("instanceId", one)
             return .computer(one.id)
         }
-        if let id = chatAgent, let one = only(id, among: computers) {
+        if let id = chatAgent, let one = only(id, among: computers), usable(one) {
             debugLog("chatAgent", one)
             return .computer(one.id)
         }
+        if let one = hostWorkspaceFallback(hostWorkspaces, among: computers) {
+            debugLog("host workspace", one)
+            return .computer(one.id)
+        }
         return .unavailable(.noneNamed(nil))
+    }
+
+    /// The one computer among `computers` that answered it has an active
+    /// host workspace (`hostWorkspaces[id] == true`); nil when none did,
+    /// or several (which one is meant is not known), or nothing was asked.
+    public static func hostWorkspaceFallback(_ hostWorkspaces: [String: Bool]?, among computers: [LegacyLinkComputer]) -> LegacyLinkComputer? {
+        guard let hostWorkspaces else { return nil }
+        let with = computers.filter { hostWorkspaces[$0.id] == true }
+        return with.count == 1 ? with[0] : nil
     }
 
     /// The one computer among `computers` whose `instanceId` is `id`; nil

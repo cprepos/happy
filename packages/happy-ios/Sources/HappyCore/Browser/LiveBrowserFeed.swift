@@ -7,10 +7,10 @@ import OSLog
 /// nowhere: ids shortened, never a page's contents.
 public enum LiveBrowserLog {
     #if canImport(OSLog)
-    private static let logger = Logger(subsystem: "app.happy", category: "LiveBrowser")
+    private static let logger = Logger(subsystem: "org.girthbass.native", category: "live-browser")
     public static func info(_ message: String) { logger.notice("\(message, privacy: .public)") }
     #else
-    public static func info(_ message: String) { print("[LiveBrowser] \(message)") }
+    public static func info(_ message: String) { print("[live-browser] \(message)") }
     #endif
 }
 

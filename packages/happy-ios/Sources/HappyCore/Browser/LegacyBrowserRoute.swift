@@ -20,10 +20,12 @@ public enum LegacyBrowserRoute: Sendable {
     /// session recorded (`LegacyLinkRoute.agentInstance(session:)`). Never
     /// by the session's host or the machine's display name: with none of
     /// those, `.noneNamed(nil)`. A session not yet read names no folder:
-    /// the first host workspace is used.
-    public static func resolve(session: SessionRecord?, computers: [LegacyLinkComputer], box: LiveBrowserBox?, owner: String? = nil) -> LegacyBrowserRoute {
+    /// the first host workspace is used. `hostWorkspaces`, when asked
+    /// (`LegacyBrowserHostComputers`), adds the fallback to the one paired
+    /// computer with a host workspace (`LegacyLinkRoute.resolve`).
+    public static func resolve(session: SessionRecord?, computers: [LegacyLinkComputer], box: LiveBrowserBox?, owner: String? = nil, hostWorkspaces: [String: Bool]? = nil) -> LegacyBrowserRoute {
         let workspace = session.map(LegacyBrowserWorkspace.init(session:)) ?? LegacyBrowserWorkspace(sessionID: "", path: nil)
-        switch LegacyLinkRoute.resolve(owner: owner, box: box, chatAgent: LegacyLinkRoute.agentInstance(session: session), computers: computers) {
+        switch LegacyLinkRoute.resolve(owner: owner, box: box, chatAgent: LegacyLinkRoute.agentInstance(session: session), computers: computers, hostWorkspaces: hostWorkspaces) {
         case .computer(let id): return .computer(id, workspace: workspace)
         case .unavailable(let why): return .unavailable(why)
         }

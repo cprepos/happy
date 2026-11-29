@@ -24,3 +24,29 @@ public enum LegacyBrowserOwner {
         return owners.count == 1 ? owners[0] : nil
     }
 }
+
+/// Which paired computers have a host workspace for a chat's browser to go
+/// through. Every chat's browser runs on the hive's bridge, whatever
+/// computer the chat is on, so a node's chat (its own computer has no host
+/// workspace) or a chat that names no computer is asked through the one
+/// paired computer that does (`LegacyLinkRoute.hostWorkspaceFallback`),
+/// by the chat's own key.
+public enum LegacyBrowserHostComputers {
+    /// Each of `clients` that answered `GET /v0/workspaces` within `limit`:
+    /// true when it lists an active local host workspace with a folder,
+    /// false when it lists none. One that did not answer is absent.
+    public static func find(among clients: [(id: String, client: AgentClient)], within limit: Duration = .seconds(4)) async -> [String: Bool] {
+        guard !clients.isEmpty else { return [:] }
+        return await withTaskGroup(of: (String, Bool?).self) { group in
+            for (id, client) in clients {
+                group.addTask {
+                    let has = try? await LiveBrowserFeed.within(limit) { try await client.hasHostWorkspace() }
+                    return (id, has)
+                }
+            }
+            var found: [String: Bool] = [:]
+            for await (id, has) in group { if let has { found[id] = has } }
+            return found
+        }
+    }
+}

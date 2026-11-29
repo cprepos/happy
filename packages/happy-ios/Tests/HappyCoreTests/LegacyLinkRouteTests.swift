@@ -17,8 +17,8 @@ final class LegacyLinkRouteTests: XCTestCase {
     private let air = LegacyLinkComputer(id: "direct-air", name: AgentName.friendly("prep-air"))
     private lazy var ml = LegacyLinkComputer(id: "direct-ml", name: AgentName.friendly("prep-ml"), instanceId: mlID)
 
-    private func route(owner: String? = nil, _ box: LiveBrowserBox?, agent: String? = nil, _ computers: [LegacyLinkComputer]) -> LegacyLinkRoute {
-        LegacyLinkRoute.resolve(owner: owner, box: box, chatAgent: agent, computers: computers)
+    private func route(owner: String? = nil, _ box: LiveBrowserBox?, agent: String? = nil, _ computers: [LegacyLinkComputer], hosts: [String: Bool]? = nil) -> LegacyLinkRoute {
+        LegacyLinkRoute.resolve(owner: owner, box: box, chatAgent: agent, computers: computers, hostWorkspaces: hosts)
     }
 
     // MARK: The chat's own computer
@@ -191,6 +191,78 @@ final class LegacyLinkRouteTests: XCTestCase {
     }
 
     // MARK: Unavailable, never asked
+
+    // MARK: The computer with a host workspace
+
+    /// prep-max's id, a node whose agent has no host workspace: every
+    /// chat's browser runs on prep-ml's bridge.
+    private let maxID = "maxmaxmaxmaxmaxmaxmaxmax"
+    private lazy var node = LegacyLinkComputer(id: "direct-max", name: AgentName.friendly("prep-max"), instanceId: maxID)
+
+    func testNoIdAndOneComputerWithAHostWorkspaceRoutesThroughIt() {
+        XCTAssertEqual(route(nil, [node, ml], hosts: ["direct-max": false, "direct-ml": true]), .computer("direct-ml"))
+        // Not asked: as before, nothing.
+        XCTAssertEqual(route(nil, [node, ml]), .unavailable(.noneNamed(nil)))
+    }
+
+    func testTwoComputersWithAHostWorkspaceAreNone() {
+        XCTAssertEqual(route(nil, [pro, ml], hosts: ["direct-pro": true, "direct-ml": true]), .unavailable(.noneNamed(nil)))
+        XCTAssertEqual(route(nil, [node, ml], hosts: ["direct-max": false, "direct-ml": false]), .unavailable(.noneNamed(nil)))
+        // One that did not answer is none of them.
+        XCTAssertEqual(route(nil, [pro, ml], hosts: ["direct-ml": false]), .unavailable(.noneNamed(nil)))
+    }
+
+    func testTheNamedComputerWithoutAHostWorkspaceGoesToTheOneWithOne() {
+        // The prep-max chat: its recorded computer has none, prep-ml has one.
+        XCTAssertEqual(route(nil, agent: maxID, [node, ml], hosts: ["direct-max": false, "direct-ml": true]), .computer("direct-ml"))
+        // A box with none, the same.
+        XCTAssertEqual(route(LiveBrowserBox(instanceId: maxID, host: nil), [node, ml], hosts: ["direct-max": false, "direct-ml": true]), .computer("direct-ml"))
+        // None else with one: nothing, never the named one anyway.
+        XCTAssertEqual(route(nil, agent: maxID, [node, pro], hosts: ["direct-max": false, "direct-pro": false]), .unavailable(.noneNamed(nil)))
+        // The named computer did not answer: it is still the one.
+        XCTAssertEqual(route(nil, agent: maxID, [node, ml], hosts: ["direct-ml": true]), .computer("direct-max"))
+    }
+
+    func testOwnerAndBoxStillComeFirst() {
+        let hosts = ["direct-pro": true, "direct-ml": true, "direct-max": false]
+        // The owner, even with no host workspace of its own.
+        XCTAssertEqual(route(owner: "direct-max", LiveBrowserBox(instanceId: mlID, host: nil), agent: proID, [pro, ml, node], hosts: hosts), .computer("direct-max"))
+        // The box beats the recorded computer, both with one.
+        XCTAssertEqual(route(LiveBrowserBox(instanceId: mlID, host: nil), agent: proID, [pro, ml, node], hosts: hosts), .computer("direct-ml"))
+        // The recorded computer beats the fallback.
+        XCTAssertEqual(route(nil, agent: proID, [pro, node], hosts: ["direct-pro": true, "direct-max": true]), .computer("direct-pro"))
+        // The same through the chat's record.
+        let record = Fixture.session("s1", machine: "m1", path: "/home/prep/happy", metadata: ["agentInstanceId": .string(maxID)])
+        guard case .computer(let id, let workspace) = LegacyBrowserRoute.resolve(session: record, computers: [node, ml], box: nil, hostWorkspaces: ["direct-max": false, "direct-ml": true]) else {
+            return XCTFail("routed nowhere")
+        }
+        XCTAssertEqual(id, "direct-ml")
+        XCTAssertEqual(workspace, LegacyBrowserWorkspace(sessionID: "s1", path: "/home/prep/happy"), "the chat's own folder and session, never another's")
+    }
+
+    func testTheComputersWithAHostWorkspaceAreAsked() async {
+        let active = #"{"workspaces":[{"id":"w","status":"active","compute":{"type":"host","path":"/home/prep"}}]}"#
+        let runnerOnly = #"{"workspaces":[{"id":"r","status":"active","compute":{"type":"host","runnerId":"x","path":"/p"}}]}"#
+        let clients: [(id: String, client: AgentClient)] = [
+            ("direct-ml", AgentClient(transport: Workspaces(status: 200, body: active), token: "t")),
+            ("direct-max", AgentClient(transport: Workspaces(status: 200, body: #"{"workspaces":[]}"#), token: "t")),
+            ("direct-runner", AgentClient(transport: Workspaces(status: 200, body: runnerOnly), token: "t")),
+            ("direct-down", AgentClient(transport: Workspaces(status: 500, body: #"{"error":"down"}"#), token: "t")),
+        ]
+        let hosts = await LegacyBrowserHostComputers.find(among: clients)
+        XCTAssertEqual(hosts, ["direct-ml": true, "direct-max": false, "direct-runner": false])
+    }
+
+    private actor Workspaces: AgentTransport {
+        let status: Int
+        let body: String
+        init(status: Int, body: String) { self.status = status; self.body = body }
+        func request(method: String, path: String, credential: String, body: Data?, headers: [String: String]) async throws -> HTTP1Response {
+            guard path == "/v0/workspaces" else { return HTTP1Response(status: 404, body: Data(#"{"error":"not_found"}"#.utf8)) }
+            return HTTP1Response(status: status, body: Data(self.body.utf8))
+        }
+        func close() {}
+    }
 
     func testNoPairedComputerIsUnavailable() {
         XCTAssertEqual(route(LiveBrowserBox(instanceId: mlID, host: "prep-ml"), agent: mlID, []), .unavailable(.noComputers))
