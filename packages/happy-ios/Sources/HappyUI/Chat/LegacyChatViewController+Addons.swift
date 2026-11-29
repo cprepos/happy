@@ -147,8 +147,8 @@ extension LegacyChatViewController {
     /// Names the chat to its live browser once its record is read: a bot's
     /// mirror goes by its bot's workspace, a CLI session by its folder's,
     /// both through the paired computer the chat's newest browser result
-    /// names (`LiveBrowserBox`), else the one named like its machine's
-    /// host. Also called when a
+    /// names (`LiveBrowserBox`), else the one whose bridge has the chat;
+    /// never by host name. Also called when a
     /// record is read after the screen appeared, or one now names another
     /// machine: the live browser is routed then, not left waiting for the
     /// transcript's next link.

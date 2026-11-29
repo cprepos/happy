@@ -15,12 +15,16 @@ public enum LegacyBrowserRoute: Sendable {
     /// among `computers`, to the box the request names (`box`, nil when it
     /// names none), or to `owner`, the computer the chat belongs to
     /// (`LegacyBrowserOwner`), first. A session not yet read names no
-    /// folder: the first host workspace is used.
-    public static func resolve(session: SessionRecord?, machine: MachineRecord?, computers: [LegacyLinkComputer], box: LiveBrowserBox?, owner: String? = nil) -> LegacyBrowserRoute {
+    /// folder: the first host workspace is used. `byName` false (the live
+    /// browser) never matches a computer by the session's host or the
+    /// machine's display name: only the owner or the box decide, else
+    /// `.noneNamed(nil)`, and the chat is asked for on every computer
+    /// (`LiveBrowserDock.route`).
+    public static func resolve(session: SessionRecord?, machine: MachineRecord?, computers: [LegacyLinkComputer], box: LiveBrowserBox?, owner: String? = nil, byName: Bool = true) -> LegacyBrowserRoute {
         let workspace = session.map(LegacyBrowserWorkspace.init(session:)) ?? LegacyBrowserWorkspace(sessionID: "", path: nil)
         switch LegacyLinkRoute.resolve(
-            owner: owner, box: box, host: LegacyLinkRoute.host(session: session, machine: machine),
-            displayName: LegacyLinkRoute.displayName(machine: machine), computers: computers
+            owner: owner, box: box, host: byName ? LegacyLinkRoute.host(session: session, machine: machine) : nil,
+            displayName: byName ? LegacyLinkRoute.displayName(machine: machine) : nil, computers: computers
         ) {
         case .computer(let id): return .computer(id, workspace: workspace)
         case .unavailable(let why): return .unavailable(why)

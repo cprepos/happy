@@ -27,26 +27,41 @@ public struct LiveBrowserBox: Equatable, Sendable {
 
     /// The box a browser tool's result names: its structured `box`, else
     /// the `Browser box:` line in its text. The last one read wins, as the
-    /// link does (`LiveBrowserLink.latest(inResult:)`).
+    /// link does (`LiveBrowserLink.latest(inResult:)`). Claude Code keeps a
+    /// tool's whole structured result as one JSON string (and drops the
+    /// `Browser box:` line), so a string that is a JSON object or array is
+    /// read as one too, one level deep.
     public static func latest(inResult result: JSONValue?) -> LiveBrowserBox? {
         guard let result else { return nil }
         var found: LiveBrowserBox?
-        func visit(_ value: JSONValue) {
+        func visit(_ value: JSONValue, decoded: Bool = false) {
             switch value {
             case .string(let text):
                 if let box = inText(text) { found = box }
-            case .array(let items): items.forEach(visit)
+                if !decoded, let inner = json(text) { visit(inner, decoded: true) }
+            case .array(let items): items.forEach { visit($0, decoded: decoded) }
             case .object(let object):
                 if let box = object["box"], case .object = box,
                    let named = LiveBrowserBox(instanceId: box["instance_id"]?.stringValue, host: box["host"]?.stringValue) {
                     found = named
                 }
-                for key in object.keys.sorted() where key != "box" { visit(object[key]!) }
+                for key in object.keys.sorted() where key != "box" { visit(object[key]!, decoded: decoded) }
             default: break
             }
         }
         visit(result)
         return found
+    }
+
+    /// `text` as JSON when it is an object or array, else nil.
+    private static func json(_ text: String) -> JSONValue? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{") || trimmed.hasPrefix("["), trimmed.contains("\"box\"") else { return nil }
+        guard let value = try? JSONDecoder().decode(JSONValue.self, from: Data(trimmed.utf8)) else { return nil }
+        switch value {
+        case .object, .array: return value
+        default: return nil
+        }
     }
 
     /// The last `Browser box:` line in `text`, nil without one.

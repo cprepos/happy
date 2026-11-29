@@ -15,8 +15,8 @@ enum LiveBrowserComputer {
     case client(AgentClient, happy: AccountSession?)
     /// The paired computer a Happy session's browser runs on
     /// (`LegacyBrowserRoute`), among this app's: the one `box` names (the
-    /// chat's newest browser result), else the one named like the
-    /// machine's host. Never one the person is asked for.
+    /// chat's newest browser result), else the one whose bridge says it
+    /// has the chat. Never by host name, never one the person is asked for.
     case machine(AccountSession, context: AppContext, box: LiveBrowserBox?)
 }
 
@@ -111,26 +111,23 @@ extension LiveBrowserDock {
     }
 
     /// The chat's computer: its own for an agent chat; for a Happy session,
-    /// the paired computer its box is. Nil, and nothing asked, when no
-    /// paired computer is.
+    /// the paired computer its box is, else (no box yet) the one whose
+    /// bridge has the chat. Nil, and nothing asked, when no paired
+    /// computer is.
     private static func client(for identity: LiveBrowserChatIdentity, through computer: LiveBrowserComputer) async -> AgentClient? {
         switch computer {
         case .client(let client, _):
             return client
-        case .machine(let account, let context, let box):
+        case .machine(_, let context, let box):
             guard let record = identity.record else { return nil }
-            let machineId = LegacyBrowserRoute.machineId(record)
-            let store = account.store
-            let machine = await Task.detached(priority: .userInitiated) {
-                machineId.flatMap { try? store.machine(id: $0) }
-            }.value
             // An agent's own chat (a bot's mirror) goes through that agent's
-            // connection, whatever the box or the names say.
+            // connection, whatever the box says.
             let owner = await UIViewController.legacyLinkOwner(record, context: context)
-            let route = LegacyBrowserRoute.resolve(
-                session: record, machine: machine,
-                computers: UIViewController.legacyLinkComputers(context.account), box: box, owner: owner
-            )
+            let computers = UIViewController.legacyLinkComputers(context.account)
+            // Never by the session's host or name (prep-air reports its MAC
+            // as its host): the box the bridge named, else the bridge's own
+            // answer below.
+            let route = LegacyBrowserRoute.resolve(session: record, machine: nil, computers: computers, box: box, owner: owner, byName: false)
             switch route {
             case .computer(let id, _):
                 guard let client = Session.session(for: id, context: context)?.client else {
@@ -138,6 +135,10 @@ extension LiveBrowserDock {
                     return nil
                 }
                 return client
+            case .unavailable(.noneNamed(nil)) where box == nil:
+                // No box yet: every paired computer's bridge is asked for
+                // the chat, and the one that has it is the chat's.
+                return await holder(of: identity, among: computers, context: context)
             case .unavailable(let why):
                 // No paired computer is the box: nothing is asked until one
                 // is (the chat routes again when the paired computers change).
@@ -146,6 +147,54 @@ extension LiveBrowserDock {
             }
         }
     }
+
+    /// The paired computer whose bridge has the chat (`GET /live/chat/<key>`
+    /// answers), asked on all at once, by every key and origin; with
+    /// several, the first in `computers`. Nil when none has it.
+    private static func holder(of identity: LiveBrowserChatIdentity, among computers: [LegacyLinkComputer], context: AppContext) async -> AgentClient? {
+        let clients = computers.compactMap { computer in
+            Session.session(for: computer.id, context: context).map { (id: computer.id, client: $0.client) }
+        }
+        let keys = identity.keys(), workspace = identity.workspace, limit = Self.keysTimeout
+        // A chat routed again soon after none had it is not asked again yet.
+        let asked = keys.joined(separator: ",")
+        if let missed = Self.missedAt[asked], ContinuousClock.now - missed < Self.askAgainAfterMiss { return nil }
+        let found = await withTaskGroup(of: (Int, Bool).self) { group in
+            for (index, candidate) in clients.enumerated() {
+                let client = candidate.client
+                group.addTask {
+                    let fetcher = BrowserFetcher(client: client) { try await workspace.find(client) }
+                    defer { Task { await fetcher.stop() } }
+                    for key in keys {
+                        for origin in LiveBrowserLink.origins {
+                            guard !Task.isCancelled, let url = LiveBrowserLink.chatURL(key: key, origin: origin) else { return (index, false) }
+                            let data = try? await LiveBrowserFeed.within(limit) {
+                                try await fetcher.send(method: "GET", url: url, body: nil, accept: "application/json")
+                            }
+                            if let data, (try? JSONDecoder().decode(LiveBrowserChat.self, from: data)) != nil { return (index, true) }
+                        }
+                    }
+                    return (index, false)
+                }
+            }
+            var has: [Int] = []
+            for await (index, yes) in group where yes { has.append(index) }
+            return has.min()
+        }
+        guard let found else {
+            Self.missedAt[asked] = .now
+            LiveBrowserLog.info("live browser: no paired computer's bridge has the chat; not asking")
+            return nil
+        }
+        Self.missedAt[asked] = nil
+        LiveBrowserLog.info("live browser: the chat's bridge is on \(clients[found].id.prefix(8))")
+        return clients[found].client
+    }
+
+    /// When every computer was last asked for a chat (by its keys) and none
+    /// had it, for this run of the app only.
+    private static var missedAt: [String: ContinuousClock.Instant] = [:]
+    static let askAgainAfterMiss: Duration = .seconds(20)
 
     /// The keys for `identity`: an agent's mirrored Happy session's first
     /// when it can be told (by its bot, exactly), and a bot session's agent

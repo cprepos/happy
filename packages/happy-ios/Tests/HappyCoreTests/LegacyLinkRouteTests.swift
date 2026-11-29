@@ -184,6 +184,22 @@ final class LegacyLinkRouteTests: XCTestCase {
         XCTAssertNil(LiveBrowserBox.latest(inResult: nil))
     }
 
+    /// Claude Code keeps the bridge's structured result as one JSON string,
+    /// without the `Browser box:` line: the box is read from inside it.
+    func testTheBoxIsReadFromAResultKeptAsAJSONString() {
+        let kept: JSONValue = .string(#"{"session_id":"s1","live_url":"http://localhost:6090/live/\#(String(repeating: "a", count: 32))","box":{"instance_id":"\#(mlID)","host":"prep-ml"}}"#)
+        XCTAssertEqual(LiveBrowserBox.latest(inResult: kept), LiveBrowserBox(instanceId: mlID, host: "prep-ml"))
+        XCTAssertEqual(LiveBrowserBox.latest(inResult: .array([.object(["type": .string("text"), "text": kept])])), LiveBrowserBox(instanceId: mlID, host: "prep-ml"))
+        // The last one still wins.
+        let older: JSONValue = .string(#"{"box":{"instance_id":null,"host":"prep-pro"}}"#)
+        XCTAssertEqual(LiveBrowserBox.latest(inResult: .array([older, kept])), LiveBrowserBox(instanceId: mlID, host: "prep-ml"))
+        XCTAssertEqual(LiveBrowserBox.latest(inResult: .array([kept, older])), LiveBrowserBox(instanceId: nil, host: "prep-pro"))
+        // One level only: a JSON string inside it is not read again.
+        let twice: JSONValue = .string(#"{"box":"none","inner":"{\"box\":{\"host\":\"prep-ml\"}}"}"#)
+        XCTAssertNil(LiveBrowserBox.latest(inResult: twice))
+        XCTAssertNil(LiveBrowserBox.latest(inResult: .string("{not json")))
+    }
+
     func testTheBoxIsNoPartOfTheLinksIdentity() {
         let id = String(repeating: "a", count: 32)
         var named = LiveBrowserLink(id: id)!
