@@ -26,23 +26,8 @@ public final class BitwardenProvider: AppPasswordManagerProvider {
 
     public func requestCredential(hint: DeviceSecretHint, origin: DeviceSecretOrigin, presenter: any SecretPresenter) async throws -> Credential {
         guard let controller = presenter as? UIViewController else { throw PasswordManagerError.unavailable }
-        if let site = DeviceSecretSite(hint.host) {
-            // EXPERIMENT: for an http(s) site, a sign-in page at the site's
-            // own origin first, to see whether AutoFill offers its login
-            // above the keyboard by itself. Its fallback button goes on to
-            // the find-login share sheet (or, without one, the AutoFill
-            // sheet below). vnc:// and no site keep today's path.
-            if WebAutoFillCredentialSheet.pageURL(for: site) != nil {
-                let findLogin = BitwardenFindLogin.isAvailable
-                let outcome = try await WebAutoFillCredentialSheet.present(
-                    on: controller, site: site, hint: hint, origin: origin,
-                    fallbackTitle: findLogin ? "Use Bitwarden\u{2019}s share sheet instead" : "Use the AutoFill sheet instead"
-                )
-                if case .credential(let credential) = outcome { return credential }
-            }
-            if BitwardenFindLogin.isAvailable {
-                return try await BitwardenFindLogin.request(for: site, on: controller)
-            }
+        if let site = DeviceSecretSite(hint.host), BitwardenFindLogin.isAvailable {
+            return try await BitwardenFindLogin.request(for: site, on: controller)
         }
         return try await AutoFillCredentialSheet.present(on: controller, hint: hint, origin: origin, providerName: displayName)
     }
