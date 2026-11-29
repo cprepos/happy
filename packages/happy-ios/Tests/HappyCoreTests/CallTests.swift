@@ -1348,7 +1348,11 @@ final class CallContextTests: XCTestCase {
         XCTAssertTrue(CallPrompt.system.contains("{{initialConversationContext}}"))
         for tool in CallTool.allCases { XCTAssertTrue(CallPrompt.system.contains(tool.rawValue), tool.rawValue) }
         var root = URL(fileURLWithPath: #filePath)
-        while !FileManager.default.fileExists(atPath: root.appendingPathComponent("docs/agent-voice-call.md").path) { root.deleteLastPathComponent() }
+        while !FileManager.default.fileExists(atPath: root.appendingPathComponent("docs/agent-voice-call.md").path) {
+            // At the root with no doc: a missing doc fails the read below, never loops.
+            guard root.path != "/" else { break }
+            root.deleteLastPathComponent()
+        }
         let doc = try String(contentsOf: root.appendingPathComponent("docs/agent-voice-call.md"), encoding: .utf8)
         XCTAssertTrue(doc.contains("```text\n" + CallPrompt.system + "\n```"), "docs/agent-voice-call.md holds the prompt the phone sends")
     }
@@ -1373,7 +1377,11 @@ final class CallContextTests: XCTestCase {
     /// docs/agent-voice-call.md's client tools are what the phone answers, word for word.
     func testTheDocsHoldTheseToolsExactly() throws {
         var root = URL(fileURLWithPath: #filePath)
-        while !FileManager.default.fileExists(atPath: root.appendingPathComponent("docs/agent-voice-call.md").path) { root.deleteLastPathComponent() }
+        while !FileManager.default.fileExists(atPath: root.appendingPathComponent("docs/agent-voice-call.md").path) {
+            // At the root with no doc: a missing doc fails the read below, never loops.
+            guard root.path != "/" else { break }
+            root.deleteLastPathComponent()
+        }
         let doc = try String(contentsOf: root.appendingPathComponent("docs/agent-voice-call.md"), encoding: .utf8)
         let blocks = doc.components(separatedBy: "```json\n").dropFirst().compactMap { $0.components(separatedBy: "\n```").first }
         let tools = try blocks.map { try JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }.filter { $0["type"] == .string("client") }

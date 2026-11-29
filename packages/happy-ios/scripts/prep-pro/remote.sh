@@ -40,7 +40,9 @@ passthrough_env() {
 sync_tree() {
   local commit=$1 purpose=$2 patch=$3 stage
   stage=$(mktemp -d "${TMPDIR:-/tmp}/happy-ios-fast.XXXXXX")
-  git -C "$REPO" archive "$commit" packages/happy-ios | tar -x -C "$stage"
+  # The repository docs the tests read against: the voice call's client
+  # tools and the analytics catalog.
+  git -C "$REPO" archive "$commit" packages/happy-ios docs/agent-voice-call.md docs/analytics-catalog.json | tar -x -C "$stage"
   echo "$commit" > "$stage/SOURCE_COMMIT"
   if [[ $patch == device ]]; then
     # Same edits as .agents/skills/happy-ios-ota/prep.sh.template: the team,
