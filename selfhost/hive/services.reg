@@ -26,6 +26,10 @@ hive         browser-node          -                      browser_stack      bro
 hive         browser-bridge        -                      browser_stack      browser_svc     through make browser-bridge-restart; pods stay and are adopted
 hive         browser-pods          -                      browser_stack      browser_pods    each chat pod, via the bridge, same session id and tabs
 # hive       happy-agent           make:agent-build-all   agent              agent           the Happy Agent built from this repo (agent.mk): restart_agent/check_agent go here
+hive         agent-browser-mcp     -                      stdio_mcps         stdio_mcp       the Happy Agent daemon child bridge/mcp.mjs: SIGTERM once idle, the agent starts it again
+hive         agent-vault-mcp       -                      stdio_mcps         stdio_mcp       the Happy Agent daemon child vault-mcp/mcp.mjs
+hive         gateway-browser-mcp   -                      stdio_mcps         stdio_mcp       agentgateway child bridge/mcp.mjs, one per LAN session (respawned by the next session)
+hive         gateway-vault-mcp     -                      stdio_mcps         stdio_mcp       agentgateway child vault-mcp/mcp.mjs, one per LAN session
 mac          voice-livekit         -                      mac_voice          voice           com.happy.livekit: the Homebrew binary, its config from the snapshot
 mac          voice-stt             -                      mac_voice          voice           com.happy.voice-stt: the snapshot code, the venv in ~/happy
 mac          voice-tts             -                      mac_voice          voice           com.happy.voice-tts: the snapshot code, the venv in ~/happy

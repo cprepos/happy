@@ -26,6 +26,14 @@
 //       SIGKILL); the agent starts it again on its own, from the current code. `changed` only when
 //       it started before the newest bridge client file; `plan` only prints what would happen.
 //
+//   stdio-mcps <always|changed> <piece,...> <wait_s|plan> [force]
+//       The long-lived stdio MCP servers (agent-browser-mcp, agent-vault-mcp: children of the Happy
+//       Agent daemon; gateway-browser-mcp, gateway-vault-mcp: agentgateway's, one per LAN session).
+//       Once each is idle (bounded; force: no wait), SIGTERM (never SIGKILL); the parent starts it
+//       again, and for the agent's a new pid with a new start time is checked. A piece still busy
+//       prints "@@notready <piece> <why>" and the exit is 3.
+//   stdio-mcps-check [piece,...]  one tab-separated readiness line per running server
+//
 // Exit: 0 done/idle, 3 deferred (busy past the wait), 1 a real failure, 4 not supported by the
 // running code (an older bridge or launcher).
 import { readFileSync, writeFileSync, readdirSync, statSync, openSync, readSync, fstatSync, closeSync } from 'node:fs';
@@ -234,7 +242,8 @@ function proc(pid) {
     } catch { return null; }
 }
 const procs = () => readdirSync('/proc').filter((d) => /^\d+$/.test(d)).map(proc).filter(Boolean);
-const isAgentDaemon = (p) => p && p.argv.some((x) => x.endsWith('/happy-agent-linux-x64')) && p.argv.includes('run');
+// The Happy Agent daemon: the upstream binary (happy-agent-linux-x64) or one built from this repo.
+const isAgentDaemon = (p) => p && /\/happy-agent(-linux-x64|-linux-arm64)?$/.test(p.argv[0] || '') && p.argv.includes('run');
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 // Runs under way in the agent: agent:run:start lines (since the daemon started) without a finish.
@@ -291,7 +300,117 @@ async function agentMcp(mode, mcpPath, waitS, plan) {
     out('the Happy Agent has not started it again yet; it does on its next browser call, from the current code');
 }
 
-const [cmd, a, b, c] = process.argv.slice(2);
+// The long-lived stdio MCP servers this repo's code runs as, under a parent that spawns them again:
+// the Happy Agent daemon (one browser and one vault server for its chats) and agentgateway (one per
+// LAN session, for a Mac's gateway client). Chats' own stdio servers belong to the relaunch step.
+const isGateway = (p) => p && /\/agentgateway$/.test(p.argv[0] || '');
+const PIECES = {
+    'agent-browser-mcp': { parent: (p) => isAgentDaemon(p), script: '/bridge/mcp.mjs', what: "the Happy Agent's browser MCP server" },
+    'agent-vault-mcp': { parent: (p) => isAgentDaemon(p), script: '/vault-mcp/mcp.mjs', what: "the Happy Agent's vault MCP server" },
+    'gateway-browser-mcp': { parent: isGateway, script: '/bridge/mcp.mjs', what: "agentgateway's browser MCP server (a LAN session's)" },
+    'gateway-vault-mcp': { parent: isGateway, script: '/vault-mcp/mcp.mjs', what: "agentgateway's vault MCP server (a LAN session's)" },
+};
+const scriptOf = (p, suffix) => p.argv.find((x) => x.endsWith(suffix));
+// The newest file of the code a server loads: its dir and lib/ (and the shared identity/ modules).
+function codeNewest(script) {
+    const dir = dirname(script);
+    const dirs = [dir, join(dir, 'lib'), join(dir, '..', 'identity'), join(dir, '..', '..', 'identity')];
+    let n = statSync(script).mtimeMs;
+    for (const d of dirs) {
+        let names = [];
+        try { names = readdirSync(d); } catch { continue; }
+        for (const f of names) if (/\.(mjs|js|json)$/.test(f)) { try { n = Math.max(n, statSync(join(d, f)).mtimeMs); } catch {} }
+    }
+    return n;
+}
+function mcpServers(piece) {
+    const def = PIECES[piece];
+    const all = procs();
+    const byPid = new Map(all.map((p) => [p.pid, p]));
+    return all.filter((p) => scriptOf(p, def.script) && def.parent(byPid.get(p.ppid))).map((p) => ({ ...p, parentProc: byPid.get(p.ppid) }));
+}
+const cpuTicks = (pid) => { try { const st = readFileSync(`/proc/${pid}/stat`, 'utf8'); const f = st.slice(st.lastIndexOf(')') + 2).split(' '); return Number(f[11]) + Number(f[12]); } catch { return -1; } };
+const gatewayConns = () => {
+    try { return execFileSync('ss', ['-tnH', 'state', 'established', '( sport = :8903 or sport = :8904 )'], { encoding: 'utf8' }).split('\n').filter(Boolean).length; } catch { return -1; }
+};
+// One idle check for a piece: { idle, why }.
+async function mcpIdle(piece, servers) {
+    if (piece.startsWith('agent-')) {
+        const n = agentRunsOpen(servers[0].parentProc.started);
+        if (n === null) return { idle: false, why: 'cannot read the agent observation log, so cannot tell whether it is idle' };
+        return { idle: n === 0, why: n ? `the Happy Agent has ${n} run(s) under way` : 'the Happy Agent has no run under way' };
+    }
+    const conns = gatewayConns();
+    if (conns !== 0) return { idle: false, why: conns < 0 ? 'cannot list the gateway connections' : `${conns} connection(s) open on the gateway (:8903/:8904)` };
+    if (piece === 'gateway-browser-mcp') { const d = await drainOnce('bridge'); if (!d.idle) return { idle: false, why: `the bridge is busy (${d.why})` }; }
+    const before = servers.map((p) => cpuTicks(p.pid));
+    await sleep(5000);
+    const busy = servers.filter((p, i) => cpuTicks(p.pid) !== before[i]).length;
+    return { idle: !busy, why: busy ? `${busy} server(s) used CPU in the last 5 s` : 'no gateway connection, no CPU use for 5 s' };
+}
+
+async function stdioMcps(mode, list, waitS, plan, force) {
+    if (!['always', 'changed'].includes(mode) || !list) fail('usage: stdio-mcps <always|changed> <piece,...> <wait_s|plan> [force]');
+    const when = (ms) => new Date(ms).toISOString().slice(0, 16) + 'Z';
+    let notReady = 0;
+    for (const piece of list.split(',')) {
+        const def = PIECES[piece];
+        if (!def) fail(`stdio-mcps: unknown piece ${piece} (${Object.keys(PIECES).join(', ')})`);
+        const servers = mcpServers(piece);
+        if (!servers.length) { out(`${piece}: none running (${def.what} starts on first use, from the current code)`); continue; }
+        const newest = Math.max(...servers.map((p) => codeNewest(scriptOf(p, def.script))));
+        const todo = servers.filter((p) => mode !== 'changed' || p.started < newest);
+        out(`${piece}: ${def.what}, pid ${servers.map((p) => `${p.pid} up since ${when(p.started)}${p.started < newest ? ' (older than its code)' : ''}`).join(', ')}`);
+        if (!todo.length) { out(`${piece}: up to date`); continue; }
+        if (plan) { out(`${piece}: would SIGTERM pid ${todo.map((p) => p.pid).join(', ')} once idle${force ? ' (FORCE=1: without waiting)' : ''}; its parent starts it again`); continue; }
+        if (!force) {
+            const deadline = Date.now() + waitS * 1000;
+            let st;
+            for (;;) {
+                st = await mcpIdle(piece, todo);
+                if (st.idle || Date.now() >= deadline) break;
+                await sleep(3000);
+            }
+            if (!st.idle) { out(`@@notready ${piece} busy: ${st.why} after ${waitS} s; left running`); notReady++; continue; }
+            out(`${piece}: idle (${st.why})`);
+        } else out(`${piece}: FORCE=1, not waiting for idle`);
+        const before = new Set(servers.map((p) => p.pid));
+        const parents = new Set(todo.map((p) => p.ppid));
+        for (const p of todo) process.kill(p.pid, 'SIGTERM');
+        for (let i = 0; i < 20 && todo.some((p) => alive(p.pid)); i++) await sleep(500);
+        const left = todo.filter((p) => alive(p.pid));
+        if (left.length) fail(`${piece}: pid ${left.map((p) => p.pid).join(', ')} did not stop on SIGTERM within 10 s (left running, not killed)`);
+        out(`${piece}: stopped pid ${todo.map((p) => p.pid).join(', ')}`);
+        if (piece.startsWith('gateway-')) { out(`${piece}: agentgateway starts a new one with the next LAN session (the node probe opens one)`); continue; }
+        let fresh = [];
+        for (let i = 0; i < 40 && !fresh.length; i++) {
+            fresh = mcpServers(piece).filter((p) => parents.has(p.ppid) && !before.has(p.pid) && p.started > Math.max(...todo.map((t) => t.started)));
+            if (!fresh.length) await sleep(500);
+        }
+        if (fresh.length) out(`${piece}: started again, pid ${fresh.map((p) => `${p.pid} since ${when(p.started)}`).join(', ')}, on the current code`);
+        else out(`${piece}: not started again yet; the Happy Agent starts it on its next call, from the current code`);
+    }
+    if (notReady) process.exit(3);
+}
+
+// One tab-separated line per piece: piece code started(epoch s) health status note (node-services.sh's check).
+function stdioMcpsCheck(list) {
+    const iso = (ms) => new Date(ms).toISOString().slice(0, 19);
+    for (const piece of (list || Object.keys(PIECES).join(',')).split(',')) {
+        const def = PIECES[piece];
+        if (!def) fail(`stdio-mcps-check: unknown piece ${piece}`);
+        const servers = mcpServers(piece);
+        if (!servers.length) { out([piece, '-', '-', 'not running', 'OK', 'starts on first use, from the current code'].join('\t')); continue; }
+        for (const p of servers) {
+            const newest = codeNewest(scriptOf(p, def.script));
+            const old = p.started < newest;
+            out([piece, `code ${iso(newest)}Z`, Math.floor(p.started / 1000), `pid ${p.pid} (parent ${p.ppid})`, old ? 'NOT READY' : 'OK',
+                old ? 'started before its code changed' : scriptOf(p, def.script)].join('\t'));
+        }
+    }
+}
+
+const [cmd, a, b, c, d] = process.argv.slice(2);
 const int = (v, what) => { const n = Number(v); if (!Number.isInteger(n) || n < 0) fail(`bad ${what}: ${v}`); return n; };
 try {
     if (cmd === 'drain') await drain(a, int(b ?? 120, 'wait_s'));
@@ -301,8 +420,10 @@ try {
     else if (cmd === 'pods') await podsList();
     else if (cmd === 'pod-restart') await podRestart(int(a, 'slot'), int(b ?? 120, 'wait_s'));
     else if (cmd === 'mcp-check') await mcpCheck(a);
+    else if (cmd === 'stdio-mcps') await stdioMcps(a, b, c === 'plan' ? 0 : int(c ?? 120, 'wait_s'), c === 'plan', d === 'force');
+    else if (cmd === 'stdio-mcps-check') stdioMcpsCheck(a);
     else if (cmd === 'agent-mcp') await agentMcp(a, b, c === 'plan' ? 0 : int(c ?? 120, 'wait_s'), c === 'plan');
-    else fail('usage: stack-restart.mjs drain|controller-idle|snapshot|compare|pods|pod-restart|mcp-check|agent-mcp ...');
+    else fail('usage: stack-restart.mjs drain|controller-idle|snapshot|compare|pods|pod-restart|mcp-check|stdio-mcps|stdio-mcps-check|agent-mcp ...');
 } catch (err) {
     fail(`${cmd}: ${err.message}`);
 }

@@ -56,7 +56,7 @@ HIVE_SH="$HERE/hive.sh"
 # The happy-cli build's inputs, the server's (Dockerfile.server copies scripts/, patches/,
 # packages/happy-server and packages/happy-server-rs), and the code of the services hive-services
 # restarts (the browser stack on the hive, the voice jobs on a Mac).
-HIVE_SCOPE="${HIVE_SCOPE:-packages/happy-cli packages/happy-wire package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches scripts packages/*/package.json packages/happy-server packages/happy-server-rs Dockerfile.server .dockerignore browser-stack/browser browser-stack/client selfhost/mac-voice packages/happy-voice-agent}"
+HIVE_SCOPE="${HIVE_SCOPE:-packages/happy-cli packages/happy-wire package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches scripts packages/*/package.json packages/happy-server packages/happy-server-rs Dockerfile.server .dockerignore browser-stack/browser browser-stack/client browser-stack/vault-mcp browser-stack/identity selfhost/mac-voice packages/happy-voice-agent}"
 HIVE_EXCLUDE="${HIVE_EXCLUDE:-.env* *.pem *.key *.p8 *.p12 logs trash .dev node_modules dist packages/happy-app}"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30)
 TMP="$(mktemp -d)"

@@ -62,6 +62,7 @@ ROLE="${HIVE_ROLE:-node}"
 MODE="${HIVE_SERVICES_MODE:-restart}"
 ONLY="${HIVE_ONLY:-}"
 RUN_START="${HIVE_RUN_START:-0}"
+FORCE="${HIVE_FORCE:-0}"
 OS="$(uname -s)"
 say() { printf '[%s] %s\n' "$NODE_NAME" "$*"; }
 die() { say "ERROR: $*"; exit 1; }
@@ -509,6 +510,37 @@ check_browser_pods() {
         ready "browser-pod-$slot" "launcher $(iso "$lstart" | cut -c6-16)" "$(iso "$started")" "$pstate" "$st" "$note"
     done < "$WORK/pods"
     [ "$any" = 1 ] || ready "$1" - - "none running" OK "no per-chat pod running"
+}
+
+# --- the long-lived stdio MCP servers (the Happy Agent's, agentgateway's) ----------------------
+# Children of a parent that starts them again: SIGTERM once idle (stack-restart.mjs stdio-mcps),
+# never a kill. Chats' own stdio servers go with their chat (the relaunch step).
+restart_stdio_mcps() {
+    local pieces="" s b r c line rc=0 piece why
+    while read -r s b r c; do [ "$r" = stdio_mcps ] && wanted "$s" && pieces="${pieces:+$pieces,}$s"; done < "$WORK/rows"
+    [ -n "$pieces" ] || return 0
+    say "  stdio MCP servers ($pieces):"
+    sr stdio-mcps "$BROWSER_RESTART" "$pieces" "$([ "$CONFIRM" = 1 ] && echo "$BROWSER_WAIT" || echo plan)" "$([ "$FORCE" = 1 ] && echo force)" \
+        > "$WORK/stdio.out" 2>&1 || rc=$?
+    while IFS= read -r line; do
+        case "$line" in
+            "@@notready "*) line="${line#@@notready }"; piece="${line%% *}"; why="${line#* }"; notready "$piece" "$why" ;;
+            *": stopped pid "*) say "    $line"; CHANGED=$((CHANGED + 1)) ;;
+            *": would SIGTERM "*) say "    $line"; CHANGED=$((CHANGED + 1)) ;;
+            *) say "    $line" ;;
+        esac
+    done < "$WORK/stdio.out"
+    [ "$rc" = 0 ] || [ "$rc" = 3 ] || die "restarting the stdio MCP servers failed"
+}
+
+check_stdio_mcp() {
+    local line piece code started health st note
+    sr stdio-mcps-check "$1" > "$WORK/stdio.check" 2>&1 || { ready "$1" - - "?" "NOT READY" "$(head -1 "$WORK/stdio.check")"; return; }
+    while IFS="$(printf '\t')" read -r piece code started health st note; do
+        if [ "$started" = - ]; then ready "$piece" "$code" - "$health" "$st" "$note"; continue; fi
+        [ "$st" != OK ] || fresh "$started" || { st="NOT READY"; note="$STALE"; }
+        ready "$piece" "$code" "$(iso "$started")" "$health" "$st" "$note"
+    done < "$WORK/stdio.check"
 }
 
 # ============================================================================================
