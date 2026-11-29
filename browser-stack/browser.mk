@@ -106,7 +106,7 @@ export EVIDENCE_TZ
 # one the app keeps for each paired computer, from its health) and the host name the CLI daemon
 # reports. Read here, on the host: the id file is the agent user's own (0600), which the bridge's
 # uid could not read through a mount. Unset parts are left out; the app then matches the host name.
-BOX_INSTANCE_ID ?= $(shell tr -d '[:space:]' < $(HOME)/.happy/agent/instance-id 2>/dev/null)
+BOX_INSTANCE_ID ?= $(shell tr -d '[:space:]' 2>/dev/null < $(HOME)/.happy/agent/instance-id)
 BOX_HOST ?= $(shell hostname 2>/dev/null)
 export BOX_INSTANCE_ID BOX_HOST
 BROWSER_BIND_OK = ^127\.0\.0\.1:$(if $(BRIDGE_LAN_BIND),|^$(subst .,\.,$(BRIDGE_LAN_BIND)):$(BRIDGE_LAN_PORT)$$)
